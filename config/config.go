@@ -1,0 +1,118 @@
+// Package config placeholder
+package config
+
+import (
+	"fmt"
+	"log/slog"
+	"os"
+	"strconv"
+	"time"
+)
+
+const timeoutNotify time.Duration = 300 * time.Second
+
+type Config struct {
+	HTTP HTTPConfig
+	DB   DBConfig
+}
+
+type HTTPConfig struct {
+	Address string
+	Port    int
+	Timeout time.Duration
+}
+
+type DBConfig struct {
+	Address  string
+	Port     int
+	User     string
+	Password string
+	// connections int
+	// dbname string
+	// etc
+}
+
+func NewConfig() (Config, error) {
+	cfg := Config{
+		HTTP: HTTPConfig{
+			Address: getEnv("HTTP_ADDRESS", "localhost"),
+			Port:    getEnvInt("HTTP_PORT", 8080),
+			Timeout: time.Duration(getEnvInt("HTTP_TIMEOUT", 30)) * time.Second,
+		},
+		DB: DBConfig{
+			Address:  getEnv("DB_ADDRESS", "db"),
+			Port:     getEnvInt("DB_PORT", 0),
+			User:     getEnv("DB_USER", "user"),
+			Password: getEnv("DB_PASSWORD", "pass"),
+		},
+	}
+
+	err := cfg.validate()
+	if err != nil {
+		return Config{}, err
+	}
+
+	slog.Debug("api config", "cfg", cfg) // output kinda garbo
+
+	return cfg, nil
+}
+
+func (cfg Config) validate() error {
+	// server stuff
+	if cfg.HTTP.Address == "" {
+		return fmt.Errorf("empty HTTP address")
+	} // if for example localhost is allowed  stdlib ip check wont work and i dont want to do dns resolving here
+	if cfg.HTTP.Port < 0 || cfg.HTTP.Port > 65535 {
+		return fmt.Errorf("invalid HTTP port")
+	}
+	if cfg.HTTP.Timeout < 0 {
+		return fmt.Errorf("invalid HTTP timeout")
+	}
+	if cfg.HTTP.Timeout > timeoutNotify {
+		slog.Warn("timeout set over 5 minutes", "timeout", c.HTTP.Timeout)
+	}
+
+	// db stuff
+	if cfg.DB.Address == "" {
+		return fmt.Errorf("empty db address")
+	}
+	if cfg.DB.Port < 0 || cfg.DB.Port > 65535 {
+		return fmt.Errorf("invalid db port")
+	}
+	if cfg.DB.User == "" {
+		return fmt.Errorf("empty db user")
+	}
+	if cfg.DB.Password == "" {
+		return fmt.Errorf("empty db password")
+	}
+
+	return nil
+} // barebones, return on first failure. could just fallback to defaults tbh...
+
+func getEnv(key, defaultVal string) string {
+	val := os.Getenv(key)
+	if val != "" {
+		return val
+	}
+
+	slog.Info("using default value for", "key", key, "value", defaultVal)
+	return defaultVal
+}
+
+func getEnvInt(key string, defaultVal int) int {
+	val := os.Getenv(key)
+	if val != "" {
+		num, err := strconv.Atoi(val)
+		if err != nil {
+			slog.Error("invalid integer conversion in", "key", key, "value", val)
+			// this is getting bit magic number territory, indicates for validate that error happened here
+			// not the best solution but i was lazy and wanted to keep NewConfig cleaner and move error handling to validate
+			// it will be confusing as the error is first shown here but the actual problem for program will be visible in validate, ie. BAD DESIGN MONKE
+			return -1
+		}
+		return num
+	}
+
+	slog.Info("using default value for", "key", key, "value", defaultVal)
+	return defaultVal
+}
