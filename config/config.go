@@ -27,6 +27,7 @@ type DBConfig struct {
 	Port     int
 	User     string
 	Password string
+	Name     string
 	// connections int
 	// dbname string
 	// etc
@@ -40,10 +41,11 @@ func NewConfig() (Config, error) {
 			Timeout: time.Duration(getEnvInt("HTTP_TIMEOUT", 30)) * time.Second,
 		},
 		DB: DBConfig{
-			Address:  getEnv("DB_ADDRESS", "db"),
-			Port:     getEnvInt("DB_PORT", 0),
+			Address:  getEnv("DB_ADDRESS", "localhost"),
+			Port:     getEnvInt("DB_PORT", 5432),
 			User:     getEnv("DB_USER", "user"),
-			Password: getEnv("DB_PASSWORD", "pass"),
+			Password: getEnv("DB_PASS", "pass"),
+			Name:     getEnv("DB_NAME", "db"),
 		},
 	}
 
@@ -69,7 +71,7 @@ func (cfg Config) validate() error {
 		return fmt.Errorf("invalid HTTP timeout")
 	}
 	if cfg.HTTP.Timeout > timeoutNotify {
-		slog.Warn("timeout set over 5 minutes", "timeout", c.HTTP.Timeout)
+		slog.Warn("timeout set over 5 minutes", "timeout", cfg.HTTP.Timeout)
 	}
 
 	// db stuff
