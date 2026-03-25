@@ -54,7 +54,7 @@ func NewConfig() (Config, error) {
 		return Config{}, err
 	}
 
-	slog.Debug("api config", "cfg", cfg) // output kinda garbo
+	slog.Debug("api config", "cfg", cfg) // output kinda garbo, breaks time.duration
 
 	return cfg, nil
 }

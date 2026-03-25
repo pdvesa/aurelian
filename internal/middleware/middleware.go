@@ -3,33 +3,22 @@
 package middleware
 
 import (
-	"log/slog"
 	"net/http"
 	"time"
+
+	"aurelian/internal/logging"
 )
 
-type logger interface {
-	SetLogger()
-}
-
-type service interface {
-	LogMethod() error
-	LogPath() error
-	LogTime() error
-	LogDuration() error
-}
-
-func Log(l *slog.Logger, n http.Handler) http.Handler {
+func Log(log logging.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 
-		n.ServeHTTP(w, r)
+		next.ServeHTTP(w, r)
 
-		l.Info("request",
-			slog.String("method", r.Method),
-			slog.String("path", r.URL.Path),
-			slog.Time("calltime", start),
-			slog.Duration("duration", time.Since(start)),
+		log.Info("request",
+			"method", r.Method,
+			"path", r.URL.Path,
+			"duration", time.Since(start),
 		)
 	})
 } // setup logger interface and instance in main and the main config there

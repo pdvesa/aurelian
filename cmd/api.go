@@ -2,23 +2,22 @@ package main
 
 import (
 	"fmt"
-	"log/slog"
 	"net/http"
 
 	"aurelian/config"
 	"aurelian/internal/group"
+	"aurelian/internal/logging"
+	"aurelian/internal/middleware"
 )
 
 type api struct {
 	config config.Config
-	// logger using default slog at least for now
+	logger logging.Logger
 	// db handle here?
 }
 
 func (a *api) setup() http.Handler {
 	mux := http.NewServeMux()
-
-	// middlewares, logging, maybe rate limit
 
 	// mux.HandleFunc("POST /sendsms", SendSMS)
 	// create group
@@ -40,7 +39,11 @@ func (a *api) setup() http.Handler {
 	mux.HandleFunc("DEL /groups/{id}", groupHandler.DeleteGroup)
 	mux.HandleFunc("PUT /groups/{id}", groupHandler.UpdateGroup) // could do patch also
 
-	return mux
+	var handler http.Handler = mux
+	handler = middleware.Log(a.logger, handler)
+	// could add more middleware here but i think more advanced ones will come from package :)()
+
+	return handler
 }
 
 func (a *api) run(h http.Handler) error {
@@ -52,6 +55,6 @@ func (a *api) run(h http.Handler) error {
 		IdleTimeout:  a.config.HTTP.Timeout,
 	}
 
-	slog.Info("server listening", "address", server.Addr)
+	a.logger.Info("server listening", "address", server.Addr)
 	return server.ListenAndServe()
 }
