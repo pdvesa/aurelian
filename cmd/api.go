@@ -1,13 +1,12 @@
 package main
 
 import (
-	"fmt"
-	"net/http"
-
 	"aurelian/config"
 	"aurelian/internal/group"
 	"aurelian/internal/logging"
 	"aurelian/internal/middleware"
+	"fmt"
+	"net/http"
 )
 
 type api struct {
@@ -15,6 +14,9 @@ type api struct {
 	logger logging.Logger
 	// db handle here?
 }
+
+// driver pgx/v5
+// sql package ??
 
 func (a *api) setup() http.Handler {
 	mux := http.NewServeMux()
@@ -31,7 +33,7 @@ func (a *api) setup() http.Handler {
 		w.WriteHeader(http.StatusOK)
 	}) // if db check, other pings etc, make own package
 
-	groupHandler := group.NewHandler(group.NewService())
+	groupHandler := group.NewHandler(group.NewService(a.logger), a.logger)
 
 	mux.HandleFunc("POST /groups", groupHandler.CreateGroup)
 	mux.HandleFunc("GET /groups", groupHandler.ListGroup)
@@ -40,7 +42,7 @@ func (a *api) setup() http.Handler {
 	mux.HandleFunc("PUT /groups/{id}", groupHandler.UpdateGroup) // could do patch also
 
 	var handler http.Handler = mux
-	handler = middleware.Log(a.logger, handler)
+	handler = middleware.Log(handler, a.logger)
 	// could add more middleware here but i think more advanced ones will come from package :)()
 
 	return handler

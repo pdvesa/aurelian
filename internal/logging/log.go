@@ -3,6 +3,9 @@ package logging
 import (
 	"log/slog"
 	"os"
+	"time"
+
+	"github.com/lmittmann/tint"
 )
 
 type Logger interface {
@@ -18,9 +21,10 @@ var _ Logger = (*slog.Logger)(nil)
 func NewSlogLogger(debug bool) *slog.Logger {
 	if debug {
 		slog.Info("debug info enabled") // print once from global logger
-		return slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
-			Level: slog.LevelDebug,
+		return slog.New(tint.NewHandler(os.Stderr, &tint.Options{
+			Level:      slog.LevelDebug,
+			TimeFormat: time.DateTime,
 		}))
 	}
-	return slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	return slog.New(slog.NewJSONHandler(os.Stderr, nil))
 }

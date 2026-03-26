@@ -1,12 +1,11 @@
 package main
 
 import (
+	"aurelian/config"
+	"aurelian/internal/logging"
 	"flag"
 	"log/slog"
 	"os"
-
-	"aurelian/config"
-	"aurelian/internal/logging"
 )
 
 var debug = flag.Bool("debug", false, "enable debug info")
@@ -26,6 +25,7 @@ func main() {
 
 	api := api{config: cfg, logger: log}
 	err = api.run(api.setup()) // idk feels wrong to not have usable instance after "ctor"
+	// i guess this is idiomatic go but i would just like to call ctor and have working instance with verified config (no calls here to verify)
 	if err != nil {
 		log.Error("i hold places", "error", err)
 		os.Exit(1)

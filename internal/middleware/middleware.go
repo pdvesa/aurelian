@@ -3,13 +3,12 @@
 package middleware
 
 import (
+	"aurelian/internal/logging"
 	"net/http"
 	"time"
-
-	"aurelian/internal/logging"
 )
 
-func Log(log logging.Logger, next http.Handler) http.Handler {
+func Log(next http.Handler, log logging.Logger) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 
@@ -21,8 +20,7 @@ func Log(log logging.Logger, next http.Handler) http.Handler {
 			"duration", time.Since(start),
 		)
 	})
-} // setup logger interface and instance in main and the main config there
-// use defer
-// if more middleware use chi
-// i guess settign up config instance in main couples all users but as long as these are internal no need to make interface per package
-// actually need to decouple if we want other pointers than slog
+}
+
+// if more middleware use chi or some
+// catch http status
