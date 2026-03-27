@@ -9,67 +9,58 @@ import (
 )
 
 type service interface {
-	createGroup(ctx context.Context) error
-	listGroup(ctx context.Context) (Group, error)
-	findGroup(ctx context.Context) error
-	deleteGroup(ctx context.Context) error
-	updateGroup(ctx context.Context) error
+	createGroup(ctx context.Context, r CreateGroupRequest) (Group, error)
+	listGroup(ctx context.Context) ([]Group, error)
+	findGroup(ctx context.Context, id uuid.UUID) (Group, error)
+	deleteGroup(ctx context.Context, id uuid.UUID) error
+	updateGroup(ctx context.Context, id uuid.UUID, req UpdateGroupRequest) (Group, error)
 }
 
 type srv struct {
 	logger logging.Logger
 } // i love go naming convs
 
-type Sender struct {
-	ID         uuid.UUID
-	Name       string
-	Number     string // not sure
-	Secret     string // dont know how implementing yet
-	Created_at time.Time
-} // not here, placeholder
-
 type Group struct {
-	ID         uuid.UUID
-	Sender_ID  uuid.UUID
-	Name       string
-	Created_at time.Time
+	ID        uuid.UUID
+	SenderID  uuid.UUID
+	Name      string
+	CreatedAt time.Time
+} // example, i dont know if these db structs should be somewhere else, i will need alot structs for gazillino requests
+
+type CreateGroupRequest struct {
+	SenderID uuid.UUID `json:"senderID"`
+	Name     string    `json:"name"`
 }
 
-type Contact struct {
-	ID         uuid.UUID
-	Name       string
-	Number     string
-	Created_at time.Time
-}
-
-type GroupContacts struct {
-	GroupID    uuid.UUID
-	ContactID  uuid.UUID
-	Created_at time.Time
-}
+type UpdateGroupRequest struct {
+	Name string `json:"name"`
+} // no sender id copy shenanigans
 
 func NewService(l logging.Logger) service {
+	if l == nil {
+		panic("i hate you")
+	} // could use default logger if nil
 	return &srv{
 		logger: l,
 	}
 }
 
-func (s *srv) createGroup(ctx context.Context) error {
-	return nil
-}
-
-func (s *srv) listGroup(ctx context.Context) (Group, error) {
+func (s *srv) createGroup(ctx context.Context, r CreateGroupRequest) (Group, error) {
 	return Group{}, nil
 }
 
-func (s *srv) findGroup(ctx context.Context) error {
+func (s *srv) listGroup(ctx context.Context) ([]Group, error) {
+	return []Group{}, nil
+}
+
+func (s *srv) findGroup(ctx context.Context, id uuid.UUID) (Group, error) {
+	return Group{}, nil
+}
+
+func (s *srv) deleteGroup(ctx context.Context, id uuid.UUID) error {
 	return nil
 }
 
-func (s *srv) deleteGroup(ctx context.Context) error {
-	return nil
-}
-
-func (s *srv) updateGroup(ctx context.Context) error {
-	return nil
+func (s *srv) updateGroup(ctx context.Context, id uuid.UUID, req UpdateGroupRequest) (Group, error) {
+	return Group{}, nil
 }

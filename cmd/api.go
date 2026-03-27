@@ -18,6 +18,8 @@ type api struct {
 // driver pgx/v5
 // sql package ??
 
+// could also check here if db and gateway active?
+// we do wait for db before running
 func (a *api) setup() http.Handler {
 	mux := http.NewServeMux()
 
