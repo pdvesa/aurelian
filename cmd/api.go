@@ -7,16 +7,15 @@ import (
 	"aurelian/internal/middleware"
 	"fmt"
 	"net/http"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type api struct {
-	config config.Config
-	logger logging.Logger
-	// db handle here?
+	config   config.Config
+	database *pgxpool.Pool // i could interface this away but i think that is way too overengineering
+	logger   logging.Logger
 }
-
-// driver pgx/v5
-// sql package ??
 
 // could also check here if db and gateway active?
 // we do wait for db before running
@@ -35,7 +34,9 @@ func (a *api) setup() http.Handler {
 		w.WriteHeader(http.StatusOK)
 	}) // if db check, other pings etc, make own package
 
-	groupHandler := group.NewHandler(group.NewService(a.logger), a.logger)
+	groupRepo := group.NewPGXRepository(a.database, a.logger)
+	groupService := group.NewService(groupRepo, a.logger)
+	groupHandler := group.NewHandler(groupService, a.logger)
 
 	mux.HandleFunc("POST /groups", groupHandler.CreateGroup)
 	mux.HandleFunc("GET /groups", groupHandler.ListGroup)
@@ -52,7 +53,7 @@ func (a *api) setup() http.Handler {
 
 func (a *api) run(h http.Handler) error {
 	server := http.Server{
-		Addr:         fmt.Sprint(a.config.HTTP.Address, ":", a.config.HTTP.Port),
+		Addr:         fmt.Sprintf("%s:%d", a.config.HTTP.Address, a.config.HTTP.Port),
 		Handler:      h,
 		ReadTimeout:  a.config.HTTP.Timeout,
 		WriteTimeout: a.config.HTTP.Timeout,
