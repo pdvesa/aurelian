@@ -15,7 +15,7 @@ func main() {
 	flag.Parse()
 
 	log := logging.NewSlogLogger(*debug)
-	// global setup for NewConfig() im not passing logger for every config func
+	// global setup for NewConfig(), not passing logger for every config func
 	slog.SetDefault(log)
 
 	cfg, err := config.NewConfig()
@@ -36,7 +36,7 @@ func main() {
 	if err != nil {
 		log.Error("i hold places", "error", err)
 		os.Exit(1)
-		// separate runtime and startup errors (guess db conn most likely error here for start)
-		// also retry connection etc in future mon
-	} // could technically func New(cfg *config.Config, (repo also here) log *slog.Logger) (*api, error)
+		// sep errors and retries?
+	}
+	// could technically func New(cfg *config.Config, (repo also here) log *slog.Logger) (*api, error)
 }

@@ -13,15 +13,15 @@ type service interface {
 	findGroup(ctx context.Context, id uuid.UUID) (Group, error)
 	deleteGroup(ctx context.Context, id uuid.UUID) error
 	updateGroup(ctx context.Context, id uuid.UUID, req UpdateGroupRequest) (Group, error)
-} // could just have create, lsit etc...
+} // could just have create, list etc...
 
-type srv struct {
-	repo   repository
-	logger logging.Logger
+type svc struct {
+	repo repository
+	log  logging.Logger
 } // i love go naming convs
 
 type CreateGroupRequest struct {
-	SenderID uuid.UUID `json:"senderID"`
+	SenderID uuid.UUID `json:"sender_id"`
 	Name     string    `json:"name"`
 }
 
@@ -33,28 +33,71 @@ func NewService(r repository, l logging.Logger) service {
 	if r == nil || l == nil {
 		panic("no nils please")
 	} // could use default logger if nil
-	return &srv{
-		repo:   r,
-		logger: l,
+	return &svc{
+		repo: r,
+		log:  l,
 	}
 }
 
-func (s *srv) createGroup(ctx context.Context, req CreateGroupRequest) (Group, error) {
-	return s.repo.createGroup(ctx, req)
-} // split request to strings? do something else than just pass it?
+func (s *svc) createGroup(ctx context.Context, req CreateGroupRequest) (Group, error) {
+	s.log.Debug("create group request", "req", req)
 
-func (s *srv) listGroup(ctx context.Context) ([]Group, error) {
-	return s.repo.listGroup(ctx)
+	// nothing is parsed or trimmed checked so db will currently cut name if too long
+	group, err := s.repo.createGroup(ctx, req) // check if we need to do any special escaping/input validation. eventually we will get funny emojis
+	if err != nil {
+		// here i guess internal works
+		return group, err
+	}
+
+	s.log.Debug("create group return", "grp", group)
+
+	return group, nil
+} // could just return id here
+
+func (s *svc) listGroup(ctx context.Context) ([]Group, error) {
+	groups, err := s.repo.listGroup(ctx)
+	if err != nil {
+		// something
+		return nil, err
+	}
+
+	s.log.Debug("list groups return", "grps", groups)
+
+	return groups, nil
 }
 
-func (s *srv) findGroup(ctx context.Context, id uuid.UUID) (Group, error) {
-	return s.repo.findGroup(ctx, id)
+func (s *svc) findGroup(ctx context.Context, id uuid.UUID) (Group, error) {
+	group, err := s.repo.findGroup(ctx, id)
+	if err != nil {
+		// something
+		return group, err
+	}
+
+	s.log.Debug("find group return", "grp", group)
+
+	return group, nil
 }
 
-func (s *srv) deleteGroup(ctx context.Context, id uuid.UUID) error {
-	return s.repo.deleteGroup(ctx, id)
+func (s *svc) deleteGroup(ctx context.Context, id uuid.UUID) error {
+	err := s.repo.deleteGroup(ctx, id)
+	if err != nil {
+		// something
+		return err
+	}
+
+	return nil
 }
 
-func (s *srv) updateGroup(ctx context.Context, id uuid.UUID, req UpdateGroupRequest) (Group, error) {
-	return s.repo.updateGroup(ctx, id, req)
+func (s *svc) updateGroup(ctx context.Context, id uuid.UUID, req UpdateGroupRequest) (Group, error) {
+	s.log.Debug("update group request", "req", req)
+
+	group, err := s.repo.updateGroup(ctx, id, req)
+	if err != nil {
+		// something
+		return group, err
+	}
+
+	s.log.Debug("update group return", "grp", group)
+
+	return group, nil
 }

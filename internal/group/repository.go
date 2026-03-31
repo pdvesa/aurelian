@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -23,10 +24,10 @@ type PGXRepository struct {
 }
 
 type Group struct {
-	ID        uuid.UUID
-	SenderID  uuid.UUID
-	Name      string
-	CreatedAt time.Time
+	ID        uuid.UUID `json:"id"`
+	SenderID  uuid.UUID `json:"sender_id"`
+	Name      string    `json:"name"`
+	CreatedAt time.Time `json:"created_at"`
 } // example, i dont know if these db structs should be somewhere else, i will need alot structs for gazillino requests
 
 func NewPGXRepository(db *pgxpool.Pool, log logging.Logger) repository {
@@ -39,22 +40,131 @@ func NewPGXRepository(db *pgxpool.Pool, log logging.Logger) repository {
 	}
 }
 
+// this is now coupled to CreateGroupRequest, idk if worst thing ever
 func (repo *PGXRepository) createGroup(ctx context.Context, req CreateGroupRequest) (Group, error) {
-	return Group{}, nil
+	const query = `
+		INSERT INTO contact_groups (id, sender_id, name, created_at)
+		VALUES ($1, $2, $3, NOW())
+		RETURNING id, sender_id, name, created_at`
+
+	var group Group
+	err := repo.db.QueryRow(ctx,
+		query,
+		uuid.New(),   //$1
+		req.SenderID, //$2
+		req.Name,     //$3
+	).Scan(
+		&group.ID,
+		&group.SenderID,
+		&group.Name,
+		&group.CreatedAt,
+	)
+	if err != nil {
+		return Group{}, err
+	}
+
+	return group, nil
 }
 
 func (repo *PGXRepository) listGroup(ctx context.Context) ([]Group, error) {
-	return []Group{}, nil
+	const query = `
+		SELECT id, sender_id, name, created_at
+		FROM contact_groups
+		ORDER BY name ASC`
+
+	rows, err := repo.db.Query(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var groups []Group
+	for rows.Next() {
+		var group Group
+		err := rows.Scan(
+			&group.ID,
+			&group.SenderID,
+			&group.Name,
+			&group.CreatedAt,
+		)
+		if err != nil {
+			return nil, err
+		}
+		groups = append(groups, group)
+	}
+
+	err = rows.Err()
+	if err != nil {
+		return nil, err
+	}
+
+	return groups, nil
 }
 
 func (repo *PGXRepository) findGroup(ctx context.Context, id uuid.UUID) (Group, error) {
-	return Group{}, nil
+	const query = `
+		SELECT id, sender_id, name, created_at
+		FROM contact_groups
+		WHERE id = $1`
+
+	var group Group
+	err := repo.db.QueryRow(ctx,
+		query,
+		id, //$1
+	).Scan(
+		&group.ID,
+		&group.SenderID,
+		&group.Name,
+		&group.CreatedAt,
+	)
+	if err != nil {
+		// do we just return error here or test for not found etc?
+		return Group{}, err
+	}
+
+	return group, nil
 }
 
 func (repo *PGXRepository) deleteGroup(ctx context.Context, id uuid.UUID) error {
+	const query = `
+		DELETE FROM contact_groups
+		WHERE id = $1`
+
+	ct, err := repo.db.Exec(ctx,
+		query,
+		id)
+	if err != nil {
+		return err
+	}
+
+	if ct.RowsAffected() == 0 {
+		return pgx.ErrNoRows // could fmt.error
+	}
+
 	return nil
 }
 
 func (repo *PGXRepository) updateGroup(ctx context.Context, id uuid.UUID, req UpdateGroupRequest) (Group, error) {
-	return Group{}, nil
+	const query = `
+		UPDATE contact_groups
+		SET name = $2
+		WHERE id = $1
+		RETURNING id, sender_id, name, created_at`
+
+	var group Group
+	err := repo.db.QueryRow(ctx,
+		query,
+		id,       //$1
+		req.Name, //$2
+	).Scan(
+		&group.ID,
+		&group.SenderID,
+		&group.Name,
+		&group.CreatedAt,
+	)
+	if err != nil {
+		return Group{}, err
+	}
+
+	return group, nil
 }
