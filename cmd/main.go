@@ -14,8 +14,8 @@ var debug = flag.Bool("debug", false, "enable debug info")
 func main() {
 	flag.Parse()
 
+	// global setup is for NewConfig(), not passing logger for every config func
 	log := logging.NewSlogLogger(*debug)
-	// global setup for NewConfig(), not passing logger for every config func
 	slog.SetDefault(log)
 
 	cfg, err := config.NewConfig()
@@ -26,17 +26,17 @@ func main() {
 
 	db, err := repository.NewPGXPool(cfg, log)
 	if err != nil {
-		os.Exit(1) // check what happens to db in case of ping exit, could print error here also
+		// check what happens to db in case of ping exit, could print error here also
+		os.Exit(1)
 	}
 	defer db.Close()
 
 	api := api{config: cfg, database: db, logger: log}
-	err = api.run(api.setup()) // idk feels wrong to not have usable instance after "ctor"
 	// i guess this is idiomatic go but i would just like to call ctor and have working instance with verified config (no calls here to verify)
+	err = api.run(api.setup())
 	if err != nil {
+		// sep errors and retries?
 		log.Error("i hold places", "error", err)
 		os.Exit(1)
-		// sep errors and retries?
 	}
-	// could technically func New(cfg *config.Config, (repo also here) log *slog.Logger) (*api, error)
 }

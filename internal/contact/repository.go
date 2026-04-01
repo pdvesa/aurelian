@@ -1,0 +1,176 @@
+package contact
+
+import (
+	"aurelian/internal/group"
+	"aurelian/internal/logging"
+	"context"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type repository interface {
+	createContact(ctx context.Context, name, number string) (Contact, error)
+	listContact(ctx context.Context) ([]Contact, error)
+	findContact(ctx context.Context, id uuid.UUID) (Contact, error)
+	deleteContact(ctx context.Context, id uuid.UUID) error
+	updateContact(ctx context.Context, id uuid.UUID, name, number string) (Contact, error)
+	listGroup(ctx context.Context, id uuid.UUID) ([]group.Group, error)
+}
+
+type PGXRepository struct {
+	db  *pgxpool.Pool
+	log logging.Logger
+}
+
+type Contact struct {
+	ID        uuid.UUID `json:"id"`
+	Name      string    `json:"name"`
+	Number    string    `json:"number"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func NewPGXRepository(db *pgxpool.Pool, log logging.Logger) repository {
+	if db == nil || log == nil {
+		panic("no nils please")
+	} // could use default logger if nil
+	return &PGXRepository{
+		db:  db,
+		log: log,
+	}
+}
+
+func (repo *PGXRepository) createContact(ctx context.Context, name, number string) (Contact, error) {
+	const query = `
+		INSERT INTO contacts (id, name, number, created_at)
+		VALUES ($1, $2, $3, NOW())
+		RETURNING id, name, number, created_at`
+
+	var contact Contact
+	err := repo.db.QueryRow(ctx,
+		query,
+		uuid.New(), //$1
+		name,       //$2
+		number,     //$3
+	).Scan(
+		&contact.ID,
+		&contact.Name,
+		&contact.Number,
+		&contact.CreatedAt,
+	)
+	if err != nil {
+		return Contact{}, err
+	}
+
+	return contact, nil
+}
+
+func (repo *PGXRepository) listContact(ctx context.Context) ([]Contact, error) {
+	const query = `
+		SELECT id, name, number, created_at
+		FROM contacts
+		ORDER BY name ASC`
+
+	rows, err := repo.db.Query(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var contacts []Contact
+	for rows.Next() {
+		var contact Contact
+		err := rows.Scan(
+			&contact.ID,
+			&contact.Name,
+			&contact.Number,
+			&contact.CreatedAt,
+		)
+		if err != nil {
+			return nil, err
+		}
+		contacts = append(contacts, contact)
+	}
+
+	err = rows.Err()
+	if err != nil {
+		return nil, err
+	}
+
+	return contacts, nil
+}
+
+func (repo *PGXRepository) findContact(ctx context.Context, id uuid.UUID) (Contact, error) {
+	const query = `
+		SELECT id, name, number, created_at
+		FROM contact_groups
+		WHERE id = $1`
+
+	var contact Contact
+	err := repo.db.QueryRow(ctx,
+		query,
+		id, //$1
+	).Scan(
+		&contact.ID,
+		&contact.Name,
+		&contact.Number,
+		&contact.CreatedAt,
+	)
+	if err != nil {
+		return Contact{}, err
+	}
+
+	return contact, nil
+}
+
+func (repo *PGXRepository) deleteContact(ctx context.Context, id uuid.UUID) error {
+	const query = `
+		DELETE FROM contacts
+		WHERE id = $1`
+
+	ct, err := repo.db.Exec(ctx,
+		query,
+		id)
+	if err != nil {
+		return err
+	}
+
+	if ct.RowsAffected() == 0 {
+		return pgx.ErrNoRows
+	}
+
+	return nil
+}
+
+func (repo *PGXRepository) updateContact(ctx context.Context, id uuid.UUID, name, number string) (Contact, error) {
+	const query = `
+		UPDATE contacts
+		SET name = $2,
+		number = $3
+		WHERE id = $1
+		RETURNING id, sender_id, name, created_at`
+
+	var contact Contact
+	err := repo.db.QueryRow(ctx,
+		query,
+		id,     //$1
+		name,   //$2
+		number, //$3
+	).Scan(
+		&contact.ID,
+		&contact.Name,
+		&contact.Number,
+		&contact.CreatedAt,
+	)
+	if err != nil {
+		return Contact{}, err
+	}
+
+	return contact, nil
+}
+
+func (repo *PGXRepository) listGroup(ctx context.Context, id uuid.UUID) ([]group.Group, error) {
+	return nil, nil
+}
