@@ -14,12 +14,6 @@ import (
 
 // currently placeholder for some structs
 
-type Contact struct {
-	ID        uuid.UUID
-	Name      string
-	Number    string
-	CreatedAt time.Time
-}
 type GroupContacts struct {
 	GroupID   uuid.UUID
 	ContactID uuid.UUID

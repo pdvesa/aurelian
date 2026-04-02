@@ -1,7 +1,6 @@
 package contact
 
 import (
-	"aurelian/internal/group"
 	"aurelian/internal/logging"
 	"context"
 	"time"
@@ -12,12 +11,12 @@ import (
 )
 
 type repository interface {
-	createContact(ctx context.Context, name, number string) (Contact, error)
+	createContact(ctx context.Context, req CreateContactRequest) (Contact, error)
 	listContact(ctx context.Context) ([]Contact, error)
 	findContact(ctx context.Context, id uuid.UUID) (Contact, error)
 	deleteContact(ctx context.Context, id uuid.UUID) error
-	updateContact(ctx context.Context, id uuid.UUID, name, number string) (Contact, error)
-	listGroup(ctx context.Context, id uuid.UUID) ([]group.Group, error)
+	updateContact(ctx context.Context, id uuid.UUID, req UpdateContactRequest) (Contact, error)
+	// listGroup(ctx context.Context, id uuid.UUID) ([]group.Group, error)
 }
 
 type PGXRepository struct {
@@ -42,7 +41,7 @@ func NewPGXRepository(db *pgxpool.Pool, log logging.Logger) repository {
 	}
 }
 
-func (repo *PGXRepository) createContact(ctx context.Context, name, number string) (Contact, error) {
+func (repo *PGXRepository) createContact(ctx context.Context, req CreateContactRequest) (Contact, error) {
 	const query = `
 		INSERT INTO contacts (id, name, number, created_at)
 		VALUES ($1, $2, $3, NOW())
@@ -52,8 +51,8 @@ func (repo *PGXRepository) createContact(ctx context.Context, name, number strin
 	err := repo.db.QueryRow(ctx,
 		query,
 		uuid.New(), //$1
-		name,       //$2
-		number,     //$3
+		req.Name,   //$2
+		req.Number, //$3
 	).Scan(
 		&contact.ID,
 		&contact.Name,
@@ -144,7 +143,7 @@ func (repo *PGXRepository) deleteContact(ctx context.Context, id uuid.UUID) erro
 	return nil
 }
 
-func (repo *PGXRepository) updateContact(ctx context.Context, id uuid.UUID, name, number string) (Contact, error) {
+func (repo *PGXRepository) updateContact(ctx context.Context, id uuid.UUID, req UpdateContactRequest) (Contact, error) {
 	const query = `
 		UPDATE contacts
 		SET name = $2,
@@ -155,9 +154,9 @@ func (repo *PGXRepository) updateContact(ctx context.Context, id uuid.UUID, name
 	var contact Contact
 	err := repo.db.QueryRow(ctx,
 		query,
-		id,     //$1
-		name,   //$2
-		number, //$3
+		id,       //$1
+		req.Name, //$2
+		req.Name, //$3
 	).Scan(
 		&contact.ID,
 		&contact.Name,
@@ -171,6 +170,6 @@ func (repo *PGXRepository) updateContact(ctx context.Context, id uuid.UUID, name
 	return contact, nil
 }
 
-func (repo *PGXRepository) listGroup(ctx context.Context, id uuid.UUID) ([]group.Group, error) {
-	return nil, nil
-}
+//func (repo *PGXRepository) listGroup(ctx context.Context, id uuid.UUID) ([]group.Group, error) {
+//	return nil, nil
+//}

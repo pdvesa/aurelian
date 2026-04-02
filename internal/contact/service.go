@@ -1,7 +1,6 @@
 package contact
 
 import (
-	"aurelian/internal/group"
 	"aurelian/internal/logging"
 	"context"
 	"errors"
@@ -17,7 +16,7 @@ type service interface {
 	findContact(ctx context.Context, id uuid.UUID) (Contact, error)
 	deleteContact(ctx context.Context, id uuid.UUID) error
 	updateContact(ctx context.Context, id uuid.UUID, req UpdateContactRequest) (Contact, error)
-	listGroup(ctx context.Context, id uuid.UUID) ([]group.Group, error)
+	// listGroup(ctx context.Context, id uuid.UUID) ([]group.Group, error)
 }
 
 type svc struct {
@@ -48,10 +47,11 @@ func NewService(r repository, l logging.Logger) service {
 func (s *svc) createContact(ctx context.Context, req CreateContactRequest) (Contact, error) {
 	s.log.Debug("create contact request", "req", req)
 
-	name := strings.TrimSpace(req.Name)
-	number := strings.TrimSpace(req.Number)
+	// other input checks like mojis etc?
+	req.Name = strings.TrimSpace(req.Name)
+	req.Number = strings.TrimSpace(req.Number)
 
-	contact, err := s.repo.createContact(ctx, name, number)
+	contact, err := s.repo.createContact(ctx, req)
 	if err != nil {
 		// differ here errors from pgx, ctx etc... currently everything is so simple that pretty much all error from here are likely 500
 		return Contact{}, err
@@ -107,10 +107,10 @@ func (s *svc) deleteContact(ctx context.Context, id uuid.UUID) error {
 func (s *svc) updateContact(ctx context.Context, id uuid.UUID, req UpdateContactRequest) (Contact, error) {
 	s.log.Debug("update contact request", "req", req)
 
-	name := strings.TrimSpace(req.Name)
-	number := strings.TrimSpace(req.Number)
+	req.Name = strings.TrimSpace(req.Name)
+	req.Number = strings.TrimSpace(req.Number)
 
-	contact, err := s.repo.updateContact(ctx, id, name, number)
+	contact, err := s.repo.updateContact(ctx, id, req)
 	if err != nil {
 		// differ here errors from pgx, ctx etc...
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -125,6 +125,6 @@ func (s *svc) updateContact(ctx context.Context, id uuid.UUID, req UpdateContact
 	return contact, nil
 }
 
-func (s *svc) listGroup(ctx context.Context, id uuid.UUID) ([]group.Group, error) {
-	return nil, nil
-}
+//func (s *svc) listGroup(ctx context.Context, id uuid.UUID) ([]group.Group, error) {
+//	return nil, nil
+//}

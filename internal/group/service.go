@@ -3,8 +3,11 @@ package group
 import (
 	"aurelian/internal/logging"
 	"context"
+	"errors"
+	"strings"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 type service interface {
@@ -13,21 +16,22 @@ type service interface {
 	findGroup(ctx context.Context, id uuid.UUID) (Group, error)
 	deleteGroup(ctx context.Context, id uuid.UUID) error
 	updateGroup(ctx context.Context, id uuid.UUID, req UpdateGroupRequest) (Group, error)
-} // could just have create, list etc...
+}
 
 type svc struct {
 	repo repository
 	log  logging.Logger
-} // i love go naming convs
+}
 
 type CreateGroupRequest struct {
 	SenderID uuid.UUID `json:"sender_id"`
 	Name     string    `json:"name"`
 }
 
+// no sender id copy shenanigans
 type UpdateGroupRequest struct {
 	Name string `json:"name"`
-} // no sender id copy shenanigans
+}
 
 func NewService(r repository, l logging.Logger) service {
 	if r == nil || l == nil {
@@ -42,22 +46,25 @@ func NewService(r repository, l logging.Logger) service {
 func (s *svc) createGroup(ctx context.Context, req CreateGroupRequest) (Group, error) {
 	s.log.Debug("create group request", "req", req)
 
-	// nothing is parsed or trimmed checked so db will currently cut name if too long
-	group, err := s.repo.createGroup(ctx, req) // check if we need to do any special escaping/input validation. eventually we will get funny emojis
+	// other input checks like mojis etc?
+	req.Name = strings.TrimSpace(req.Name)
+
+	// json decoding from uuid package should have verified everything
+	group, err := s.repo.createGroup(ctx, req)
 	if err != nil {
-		// here i guess internal works
-		return group, err
+		// differ here errors from pgx, ctx etc... currently everything is so simple that pretty much all error from here are likely 500
+		return Group{}, err
 	}
 
 	s.log.Debug("create group return", "grp", group)
 
 	return group, nil
-} // could just return id here
+}
 
 func (s *svc) listGroup(ctx context.Context) ([]Group, error) {
 	groups, err := s.repo.listGroup(ctx)
 	if err != nil {
-		// something
+		// differ here errors from pgx, ctx etc... currently everything is so simple that pretty much all error from here are likely 500
 		return nil, err
 	}
 
@@ -69,8 +76,12 @@ func (s *svc) listGroup(ctx context.Context) ([]Group, error) {
 func (s *svc) findGroup(ctx context.Context, id uuid.UUID) (Group, error) {
 	group, err := s.repo.findGroup(ctx, id)
 	if err != nil {
-		// something
-		return group, err
+		// differ here errors from pgx, ctx etc...
+		if errors.Is(err, pgx.ErrNoRows) {
+			// i guess error wrapper is most pragmatic here
+			return Group{}, err
+		}
+		return Group{}, err
 	}
 
 	s.log.Debug("find group return", "grp", group)
@@ -81,7 +92,11 @@ func (s *svc) findGroup(ctx context.Context, id uuid.UUID) (Group, error) {
 func (s *svc) deleteGroup(ctx context.Context, id uuid.UUID) error {
 	err := s.repo.deleteGroup(ctx, id)
 	if err != nil {
-		// something
+		// differ here errors from pgx, ctx etc...
+		if errors.Is(err, pgx.ErrNoRows) {
+			// i guess error wrapper is most pragmatic here
+			return err
+		}
 		return err
 	}
 
@@ -91,10 +106,18 @@ func (s *svc) deleteGroup(ctx context.Context, id uuid.UUID) error {
 func (s *svc) updateGroup(ctx context.Context, id uuid.UUID, req UpdateGroupRequest) (Group, error) {
 	s.log.Debug("update group request", "req", req)
 
+	// other input checks like mojis etc?
+	req.Name = strings.TrimSpace(req.Name)
+
+	// json decoding from uuid package should have verified everything
 	group, err := s.repo.updateGroup(ctx, id, req)
 	if err != nil {
-		// something
-		return group, err
+		// differ here errors from pgx, ctx etc...
+		if errors.Is(err, pgx.ErrNoRows) {
+			// i guess error wrapper is most pragmatic here
+			return Group{}, err
+		}
+		return Group{}, err
 	}
 
 	s.log.Debug("update group return", "grp", group)
