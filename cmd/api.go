@@ -2,6 +2,7 @@ package main
 
 import (
 	"aurelian/config"
+	"aurelian/internal/contact"
 	"aurelian/internal/group"
 	"aurelian/internal/logging"
 	"aurelian/internal/middleware"
@@ -11,29 +12,23 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// the db connection could be abstracted away with sql.DB but that does not seem necessery
 type api struct {
 	config   config.Config
-	database *pgxpool.Pool // i could interface this away but i think that is way too overengineering
+	database *pgxpool.Pool
 	logger   logging.Logger
 }
 
-// could also check here if db and gateway active?
-// we do wait for db before running
+// any checks here?
 func (a *api) setup() http.Handler {
 	mux := http.NewServeMux()
 
-	// mux.HandleFunc("POST /sendsms", SendSMS)
-	// create group
-	// (find group)
-	// list groups
-	// delete group
-	// add to group
-	// delete from group
-
+	// could make status endpoint check db health also
 	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
-	}) // if db check, other pings etc, make own package
+	})
 
+	// setup groups and endpoints
 	groupRepo := group.NewPGXRepository(a.database, a.logger)
 	groupService := group.NewService(groupRepo, a.logger)
 	groupHandler := group.NewHandler(groupService, a.logger)
@@ -41,12 +36,33 @@ func (a *api) setup() http.Handler {
 	mux.HandleFunc("POST /groups", groupHandler.CreateGroup)
 	mux.HandleFunc("GET /groups", groupHandler.ListGroup)
 	mux.HandleFunc("GET /groups/{id}", groupHandler.FindGroup)
-	mux.HandleFunc("DEL /groups/{id}", groupHandler.DeleteGroup)
-	mux.HandleFunc("PUT /groups/{id}", groupHandler.UpdateGroup) // could do patch also
+	mux.HandleFunc("DELETE /groups/{id}", groupHandler.DeleteGroup)
+	mux.HandleFunc("PUT /groups/{id}", groupHandler.UpdateGroup)
+
+	// setup contacts and endpoints
+	contactRepo := contact.NewPGXRepository(a.database, a.logger)
+	contactService := contact.NewService(contactRepo, a.logger)
+	contactHandler := contact.NewHandler(contactService, a.logger)
+
+	mux.HandleFunc("POST /contacts", contactHandler.CreateContact)
+	mux.HandleFunc("GET /contacts", contactHandler.ListContact)
+	mux.HandleFunc("GET /contacts/{id}", contactHandler.FindContact)
+	mux.HandleFunc("DELETE /contacts/{id}", contactHandler.DeleteContact)
+	mux.HandleFunc("PUT /contacts/{id}", contactHandler.UpdateContact)
+
+	// group membership operations
+	// mux.HandleFunc("POST /groups/{id}/contacts", groupHandler.AddContact)
+	// mux.HandleFunc("DELETE /groups/{id}/contacts/{contactId}", groupHandler.RemoveContact)
+	// mux.HandleFunc("GET /groups/{id}/contacts", groupHandler.ListContact) // maybe naming is confusing
+	// mux.HandleFunc("GET /contacts/{id}/groups", contactHandler.ListGroup) // vaikka sama
+
+	// optionals if emperor wills it
+	// check if contact in group?
+	// mux.HandleFunc("POST /groups/{id}/contacts/bulk", groupHandler.AddContactToGroupBulk)
+	// mux.HandleFunc("DELETE /groups/{id}/contacts/bulk", groupHandler.RemoveContactFromGroupBulk)
 
 	var handler http.Handler = mux
 	handler = middleware.Log(handler, a.logger)
-	// could add more middleware here but i think more advanced ones will come from package :)()
 
 	return handler
 }

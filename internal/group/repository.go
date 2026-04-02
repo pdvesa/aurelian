@@ -19,8 +19,8 @@ type repository interface {
 }
 
 type PGXRepository struct {
-	db     *pgxpool.Pool
-	logger logging.Logger
+	db  *pgxpool.Pool
+	log logging.Logger
 }
 
 type Group struct {
@@ -35,8 +35,8 @@ func NewPGXRepository(db *pgxpool.Pool, log logging.Logger) repository {
 		panic("no nils please")
 	} // could use default logger if nil
 	return &PGXRepository{
-		db:     db,
-		logger: log,
+		db:  db,
+		log: log,
 	}
 }
 
