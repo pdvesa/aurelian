@@ -35,7 +35,7 @@ func (a *api) setup() http.Handler {
 
 	mux.HandleFunc("POST /groups", groupHandler.CreateGroup)
 	mux.HandleFunc("GET /groups", groupHandler.ListGroup)
-	mux.HandleFunc("GET /groups/{id}", groupHandler.FindGroup)
+	mux.Handle("/groups/{id}", middleware.Error(groupHandler.FindGroup, a.logger))
 	mux.HandleFunc("DELETE /groups/{id}", groupHandler.DeleteGroup)
 	mux.HandleFunc("PUT /groups/{id}", groupHandler.UpdateGroup)
 

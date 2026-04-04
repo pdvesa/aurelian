@@ -4,6 +4,7 @@ import (
 	"aurelian/internal/logging"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/google/uuid"
@@ -79,7 +80,7 @@ func (s *svc) findGroup(ctx context.Context, id uuid.UUID) (Group, error) {
 		// differ here errors from pgx, ctx etc...
 		if errors.Is(err, pgx.ErrNoRows) {
 			// i guess error wrapper is most pragmatic here
-			return Group{}, err
+			return Group{}, fmt.Errorf("failed to find group: %w", err)
 		}
 		return Group{}, err
 	}

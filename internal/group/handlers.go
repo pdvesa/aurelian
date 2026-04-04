@@ -4,6 +4,7 @@ package group
 import (
 	"aurelian/internal/logging"
 	"encoding/json"
+	"fmt"
 	"net/http"
 
 	"github.com/google/uuid"
@@ -16,6 +17,26 @@ const (
 type handler struct {
 	svc service
 	log logging.Logger
+}
+
+// dont know where these will be yet
+// error method for this will return the wrapped error string
+type GroupError struct {
+	Status  int
+	Err     string
+	Details string
+}
+
+func (e *GroupError) Error() string {
+	return e.Err
+}
+
+func NewError(status int, message string, details string) *GroupError {
+	return &GroupError{
+		Status:  status,
+		Err:     message,
+		Details: details,
+	}
 }
 
 func NewHandler(s service, l logging.Logger) *handler {
@@ -85,29 +106,30 @@ func (h *handler) ListGroup(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h *handler) FindGroup(w http.ResponseWriter, r *http.Request) {
+func (h *handler) FindGroup(w http.ResponseWriter, r *http.Request) error {
+	h.log.Debug("first handler call")
 	defer r.Body.Close()
 
 	unparsedID := r.PathValue("id")
 	if unparsedID == "" {
-		h.log.Error("no group_id")
-		http.Error(w, "no group_id", http.StatusBadRequest)
-		return
+		// h.log.Error("no group_id")
+		// http.Error(w, "no group_id", http.StatusBadRequest)
+		return fmt.Errorf("no group_id")
 	}
 
 	id, err := uuid.Parse(unparsedID)
 	if err != nil {
-		h.log.Error("invalid group_id", "err", err)
-		http.Error(w, "invalid group_id", http.StatusBadRequest)
-		return
+		// h.log.Error("invalid group_id", "err", err)
+		// http.Error(w, "invalid group_id", http.StatusBadRequest)
+		return NewError(http.StatusBadRequest, err.Error(), "")
 	}
 
 	group, err := h.svc.findGroup(r.Context(), id)
 	if err != nil {
 		// differ errors, here not found by far most common
-		h.log.Error("failed to find group", "id", id, "error", err)
-		http.Error(w, "failed to find group", http.StatusInternalServerError)
-		return
+		// h.log.Error("failed to find group", "id", id, "error", err)
+		// http.Error(w, "failed to find group", http.StatusInternalServerError)
+		return NewError(http.StatusBadRequest, err.Error(), "")
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -117,6 +139,7 @@ func (h *handler) FindGroup(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		h.log.Error("failed to encode json", "error", err)
 	}
+	return nil
 }
 
 func (h *handler) DeleteGroup(w http.ResponseWriter, r *http.Request) {

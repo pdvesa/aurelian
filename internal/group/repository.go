@@ -3,6 +3,7 @@ package group
 import (
 	"aurelian/internal/logging"
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -60,7 +61,7 @@ func (repo *PGXRepository) createGroup(ctx context.Context, req CreateGroupReque
 		&group.CreatedAt,
 	)
 	if err != nil {
-		return Group{}, err
+		return Group{}, fmt.Errorf("createGroup: %w", err)
 	}
 
 	return group, nil
