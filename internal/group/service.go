@@ -48,12 +48,23 @@ func (s *svc) createGroup(ctx context.Context, req CreateGroupRequest) (Group, e
 	s.log.Debug("create group request", "req", req)
 
 	// other input checks like mojis etc?
+	// could blacklist names but EH
 	req.Name = strings.TrimSpace(req.Name)
 
-	// json decoding from uuid package should have verified everything
+	// uuid gets checked at decoding
 	group, err := s.repo.createGroup(ctx, req)
 	if err != nil {
-		// differ here errors from pgx, ctx etc... currently everything is so simple that pretty much all error from here are likely 500
+
+		// could wrap all the most common ones
+		if errors.Is(err, context.DeadlineExceeded) {
+			return Group{}, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
+		}
+
+		// dont know what return
+		if errors.Is(err, context.Canceled) {
+			return Group{}, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
+		}
+
 		return Group{}, err
 	}
 
@@ -65,7 +76,15 @@ func (s *svc) createGroup(ctx context.Context, req CreateGroupRequest) (Group, e
 func (s *svc) listGroup(ctx context.Context) ([]Group, error) {
 	groups, err := s.repo.listGroup(ctx)
 	if err != nil {
-		// differ here errors from pgx, ctx etc... currently everything is so simple that pretty much all error from here are likely 500
+
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
+		}
+
+		if errors.Is(err, context.Canceled) {
+			return nil, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
+		}
+
 		return nil, err
 	}
 
@@ -77,11 +96,19 @@ func (s *svc) listGroup(ctx context.Context) ([]Group, error) {
 func (s *svc) findGroup(ctx context.Context, id uuid.UUID) (Group, error) {
 	group, err := s.repo.findGroup(ctx, id)
 	if err != nil {
-		// differ here errors from pgx, ctx etc...
+
 		if errors.Is(err, pgx.ErrNoRows) {
-			// i guess error wrapper is most pragmatic here
-			return Group{}, fmt.Errorf("failed to find group: %w", err)
+			return Group{}, fmt.Errorf("%w: %v", ErrGroupNotFound, err)
 		}
+
+		if errors.Is(err, context.DeadlineExceeded) {
+			return Group{}, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
+		}
+
+		if errors.Is(err, context.Canceled) {
+			return Group{}, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
+		}
+
 		return Group{}, err
 	}
 
@@ -93,11 +120,19 @@ func (s *svc) findGroup(ctx context.Context, id uuid.UUID) (Group, error) {
 func (s *svc) deleteGroup(ctx context.Context, id uuid.UUID) error {
 	err := s.repo.deleteGroup(ctx, id)
 	if err != nil {
-		// differ here errors from pgx, ctx etc...
+
 		if errors.Is(err, pgx.ErrNoRows) {
-			// i guess error wrapper is most pragmatic here
-			return err
+			return ErrGroupNotFound
 		}
+
+		if errors.Is(err, context.DeadlineExceeded) {
+			return ErrRequestTimeout
+		}
+
+		if errors.Is(err, context.Canceled) {
+			return ErrRequestTimeout
+		}
+
 		return err
 	}
 
@@ -107,17 +142,23 @@ func (s *svc) deleteGroup(ctx context.Context, id uuid.UUID) error {
 func (s *svc) updateGroup(ctx context.Context, id uuid.UUID, req UpdateGroupRequest) (Group, error) {
 	s.log.Debug("update group request", "req", req)
 
-	// other input checks like mojis etc?
 	req.Name = strings.TrimSpace(req.Name)
 
-	// json decoding from uuid package should have verified everything
 	group, err := s.repo.updateGroup(ctx, id, req)
 	if err != nil {
-		// differ here errors from pgx, ctx etc...
+
 		if errors.Is(err, pgx.ErrNoRows) {
-			// i guess error wrapper is most pragmatic here
-			return Group{}, err
+			return Group{}, fmt.Errorf("%w: %v", ErrGroupNotFound, err)
 		}
+
+		if errors.Is(err, context.DeadlineExceeded) {
+			return Group{}, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
+		}
+
+		if errors.Is(err, context.Canceled) {
+			return Group{}, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
+		}
+
 		return Group{}, err
 	}
 
