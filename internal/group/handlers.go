@@ -33,6 +33,7 @@ func NewHandler(s service, l logging.Logger) *handler {
 func (h *handler) CreateGroup(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
+	// dependent on definition of request in service, dont like it
 	var req CreateGroupRequest
 	err := json.NewDecoder(r.Body).Decode(&req)
 	if err != nil {

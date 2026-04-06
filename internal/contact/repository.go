@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// this is dependent on callers definition of request which is eh but in this case not world ending
 type repository interface {
 	createContact(ctx context.Context, req CreateContactRequest) (Contact, error)
 	listContact(ctx context.Context) ([]Contact, error)

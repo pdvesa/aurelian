@@ -2,6 +2,10 @@
 
 // IDEAS HERE, I DONT THINK THIS WILL EXIST IN FINAL PRODUCT
 
+// HERE PLACEHOLDERS FOR ERRER RETURNING HANDLERS THAT ARE READY TO REPLACE
+
+// GO HTTP PACKAGE IS NOT ANSWERING JSON
+
 //idea is to map json messages for client and still be able to print more specific errors
 /*type ApiError struct {
 	Status int
@@ -52,4 +56,33 @@ func NewApiError(status int, err error) ApiError {
 		Status: status,
 		Err:    err.Error(),
 	}
+}
+
+// dont know where these will be yet
+// error method for this will return the wrapped error string
+type GroupError struct {
+	Status  int
+	Err     string
+	Details string
+}
+
+func (e *GroupError) Error() string {
+	return e.Err
+}
+
+func NewError(status int, message string, details string) *GroupError {
+	return &GroupError{
+		Status:  status,
+		Err:     message,
+		Details: details,
+	}
+}
+
+// could also
+type AppError struct {
+	// err from lib functions
+	LibErr error
+	// our own errors/details
+	SvcErr error
+	// status/details?
 }

@@ -4,6 +4,7 @@ import (
 	"aurelian/internal/logging"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/google/uuid"
@@ -48,12 +49,23 @@ func (s *svc) createContact(ctx context.Context, req CreateContactRequest) (Cont
 	s.log.Debug("create contact request", "req", req)
 
 	// other input checks like mojis etc?
+	// could blacklist names but EH
 	req.Name = strings.TrimSpace(req.Name)
 	req.Number = strings.TrimSpace(req.Number)
 
 	contact, err := s.repo.createContact(ctx, req)
 	if err != nil {
-		// differ here errors from pgx, ctx etc... currently everything is so simple that pretty much all error from here are likely 500
+
+		// could wrap all the most common ones
+		if errors.Is(err, context.DeadlineExceeded) {
+			return Contact{}, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
+		}
+
+		// dont know what return
+		if errors.Is(err, context.Canceled) {
+			return Contact{}, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
+		}
+
 		return Contact{}, err
 	}
 
@@ -65,7 +77,15 @@ func (s *svc) createContact(ctx context.Context, req CreateContactRequest) (Cont
 func (s *svc) listContact(ctx context.Context) ([]Contact, error) {
 	contacts, err := s.repo.listContact(ctx)
 	if err != nil {
-		// differ here errors from pgx, ctx etc... currently everything is so simple that pretty much all error from here are likely 500
+
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
+		}
+
+		if errors.Is(err, context.Canceled) {
+			return nil, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
+		}
+
 		return nil, err
 	}
 
@@ -77,11 +97,19 @@ func (s *svc) listContact(ctx context.Context) ([]Contact, error) {
 func (s *svc) findContact(ctx context.Context, id uuid.UUID) (Contact, error) {
 	contact, err := s.repo.findContact(ctx, id)
 	if err != nil {
-		// differ here errors from pgx, ctx etc...
+
 		if errors.Is(err, pgx.ErrNoRows) {
-			// i guess error wrapper is most pragmatic here
-			return Contact{}, err
+			return Contact{}, fmt.Errorf("%w: %v", ErrContactNotFound, err)
 		}
+
+		if errors.Is(err, context.DeadlineExceeded) {
+			return Contact{}, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
+		}
+
+		if errors.Is(err, context.Canceled) {
+			return Contact{}, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
+		}
+
 		return Contact{}, err
 	}
 
@@ -93,11 +121,19 @@ func (s *svc) findContact(ctx context.Context, id uuid.UUID) (Contact, error) {
 func (s *svc) deleteContact(ctx context.Context, id uuid.UUID) error {
 	err := s.repo.deleteContact(ctx, id)
 	if err != nil {
-		// differ here errors from pgx, ctx etc...
+
 		if errors.Is(err, pgx.ErrNoRows) {
-			// i guess error wrapper is most pragmatic here
-			return err
+			return ErrContactNotFound
 		}
+
+		if errors.Is(err, context.DeadlineExceeded) {
+			return ErrRequestTimeout
+		}
+
+		if errors.Is(err, context.Canceled) {
+			return ErrRequestTimeout
+		}
+
 		return err
 	}
 
@@ -112,11 +148,19 @@ func (s *svc) updateContact(ctx context.Context, id uuid.UUID, req UpdateContact
 
 	contact, err := s.repo.updateContact(ctx, id, req)
 	if err != nil {
-		// differ here errors from pgx, ctx etc...
+
 		if errors.Is(err, pgx.ErrNoRows) {
-			// i guess error wrapper is most pragmatic here
-			return Contact{}, err
+			return Contact{}, fmt.Errorf("%w: %v", ErrContactNotFound, err)
 		}
+
+		if errors.Is(err, context.DeadlineExceeded) {
+			return Contact{}, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
+		}
+
+		if errors.Is(err, context.Canceled) {
+			return Contact{}, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
+		}
+
 		return Contact{}, err
 	}
 
