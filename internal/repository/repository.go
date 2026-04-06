@@ -47,6 +47,7 @@ func NewPGXPool(cfg config.Config, log logging.Logger) (*pgxpool.Pool, error) {
 	//can be used to set up mroe options to db driver, parse from envs maybe
 	//moe db setup functions to own file later
 
+	// THERE IS PROBLEM WITH THIS LAUNCH THAT DB WONT TIMEOUT REQS AND CLIENT CONNECTION WILL EVENTUALLY BE TERMINATED BY HTTP
 	db, err := pgxpool.New(context.Background(), databaseURL)
 	if err != nil {
 		log.Error("unable to create db connection pool", "err", err)

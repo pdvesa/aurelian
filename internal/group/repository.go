@@ -3,6 +3,7 @@ package group
 import (
 	"aurelian/internal/logging"
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -10,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// this is dependent on callers definition of request which is eh but in this case not world ending
 type repository interface {
 	createGroup(ctx context.Context, req CreateGroupRequest) (Group, error)
 	listGroup(ctx context.Context) ([]Group, error)
@@ -60,7 +62,7 @@ func (repo *PGXRepository) createGroup(ctx context.Context, req CreateGroupReque
 		&group.CreatedAt,
 	)
 	if err != nil {
-		return Group{}, err
+		return Group{}, fmt.Errorf("createGroup: %w", err)
 	}
 
 	return group, nil
@@ -118,7 +120,6 @@ func (repo *PGXRepository) findGroup(ctx context.Context, id uuid.UUID) (Group, 
 		&group.CreatedAt,
 	)
 	if err != nil {
-		// do we just return error here or test for not found etc?
 		return Group{}, err
 	}
 
