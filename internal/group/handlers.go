@@ -1,4 +1,4 @@
-// Package group placeholder
+// Package group PLACEHOLDER for static
 package group
 
 import (
@@ -9,6 +9,10 @@ import (
 
 	"github.com/google/uuid"
 )
+
+// dependent on definition of request in service, dont like it
+// same problem in other package
+// could use anonymous structs
 
 const (
 	MaxUsernameLength = 255 // from migrations
@@ -33,17 +37,10 @@ func NewHandler(s service, l logging.Logger) *handler {
 func (h *handler) CreateGroup(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
-	// dependent on definition of request in service, dont like it
 	var req CreateGroupRequest
 	err := json.NewDecoder(r.Body).Decode(&req)
 	if err != nil {
-		// i dont really like this, esp print output
-		// also i wanted to have the handle in return in case handlers will return errors in future
-		// maybe make it struct
-		// then could make handlers return error interface
-		// could also make separate errors functions
-		// makes it more garbage because some handling is here and some in service
-		// also in this specific case it could also be that uuid was faulty
+		// check uuid error and maybe make specific Err
 		h.handleError(w, errors.Join(ErrInvalidJSON, err))
 		return
 	}
@@ -168,6 +165,89 @@ func (h *handler) UpdateGroup(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 
 	err = json.NewEncoder(w).Encode(group)
+	if err != nil {
+		h.log.Error("failed to encode json", "error", err)
+	}
+}
+
+func (h *handler) AddContact(w http.ResponseWriter, r *http.Request) {
+	defer r.Body.Close()
+
+	unparsedID := r.PathValue("id")
+
+	groupID, err := uuid.Parse(unparsedID)
+	if err != nil {
+		h.handleError(w, errors.Join(ErrInvalidGroupID, err))
+		return
+	}
+
+	var req struct {
+		ContactID uuid.UUID `json:"id"`
+	}
+	err = json.NewDecoder(r.Body).Decode(&req)
+	if err != nil {
+		h.handleError(w, errors.Join(ErrInvalidJSON, err))
+		return
+	}
+
+	err = h.svc.addContact(r.Context(), groupID, req.ContactID)
+	if err != nil {
+		h.handleError(w, err)
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent) // idk correct rest return, this will do
+}
+
+func (h *handler) RemoveContact(w http.ResponseWriter, r *http.Request) {
+	defer r.Body.Close()
+
+	unparsedID := r.PathValue("groupId")
+
+	groupID, err := uuid.Parse(unparsedID)
+	if err != nil {
+		h.handleError(w, errors.Join(ErrInvalidGroupID, err))
+		return
+	}
+
+	unparsedID = r.PathValue("contactId")
+
+	contactID, err := uuid.Parse(unparsedID)
+	if err != nil {
+		h.handleError(w, errors.Join(ErrInvalidContactID, err))
+		return
+	}
+
+	err = h.svc.removeContact(r.Context(), groupID, contactID)
+	if err != nil {
+		h.handleError(w, err)
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *handler) ListContact(w http.ResponseWriter, r *http.Request) {
+	defer r.Body.Close()
+
+	unparsedID := r.PathValue("id")
+
+	id, err := uuid.Parse(unparsedID)
+	if err != nil {
+		h.handleError(w, errors.Join(ErrInvalidGroupID, err))
+		return
+	}
+
+	contacts, err := h.svc.listContact(r.Context(), id)
+	if err != nil {
+		h.handleError(w, err)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+
+	err = json.NewEncoder(w).Encode(contacts)
 	if err != nil {
 		h.log.Error("failed to encode json", "error", err)
 	}

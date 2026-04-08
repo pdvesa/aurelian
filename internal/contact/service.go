@@ -17,7 +17,9 @@ type service interface {
 	findContact(ctx context.Context, id uuid.UUID) (Contact, error)
 	deleteContact(ctx context.Context, id uuid.UUID) error
 	updateContact(ctx context.Context, id uuid.UUID, req UpdateContactRequest) (Contact, error)
-	// listGroup(ctx context.Context, id uuid.UUID) ([]group.Group, error)
+
+	// join table operations
+	listGroup(ctx context.Context, id uuid.UUID) ([]GroupDTO, error)
 }
 
 type svc struct {
@@ -61,7 +63,7 @@ func (s *svc) createContact(ctx context.Context, req CreateContactRequest) (Cont
 			return Contact{}, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
 		}
 
-		// dont know what return
+		// dont know what to return
 		if errors.Is(err, context.Canceled) {
 			return Contact{}, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
 		}
@@ -169,6 +171,30 @@ func (s *svc) updateContact(ctx context.Context, id uuid.UUID, req UpdateContact
 	return contact, nil
 }
 
-//func (s *svc) listGroup(ctx context.Context, id uuid.UUID) ([]group.Group, error) {
-//	return nil, nil
-//}
+func (s *svc) listGroup(ctx context.Context, id uuid.UUID) ([]GroupDTO, error) {
+	groups, err := s.repo.listGroup(ctx, id)
+	if err != nil {
+
+		// no groups in contact
+		// not world ending here but have to import pgx in order to differ here
+		// could just return domain error from repo layer
+		// also the repo already returns empty slice but i guess this is instantly readable here
+		if errors.Is(err, pgx.ErrNoRows) {
+			return []GroupDTO{}, nil
+		}
+
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
+		}
+
+		if errors.Is(err, context.Canceled) {
+			return nil, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
+		}
+
+		return nil, err
+	}
+
+	s.log.Debug("list groups per contact return", "grp", groups)
+
+	return groups, nil
+}

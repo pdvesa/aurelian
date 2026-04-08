@@ -51,10 +51,10 @@ func (a *api) setup() http.Handler {
 	mux.HandleFunc("PUT /contacts/{id}", contactHandler.UpdateContact)
 
 	// group membership operations
-	// mux.HandleFunc("POST /groups/{id}/contacts", groupHandler.AddContact)
-	// mux.HandleFunc("DELETE /groups/{id}/contacts/{contactId}", groupHandler.RemoveContact)
-	// mux.HandleFunc("GET /groups/{id}/contacts", groupHandler.ListContact) // maybe naming is confusing
-	// mux.HandleFunc("GET /contacts/{id}/groups", contactHandler.ListGroup) // vaikka sama
+	mux.HandleFunc("POST /groups/{id}/contacts", groupHandler.AddContact)
+	mux.HandleFunc("DELETE /groups/{groupId}/contacts/{contactId}", groupHandler.RemoveContact)
+	mux.HandleFunc("GET /groups/{id}/contacts", groupHandler.ListContact) // maybe naming is confusing
+	mux.HandleFunc("GET /contacts/{id}/groups", contactHandler.ListGroup) // vaikka sama
 
 	// optionals if emperor wills it
 	// check if contact in group?

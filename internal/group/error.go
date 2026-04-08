@@ -6,27 +6,31 @@ import (
 	"net/http"
 )
 
-// examples
-// i dont know if these should be just raw 404,400 etc matches or with small details liek these
-// still wont be realyl descriptive for some api errors etc.
+// could use map to map them and get rid of switch as im starting to dislike this
+// wont be really descriptive for some api errors etc.
+// still better than just status to text
+
+// could also just use struct and match error interface
+// middleware error logger and returning error from handler still option
+// could also make ErrGroup... etc. functions to make error returns more pleasant to read
+// i think the error struct with status code/details/whatever set in service and/or handler would be easier to maintain than ghazillion diffirent domain errors
+
 var (
-	ErrGroupNotFound   = errors.New("group not found")
-	ErrGroupNotUnique  = errors.New("group already exists")
-	ErrInvalidJSON     = errors.New("invalid json body")
-	ErrInvalidRequest  = errors.New("invalid request parameter(s)")
-	ErrInvalidGroupID  = errors.New("invalid group_id")
-	ErrDatabaseTimeout = errors.New("database timeout")
-	ErrRequestTimeout  = errors.New("request timeout")
+	ErrGroupNotFound    = errors.New("group not found")
+	ErrGroupNotUnique   = errors.New("group already exists")
+	ErrNonExisting      = errors.New("resource does not exist") // for join tables, should differ which key is failing
+	ErrInvalidJSON      = errors.New("invalid json body")
+	ErrInvalidRequest   = errors.New("invalid request parameter(s)")
+	ErrInvalidGroupID   = errors.New("invalid group_id")
+	ErrInvalidContactID = errors.New("invalid contact_id")
+	ErrDatabaseTimeout  = errors.New("database timeout")
+	ErrRequestTimeout   = errors.New("request timeout")
 )
 
 // if handlers changed to return errors simply modify this func instead of every handler
 // writer would be useless though
 // not supporting extra details for now (not going to face public anyways)
-// the other way with returning error struct matching interface from handler into middleware handles details if needed
-// i think the error struct with status code set in service and/or handler would be easier to maintain than ghazillion diffirent domain errors
-// this system also lacks more defined error messages for endpoint
 // i dont know if handler should own this, i guess its okay, nobody else SHOULD NOT use it anyway
-// i also think this would be pain in the ass to maintain in bigger app
 func (h *handler) handleError(w http.ResponseWriter, err error) {
 	var status int
 	var message string
@@ -39,6 +43,10 @@ func (h *handler) handleError(w http.ResponseWriter, err error) {
 		status = http.StatusConflict
 		message = ErrGroupNotUnique.Error()
 
+	case errors.Is(err, ErrNonExisting):
+		status = http.StatusNotFound
+		message = ErrNonExisting.Error()
+
 	case errors.Is(err, ErrInvalidJSON):
 		status = http.StatusBadRequest
 		message = ErrInvalidJSON.Error()
@@ -50,6 +58,10 @@ func (h *handler) handleError(w http.ResponseWriter, err error) {
 	case errors.Is(err, ErrInvalidGroupID):
 		status = http.StatusBadRequest
 		message = ErrInvalidGroupID.Error()
+
+	case errors.Is(err, ErrInvalidContactID):
+		status = http.StatusBadRequest
+		message = ErrInvalidContactID.Error()
 
 	case errors.Is(err, ErrDatabaseTimeout):
 		status = http.StatusGatewayTimeout
@@ -77,7 +89,6 @@ func (h *handler) handleError(w http.ResponseWriter, err error) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	// comical, i guess local copy is okaey
 	err = json.NewEncoder(w).Encode(response)
 	if err != nil {
 		h.log.Error("failed to encode json", "err", err)

@@ -17,7 +17,7 @@ type repository interface {
 	findContact(ctx context.Context, id uuid.UUID) (Contact, error)
 	deleteContact(ctx context.Context, id uuid.UUID) error
 	updateContact(ctx context.Context, id uuid.UUID, req UpdateContactRequest) (Contact, error)
-	// listGroup(ctx context.Context, id uuid.UUID) ([]group.Group, error)
+	listGroup(ctx context.Context, id uuid.UUID) ([]GroupDTO, error)
 }
 
 type PGXRepository struct {
@@ -30,6 +30,12 @@ type Contact struct {
 	Name      string    `json:"name"`
 	Number    string    `json:"number"`
 	CreatedAt time.Time `json:"created_at"`
+}
+
+type GroupDTO struct {
+	ID       uuid.UUID `json:"id"`
+	SenderID uuid.UUID `json:"sender_id"`
+	Name     string    `json:"name"`
 }
 
 func NewPGXRepository(db *pgxpool.Pool, log logging.Logger) repository {
@@ -82,7 +88,7 @@ func (repo *PGXRepository) listContact(ctx context.Context) ([]Contact, error) {
 	var contacts []Contact
 	for rows.Next() {
 		var contact Contact
-		err := rows.Scan(
+		err = rows.Scan(
 			&contact.ID,
 			&contact.Name,
 			&contact.Number,
@@ -171,6 +177,41 @@ func (repo *PGXRepository) updateContact(ctx context.Context, id uuid.UUID, req 
 	return contact, nil
 }
 
-//func (repo *PGXRepository) listGroup(ctx context.Context, id uuid.UUID) ([]group.Group, error) {
-//	return nil, nil
-//}
+func (repo *PGXRepository) listGroup(ctx context.Context, id uuid.UUID) ([]GroupDTO, error) {
+	query := `
+		SELECT g.id, g.sender_id, g.name
+		FROM contact_groups g
+		JOIN contact_group_members cgm ON g.id = cgm.group_id
+		WHERE cgm.contact_id = $1
+		ORDER BY g.name ASC`
+
+	rows, err := repo.db.Query(ctx,
+		query,
+		id, //$1
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var groups []GroupDTO
+	for rows.Next() {
+		var group GroupDTO
+		err = rows.Scan(
+			&group.ID,
+			&group.SenderID,
+			&group.Name,
+		)
+		if err != nil {
+			return nil, err
+		}
+		groups = append(groups, group)
+	}
+
+	err = rows.Err()
+	if err != nil {
+		return nil, err
+	}
+
+	return groups, nil
+}
