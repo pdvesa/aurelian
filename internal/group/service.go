@@ -9,7 +9,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
+
+// one problems is that we import pgx package here to differ some errors
 
 type service interface {
 	createGroup(ctx context.Context, req CreateGroupRequest) (Group, error)
@@ -17,6 +20,11 @@ type service interface {
 	findGroup(ctx context.Context, id uuid.UUID) (Group, error)
 	deleteGroup(ctx context.Context, id uuid.UUID) error
 	updateGroup(ctx context.Context, id uuid.UUID, req UpdateGroupRequest) (Group, error)
+
+	// join table operations + naming
+	addContact(ctx context.Context, groupID, contactID uuid.UUID) error
+	removeContact(ctx context.Context, groupID, contactID uuid.UUID) error
+	listContact(ctx context.Context, id uuid.UUID) ([]ContactDTO, error)
 }
 
 type svc struct {
@@ -29,7 +37,6 @@ type CreateGroupRequest struct {
 	Name     string    `json:"name"`
 }
 
-// no sender id copy shenanigans
 type UpdateGroupRequest struct {
 	Name string `json:"name"`
 }
@@ -165,4 +172,84 @@ func (s *svc) updateGroup(ctx context.Context, id uuid.UUID, req UpdateGroupRequ
 	s.log.Debug("update group return", "grp", group)
 
 	return group, nil
+}
+
+func (s *svc) addContact(ctx context.Context, groupID, ContactID uuid.UUID) error {
+	err := s.repo.addContact(ctx, groupID, ContactID)
+	if err != nil {
+
+		// same problem as in other package
+		// decide if we check pgx errors here or return domain errors form repo layer
+		// i dont think changing db is going to happen (thats why no sql driver interface)
+		// still this layer "knows" maybe bit too much from dependency
+		var pgxErr *pgconn.PgError
+		if errors.As(err, &pgxErr) && pgxErr.Code == "23503" {
+			return fmt.Errorf("%w: %v", ErrNonExisting, err)
+		}
+
+		// duplicate, check if logic works, think about return
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+
+		if errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("%w: %v", ErrRequestTimeout, err)
+		}
+
+		if errors.Is(err, context.Canceled) {
+			return fmt.Errorf("%w: %v", ErrRequestTimeout, err)
+		}
+
+		return err
+	}
+
+	return nil
+}
+
+func (s *svc) removeContact(ctx context.Context, groupID, ContactID uuid.UUID) error {
+	err := s.repo.removeContact(ctx, groupID, ContactID)
+	if err != nil {
+
+		// not found
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("%w: %v", ErrNonExisting, err)
+		}
+
+		if errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("%w: %v", ErrRequestTimeout, err)
+		}
+
+		if errors.Is(err, context.Canceled) {
+			return fmt.Errorf("%w: %v", ErrRequestTimeout, err)
+		}
+
+		return err
+	}
+
+	return nil
+}
+
+func (s *svc) listContact(ctx context.Context, id uuid.UUID) ([]ContactDTO, error) {
+	contacts, err := s.repo.listContact(ctx, id)
+	if err != nil {
+
+		// empty
+		if errors.Is(err, pgx.ErrNoRows) {
+			return []ContactDTO{}, nil
+		}
+
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
+		}
+
+		if errors.Is(err, context.Canceled) {
+			return nil, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
+		}
+
+		return nil, err
+	}
+
+	s.log.Debug("list contacts per group return", "cnt", contacts)
+
+	return contacts, nil
 }

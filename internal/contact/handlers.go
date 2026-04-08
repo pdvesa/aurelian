@@ -1,3 +1,4 @@
+// Package contact PLACEHOLDER for static
 package contact
 
 import (
@@ -169,4 +170,27 @@ func (h *handler) UpdateContact(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) ListGroup(w http.ResponseWriter, r *http.Request) {
+	defer r.Body.Close()
+
+	unparsedID := r.PathValue("id")
+
+	id, err := uuid.Parse(unparsedID)
+	if err != nil {
+		h.handleError(w, errors.Join(ErrInvalidContactID, err))
+		return
+	}
+
+	groups, err := h.svc.listGroup(r.Context(), id)
+	if err != nil {
+		h.handleError(w, err)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+
+	err = json.NewEncoder(w).Encode(groups)
+	if err != nil {
+		h.log.Error("failed to encode json", "error", err)
+	}
 }

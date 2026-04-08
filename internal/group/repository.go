@@ -18,6 +18,11 @@ type repository interface {
 	findGroup(ctx context.Context, id uuid.UUID) (Group, error)
 	deleteGroup(ctx context.Context, id uuid.UUID) error
 	updateGroup(ctx context.Context, id uuid.UUID, req UpdateGroupRequest) (Group, error)
+
+	// join table operations
+	addContact(ctx context.Context, groupID, contactID uuid.UUID) error
+	removeContact(ctx context.Context, groupID, contactID uuid.UUID) error
+	listContact(ctx context.Context, id uuid.UUID) ([]ContactDTO, error)
 }
 
 type PGXRepository struct {
@@ -30,7 +35,18 @@ type Group struct {
 	SenderID  uuid.UUID `json:"sender_id"`
 	Name      string    `json:"name"`
 	CreatedAt time.Time `json:"created_at"`
-} // example, i dont know if these db structs should be somewhere else, i will need alot structs for gazillino requests
+}
+
+// could use contact from contact package but then dependencys get annoying
+// this would be annoying to maintain though if contacts change
+// same problem in other package
+// also id prolyl not needed
+
+type ContactDTO struct {
+	ID     uuid.UUID `json:"id"`
+	Name   string    `json:"name"`
+	Number string    `json:"number"`
+}
 
 func NewPGXRepository(db *pgxpool.Pool, log logging.Logger) repository {
 	if db == nil || log == nil {
@@ -133,7 +149,8 @@ func (repo *PGXRepository) deleteGroup(ctx context.Context, id uuid.UUID) error 
 
 	ct, err := repo.db.Exec(ctx,
 		query,
-		id)
+		id, //$1
+	)
 	if err != nil {
 		return err
 	}
@@ -168,4 +185,85 @@ func (repo *PGXRepository) updateGroup(ctx context.Context, id uuid.UUID, req Up
 	}
 
 	return group, nil
+}
+
+func (repo *PGXRepository) addContact(ctx context.Context, groupID, contactID uuid.UUID) error {
+	query := `
+		INSERT INTO contact_group_members (group_id, contact_id)
+		VALUES ($1, $2)
+		ON CONFLICT DO NOTHING`
+
+	ct, err := repo.db.Exec(ctx,
+		query,
+		groupID,   //$1
+		contactID, //$2
+	)
+	if err != nil {
+		return err
+	}
+
+	if ct.RowsAffected() == 0 {
+		return pgx.ErrNoRows
+	}
+
+	return nil
+}
+
+func (repo *PGXRepository) removeContact(ctx context.Context, groupID, contactID uuid.UUID) error {
+	query := `
+		DELETE FROM contact_group_members
+		WHERE group_id = $1 AND contact_id = $2`
+
+	ct, err := repo.db.Exec(ctx,
+		query,
+		groupID,   //$1
+		contactID, //$2
+	)
+	if err != nil {
+		return err
+	}
+
+	if ct.RowsAffected() == 0 {
+		return pgx.ErrNoRows // could fmt.error
+	}
+
+	return nil
+}
+
+func (repo *PGXRepository) listContact(ctx context.Context, id uuid.UUID) ([]ContactDTO, error) {
+	query := `
+		SELECT c.id, c.name, c.number
+		FROM contacts c
+		JOIN contact_group_members cgm ON c.id = cgm.contact_id
+		WHERE cgm.group_id = $1
+		ORDER BY c.name ASC`
+
+	rows, err := repo.db.Query(ctx,
+		query,
+		id, //$1
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var contacts []ContactDTO
+	for rows.Next() {
+		var contact ContactDTO
+		err := rows.Scan(
+			&contact.ID,
+			&contact.Name,
+			&contact.Number)
+		if err != nil {
+			return nil, err
+		}
+		contacts = append(contacts, contact)
+	}
+
+	err = rows.Err()
+	if err != nil {
+		return nil, err
+	}
+
+	return contacts, nil
 }
