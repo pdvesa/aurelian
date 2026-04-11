@@ -99,7 +99,7 @@ func (repo *PGXRepository) listGroup(ctx context.Context) ([]Group, error) {
 	var groups []Group
 	for rows.Next() {
 		var group Group
-		err := rows.Scan(
+		err = rows.Scan(
 			&group.ID,
 			&group.SenderID,
 			&group.Name,
@@ -250,7 +250,7 @@ func (repo *PGXRepository) listContact(ctx context.Context, id uuid.UUID) ([]Con
 	var contacts []ContactDTO
 	for rows.Next() {
 		var contact ContactDTO
-		err := rows.Scan(
+		err = rows.Scan(
 			&contact.ID,
 			&contact.Name,
 			&contact.Number)

@@ -6,11 +6,14 @@ import (
 	"aurelian/internal/group"
 	"aurelian/internal/logging"
 	"aurelian/internal/middleware"
+	"aurelian/internal/sms"
 	"fmt"
 	"net/http"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+// could test one handler layer to be changed to diffirent server protocol in future (for fun)
 
 // the db connection could be abstracted away with sql.DB but that does not seem necessery
 type api struct {
@@ -56,10 +59,16 @@ func (a *api) setup() http.Handler {
 	mux.HandleFunc("GET /groups/{id}/contacts", groupHandler.ListContact) // maybe naming is confusing
 	mux.HandleFunc("GET /contacts/{id}/groups", contactHandler.ListGroup) // vaikka sama
 
-	// optionals if emperor wills it
+	// optionals if the emperor wills it
 	// check if contact in group?
 	// mux.HandleFunc("POST /groups/{id}/contacts/bulk", groupHandler.AddContactToGroupBulk)
 	// mux.HandleFunc("DELETE /groups/{id}/contacts/bulk", groupHandler.RemoveContactFromGroupBulk)
+
+	// setup sms and endpoint(s)
+	smsService := sms.NewService(a.logger)
+	smsHandler := sms.NewHandler(smsService, a.logger)
+
+	mux.HandleFunc("POST /send_sms", smsHandler.SendSMS)
 
 	var handler http.Handler = mux
 	handler = middleware.Log(handler, a.logger)

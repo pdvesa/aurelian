@@ -14,6 +14,9 @@ const timeoutNotify time.Duration = 300 * time.Second
 type Config struct {
 	HTTP HTTPConfig
 	DB   DBConfig
+	// JWTSecret []byte
+	// Auth AuthConfig
+	// SMS  SMSConfig
 }
 
 type HTTPConfig struct {
@@ -32,6 +35,14 @@ type DBConfig struct {
 	// dbname string
 	// etc
 }
+
+/*type AuthConfig struct {
+	JWTSecret []byte
+}
+
+type SMSConfig struct {
+	Address string
+}*/
 
 func NewConfig() (Config, error) {
 	cfg := Config{

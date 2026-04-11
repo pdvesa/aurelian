@@ -1,13 +1,65 @@
 package sms
 
 import (
+	"aurelian/internal/logging"
 	"context"
-	"time"
 
 	"github.com/google/uuid"
 )
 
-type GroupMessage struct {
+type service interface {
+	sendSMS(ctx context.Context, req sendSMSRequest) error
+}
+
+type smsGateway interface {
+	sendSMS(ctx context.Context, id uuid.UUID) error // not sure yet
+}
+
+type svc struct {
+	gateway smsGateway
+	repo    repository
+	log     logging.Logger
+}
+
+type smsRouter struct{}
+
+type teliaGateway struct{}
+
+type recipientType string
+
+const (
+	recipientContacts recipientType = "contacts"
+	recipientGroups   recipientType = "groups"
+)
+
+type recipient struct {
+	Type recipientType `json:"type"`
+	ID   uuid.UUID     `json:"id"`
+}
+
+// allows mixed senders against original plan
+type sendSMSRequest struct {
+	SenderID   uuid.UUID   `json:"sender_id"`
+	Message    string      `json:"message"`
+	Recipients []recipient `json:"recipient"`
+}
+
+func NewService(g smsGateway, r repository, l logging.Logger) service {
+	if l == nil {
+		panic("no nils please")
+	} // could use default logger if nil
+	return &svc{
+		gateway: g,
+		repo:    r,
+		log:     l,
+	}
+}
+
+func (s *svc) sendSMS(ctx context.Context, req sendSMSRequest) error {
+	return nil
+}
+
+/*type GroupMessage struct {
 	ID         uuid.UUID
 	SenderID   uuid.UUID
 	GroupID    uuid.UUID
@@ -24,7 +76,7 @@ type DirectMessage struct {
 	Status     string    // could numerate, go doesnt have enums?
 	Sent_at    time.Time // maybe
 	Created_at time.Time
-} // these dont have to be separate, could be nullable numbers in one message
+}
 
 type MessageOut struct {
 	ID            uuid.UUID
@@ -35,22 +87,4 @@ type MessageOut struct {
 	ProviderMsgID string
 	Sent_at       time.Time // maybe
 	Created_at    time.Time
-} // i dont know if this is needed, alot duplication
-// holding place here
-type SMSMessage struct {
-	Number    string
-	Message   string
-	ActualLen string // sms encoding causes messages not be strlen this info needs to reside somewhere, maybe not here
-} // go doesnt do getter setters idiomatiaclly? i export struct and assing there in other packages? do struct vars need to be exported, well see...
-
-type service interface {
-	sendSMS(ctx context.Context, sms SMSMessage) (JSONResponse, error)
-} // what do we actually return from external api? we will get json and http... we return status and error and let handler handle?
-// or we make struct and return it because we will ahve json payloadm like we could make generic json retunr struct...
-// at least the handle has to be implementation indiffirent (already is) but i guess service can be hard implementation of the spcific api
-// i dont think i need to do some interface return beacue basically everything returns body and status also would be retarded
-type srv struct {
-	// anything???
-}
-
-func (s *srv) sendSMS(ctx context.Context, sms SMSMessage) (JSONResponse, error)
+}*/
