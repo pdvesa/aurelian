@@ -4,6 +4,7 @@ package sms
 import (
 	"aurelian/internal/logging"
 	"encoding/json"
+	"errors"
 	"net/http"
 )
 
@@ -23,8 +24,7 @@ func NewHandler(s service, l logging.Logger) *handler {
 	}
 }
 
-// maybe change db schema to message have less and everything else into recipient
-// i modified on go to allow arrays of contacts/groups
+// i changed my mind and allowed arrays of contacts and/or groups
 func (h *handler) SendSMS(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
@@ -34,19 +34,18 @@ func (h *handler) SendSMS(w http.ResponseWriter, r *http.Request) {
 	var req sendSMSRequest
 	err := json.NewDecoder(r.Body).Decode(&req)
 	if err != nil {
-		// h.handleError(w, errors.Join(ErrInvalidJSON, err))
-		h.log.Debug("placeholder", "err", err)
+		h.handleError(w, errors.Join(ErrInvalidJSON, err))
 		return
 	}
+
+	// maybe validate some inputs here man
 
 	err = h.svc.sendSMS(r.Context(), req)
 	if err != nil {
-		// h.handleError(w, err)
-		h.log.Debug("placeholder", "err", err)
+		h.handleError(w, err)
 		return
 	}
 
-	h.log.Debug("output", "req", req)
-
-	w.WriteHeader(http.StatusNoContent)
+	// REMEMBER: make responses consistent (json etc, no mixed text and json)
+	w.WriteHeader(http.StatusAccepted)
 }
