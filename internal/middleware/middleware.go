@@ -23,6 +23,8 @@ func Log(next http.Handler, log logging.Logger) http.Handler {
 	})
 }
 
+// timeout function?
+
 // if more middleware use chi or some
 // catch http status
 

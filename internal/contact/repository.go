@@ -11,6 +11,7 @@ import (
 )
 
 // this is dependent on callers definition of request which is eh but in this case not world ending
+// either make types.go per package or define the needed struct here and map in service so dependency flow is at least in right direction!!!11!!!!
 type repository interface {
 	createContact(ctx context.Context, req CreateContactRequest) (Contact, error)
 	listContact(ctx context.Context) ([]Contact, error)
@@ -111,7 +112,7 @@ func (repo *PGXRepository) listContact(ctx context.Context) ([]Contact, error) {
 func (repo *PGXRepository) findContact(ctx context.Context, id uuid.UUID) (Contact, error) {
 	const query = `
 		SELECT id, name, number, created_at
-		FROM contact_groups
+		FROM contacts
 		WHERE id = $1`
 
 	var contact Contact
