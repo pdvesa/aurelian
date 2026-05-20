@@ -64,7 +64,9 @@ func NewService(g smsGateway, r repository, l logging.Logger) service {
 	}
 }
 
-// change name and add errors to make func cleaner
+// for empty rows we just log it and have debug function to show what were not found
+// could change to send the not found IDs to client but that needs some adjustments
+// like accepting the rest of the contacts and sending sms but simultaneously sending failed IDs back as json
 func handleRepoError(err error) error {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return fmt.Errorf("%w: %v", ErrRequestTimeout, err)
@@ -111,39 +113,60 @@ func (s *svc) sendSMS(ctx context.Context, req sendSMSRequest) error {
 		}
 	}
 
+	// REMEMBER: tst diffirent ID comps, i think uuid package protects from absolute mayhem
 	// could just remove this block to func
 	recipients := make([]RecipientDTO, 0, len(contactIDs)+len(groupIDs))
 	if len(contactIDs) > 0 {
-		contacts, err := s.repo.getContactNumbers(ctx, contactIDs)
+		contacts, err := s.repo.getContacts(ctx, contactIDs)
 		if err != nil {
 			return handleRepoError(err)
 		}
 
-		// i could just append the db structs and in dedup do this operation to save looping twice but eh
+		// i could just append the db structs and in dedup do this operation to save some loops but eh
+		seen := make(map[uuid.UUID]struct{}, len(contacts))
 		for _, c := range contacts {
+			seen[c.ContactID] = struct{}{}
 			recipients = append(recipients, RecipientDTO{
 				RecipientID: uuid.Nil,
 				ContactID:   c.ContactID,
 				Number:      c.Number,
 			})
+		}
+
+		// this could also be done while in dedup loop, if it would be a real problem, these could be unified
+		// change function name and pass it contact ids and it could do this in same loop, now we do basically same thing multiple times
+		for _, id := range contactIDs {
+			_, found := seen[id]
+			if !found {
+				s.log.Info("direct contact not found", "contact_id", id)
+			}
 		}
 	}
 
 	if len(groupIDs) > 0 {
 		// actually not tracking group id anymore
 		// maybe allowing both in same endpoint is a mistake :)()()
-		groupContacts, err := s.repo.getGroupContactNumbers(ctx, groupIDs)
+		groupContacts, err := s.repo.getGroupContacts(ctx, groupIDs)
 		if err != nil {
 			return handleRepoError(err)
 		}
 
 		// i could just append the db structs and in dedup do this operation to save looping twice but eh
+		seen := make(map[uuid.UUID]struct{}, len(groupContacts))
 		for _, c := range groupContacts {
 			recipients = append(recipients, RecipientDTO{
 				RecipientID: uuid.Nil,
 				ContactID:   c.ContactID,
 				Number:      c.Number,
 			})
+		}
+
+		// same as previosu loop
+		for _, id := range groupIDs {
+			_, found := seen[id]
+			if !found {
+				s.log.Info("contact not found from group", "contact_id", id)
+			}
 		}
 	}
 
@@ -210,14 +233,9 @@ func (s *svc) sendSMS(ctx context.Context, req sendSMSRequest) error {
 
 				updateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 				defer cancel()
-				// i think pgx might go insane with go generated timestamp instead of letting it do it
-				// i could use pointer and have NULL in db for failed send
-				// i guess renaming would be best, i think its okay to save attempted sending timestamp
-				sentAt := time.Now().UTC()
-				// could put everything in struct
-				// also casting to string feels wrong :)()
-				err = s.repo.updateRecipientStatus(updateCtx, r.RecipientID, string(status), errMsg, sentAt)
+				err = s.repo.updateRecipient(updateCtx, r.RecipientID, string(status), errMsg)
 				if err != nil {
+					// this should be fatal or critical
 					s.log.Error("failed to update recipient status", "recipient_id", r.RecipientID, "err", err)
 				}
 			}(r)

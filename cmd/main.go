@@ -11,6 +11,7 @@ import (
 
 var debug = flag.Bool("debug", false, "enable debug info")
 
+// CHECK CTX AND TIMEOUTS, THEY ARE WONKY
 func main() {
 	flag.Parse()
 

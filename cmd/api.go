@@ -65,7 +65,9 @@ func (a *api) setup() http.Handler {
 	// mux.HandleFunc("DELETE /groups/{id}/contacts/bulk", groupHandler.RemoveContactFromGroupBulk)
 
 	// setup sms and endpoint(s)
-	smsService := sms.NewService(a.logger)
+	smsRepo := sms.NewPGXRepository(a.database, a.logger)
+	smsGateway := sms.NewRouterGateway()
+	smsService := sms.NewService(smsGateway, smsRepo, a.logger)
 	smsHandler := sms.NewHandler(smsService, a.logger)
 
 	mux.HandleFunc("POST /send_sms", smsHandler.SendSMS)
