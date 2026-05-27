@@ -86,7 +86,7 @@ func (repo *PGXRepository) listContact(ctx context.Context) ([]Contact, error) {
 	}
 	defer rows.Close()
 
-	var contacts []Contact
+	contacts := make([]Contact, 0)
 	for rows.Next() {
 		var contact Contact
 		err = rows.Scan(
@@ -157,14 +157,14 @@ func (repo *PGXRepository) updateContact(ctx context.Context, id uuid.UUID, req 
 		SET name = $2,
 		number = $3
 		WHERE id = $1
-		RETURNING id, sender_id, name, created_at`
+		RETURNING id, name, number, created_at`
 
 	var contact Contact
 	err := repo.db.QueryRow(ctx,
 		query,
-		id,       //$1
-		req.Name, //$2
-		req.Name, //$3
+		id,         //$1
+		req.Name,   //$2
+		req.Number, //$3
 	).Scan(
 		&contact.ID,
 		&contact.Name,

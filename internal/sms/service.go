@@ -154,6 +154,7 @@ func (s *svc) sendSMS(ctx context.Context, req sendSMSRequest) error {
 		// i could just append the db structs and in dedup do this operation to save looping twice but eh
 		seen := make(map[uuid.UUID]struct{}, len(groupContacts))
 		for _, c := range groupContacts {
+			seen[c.ContactID] = struct{}{}
 			recipients = append(recipients, RecipientDTO{
 				RecipientID: uuid.Nil,
 				ContactID:   c.ContactID,

@@ -12,6 +12,13 @@ import (
 var debug = flag.Bool("debug", false, "enable debug info")
 
 // CHECK CTX AND TIMEOUTS, THEY ARE WONKY
+// make branches for:
+// -tests/unit/integr (maybe m ake migrations run from prog)
+// -gateway impl
+// -front
+// -documentation (can clean up stuff i guess)
+// check how messages etc are deleted if users get deleted, might be mistake in foreign keys
+// realistically sms would need endpoint to check status of the message
 func main() {
 	flag.Parse()
 
