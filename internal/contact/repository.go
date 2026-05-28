@@ -53,7 +53,7 @@ func (repo *PGXRepository) createContact(ctx context.Context, req CreateContactR
 	const query = `
 		INSERT INTO contacts (id, name, number, created_at)
 		VALUES ($1, $2, $3, NOW())
-		RETURNING id, name, number, created_at`
+		RETURNING i, name, number, created_at`
 
 	var contact Contact
 	err := repo.db.QueryRow(ctx,
