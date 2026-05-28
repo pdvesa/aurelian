@@ -52,6 +52,7 @@ func (s *svc) createContact(ctx context.Context, req CreateContactRequest) (Cont
 
 	// other input checks like mojis etc?
 	// could blacklist names but EH
+	// phone number has basically no checks as of now
 	req.Name = strings.TrimSpace(req.Name)
 	req.Number = strings.TrimSpace(req.Number)
 

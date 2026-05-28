@@ -195,7 +195,7 @@ func (repo *PGXRepository) listGroup(ctx context.Context, id uuid.UUID) ([]Group
 	}
 	defer rows.Close()
 
-	var groups []GroupDTO
+	groups := make([]GroupDTO, 0)
 	for rows.Next() {
 		var group GroupDTO
 		err = rows.Scan(

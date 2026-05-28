@@ -1,4 +1,4 @@
-/*aggregate for all children*/
+-- aggregate for all children
 CREATE TYPE message_status_enum AS ENUM (
 	'pending',
 	'sent',
@@ -12,7 +12,7 @@ CREATE TABLE messages (
 	status			message_status_enum	NOT NULL DEFAULT 'pending',
 	created_at		TIMESTAMPTZ 		NOT NULL DEFAULT NOW(),
 	
-	/*have to yeet messages on sender delete because of not null, doesnt matter that much currently*/
+	-- have to yeet messages on sender delete because of not null, doesnt matter that much currently
 	CONSTRAINT fk_messages_sender_id 
-		FOREIGN KEY (sender_id) REFERENCES senders(id) ON DELETE CASCADE,
+		FOREIGN KEY (sender_id) REFERENCES senders(id) ON DELETE CASCADE
 );
