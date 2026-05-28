@@ -6,27 +6,9 @@ import (
 	"aurelian/internal/logging"
 	"context"
 	"fmt"
-	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
-
-// currently placeholder for some structs
-
-type GroupContacts struct {
-	GroupID   uuid.UUID
-	ContactID uuid.UUID
-	CreatedAt time.Time
-}
-
-type Sender struct {
-	ID        uuid.UUID
-	Name      string
-	Number    string // not sure
-	Secret    string // dont know how implementing yet
-	CreatedAt time.Time
-} // not here, placeholder
 
 func NewPGXPool(cfg config.Config, log logging.Logger) (*pgxpool.Pool, error) {
 	databaseURL := fmt.Sprintf(

@@ -96,7 +96,7 @@ func (repo *PGXRepository) listGroup(ctx context.Context) ([]Group, error) {
 	}
 	defer rows.Close()
 
-	var groups []Group
+	groups := make([]Group, 0)
 	for rows.Next() {
 		var group Group
 		err = rows.Scan(
@@ -247,7 +247,7 @@ func (repo *PGXRepository) listContact(ctx context.Context, id uuid.UUID) ([]Con
 	}
 	defer rows.Close()
 
-	var contacts []ContactDTO
+	contacts := make([]ContactDTO, 0)
 	for rows.Next() {
 		var contact ContactDTO
 		err = rows.Scan(
