@@ -33,6 +33,7 @@ func TestMain(m *testing.M) {
 
 	pool, err := testutil.NewTestPGXPool(log)
 	if err != nil {
+		// already printed the cause
 		os.Exit(1)
 	}
 	testPool = pool
@@ -118,14 +119,14 @@ func mustInsertGroupMembership(t *testing.T, groupID, contactID uuid.UUID) {
 	}
 
 	if ct.RowsAffected() == 0 {
-		t.Fatalf("mustInsertGroupMembership: no rows affected")
+		t.Fatalf("mustInsertGroupMembership: WORLD IS BURNING")
 	}
 }
 
 func assertStatus(t *testing.T, response *http.Response, correct int) {
 	t.Helper()
 	if response.StatusCode != correct {
-		t.Errorf("status: got %d, want %d", response.StatusCode, correct)
+		t.Errorf("status: got %d, correct %d", response.StatusCode, correct)
 	}
 }
 
@@ -137,10 +138,8 @@ func TestCreateGroup(t *testing.T) {
 	truncate(t)
 	truncateContacts(t)
 
-	senderID := defaultSenderID
-
 	t.Run("valid request returns 201 and UUID", func(t *testing.T) {
-		body := fmt.Sprintf(`{"sender_id":"%s","name":"VIP"}`, senderID)
+		body := fmt.Sprintf(`{"sender_id":"%s","name":"VIP"}`, defaultSenderID)
 		response, err := http.Post(testServer.URL+"/groups", "application/json", strings.NewReader(body))
 		if err != nil {
 			t.Fatal(err)
@@ -160,7 +159,7 @@ func TestCreateGroup(t *testing.T) {
 	})
 
 	t.Run("empty name returns 400", func(t *testing.T) {
-		body := fmt.Sprintf(`{"sender_id":"%s","name":""}`, senderID)
+		body := fmt.Sprintf(`{"sender_id":"%s","name":""}`, defaultSenderID)
 		response, err := http.Post(testServer.URL+"/groups", "application/json", strings.NewReader(body))
 		if err != nil {
 			t.Fatal(err)
@@ -172,7 +171,7 @@ func TestCreateGroup(t *testing.T) {
 
 	t.Run("name exceeds max length returns 400", func(t *testing.T) {
 		name := strings.Repeat("a", group.MaxUsernameLength+1)
-		body := fmt.Sprintf(`{"sender_id":"%s","name":"%s"}`, senderID, name)
+		body := fmt.Sprintf(`{"sender_id":"%s","name":"%s"}`, defaultSenderID, name)
 		response, err := http.Post(testServer.URL+"/groups", "application/json", strings.NewReader(body))
 		if err != nil {
 			t.Fatal(err)

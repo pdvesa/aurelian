@@ -714,4 +714,4 @@ func TestListGroupsForContact(t *testing.T) {
 	})
 }
 
-/* TESTS END*/
+/* TESTS END */
