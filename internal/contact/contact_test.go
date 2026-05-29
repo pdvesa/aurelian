@@ -1,3 +1,5 @@
+//go:build integration
+
 package contact_test
 
 import (
@@ -75,6 +77,12 @@ func truncate(t *testing.T) {
 	testutil.Truncate(t, testPool, "contacts")
 }
 
+// few funcs require group insertion and vanilla trunc doesnt get it
+func truncateGroups(t *testing.T) {
+	t.Helper()
+	testutil.Truncate(t, testPool, "contact_groups")
+}
+
 /*
 THESE COULD BE JUST CALLING ENDPOINTS, MAYBE INTEGRATIONS COULD BE MOVED TO STAY AT CMD LEVEL
 and leave the currently non existing unit tests reside in package level
@@ -140,6 +148,7 @@ func assertStatus(t *testing.T, response *http.Response, correct int) {
 
 func TestCreateContact(t *testing.T) {
 	truncate(t)
+	truncateGroups(t)
 
 	t.Run("valid request returns 201 and UUID", func(t *testing.T) {
 		body := `{"name":"Keisari","number":"+123456789"}`
