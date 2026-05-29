@@ -47,7 +47,8 @@ func (h *handler) CreateGroup(w http.ResponseWriter, r *http.Request) {
 
 	// very basic input checks, expand and move (or use lib)
 	// uuid package basically verifies at decoding
-	if req.Name == "" ||
+	if req.SenderID == uuid.Nil ||
+		req.Name == "" ||
 		len(req.Name) > MaxUsernameLength {
 		h.handleError(w, ErrInvalidRequest)
 		return

@@ -173,25 +173,28 @@ func (s *svc) updateContact(ctx context.Context, id uuid.UUID, req UpdateContact
 }
 
 func (s *svc) listGroup(ctx context.Context, id uuid.UUID) ([]GroupDTO, error) {
-	groups, err := s.repo.listGroup(ctx, id)
+	_, err := s.repo.findContact(ctx, id)
 	if err != nil {
-
-		// no groups in contact
-		// not world ending here but have to import pgx in order to differ here
-		// could just return domain error from repo layer
-		// also the repo already returns empty slice but i guess this is instantly readable here
 		if errors.Is(err, pgx.ErrNoRows) {
-			return []GroupDTO{}, nil
+			return nil, fmt.Errorf("%w: %v", ErrContactNotFound, err)
 		}
-
 		if errors.Is(err, context.DeadlineExceeded) {
 			return nil, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
 		}
-
 		if errors.Is(err, context.Canceled) {
 			return nil, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
 		}
+		return nil, err
+	}
 
+	groups, err := s.repo.listGroup(ctx, id)
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
+		}
+		if errors.Is(err, context.Canceled) {
+			return nil, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
+		}
 		return nil, err
 	}
 

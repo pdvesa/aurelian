@@ -22,8 +22,8 @@ db-reset:
 	sudo docker compose down -v
 
 test:
-	go test -count=1 -cover -v -tags integration ./...
+	go test -count=1 -cover -v -p 1 -tags integration ./...
 
 test-debug:
-	go test -count=1 -cover -v -tags integration ./... -args -debug
+	go test -count=1 -cover -v -p 1 -tags integration ./... -args -debug
 
