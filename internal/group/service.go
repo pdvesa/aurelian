@@ -230,22 +230,28 @@ func (s *svc) removeContact(ctx context.Context, groupID, ContactID uuid.UUID) e
 }
 
 func (s *svc) listContact(ctx context.Context, id uuid.UUID) ([]ContactDTO, error) {
-	contacts, err := s.repo.listContact(ctx, id)
+	_, err := s.repo.findGroup(ctx, id)
 	if err != nil {
-
-		// empty
 		if errors.Is(err, pgx.ErrNoRows) {
-			return []ContactDTO{}, nil
+			return nil, fmt.Errorf("%w: %v", ErrGroupNotFound, err)
 		}
-
 		if errors.Is(err, context.DeadlineExceeded) {
 			return nil, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
 		}
-
 		if errors.Is(err, context.Canceled) {
 			return nil, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
 		}
+		return nil, err
+	}
 
+	contacts, err := s.repo.listContact(ctx, id)
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
+		}
+		if errors.Is(err, context.Canceled) {
+			return nil, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
+		}
 		return nil, err
 	}
 
