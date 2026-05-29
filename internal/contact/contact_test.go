@@ -102,7 +102,7 @@ func mustCreateContact(t *testing.T, name, number string) uuid.UUID {
 	return id
 }
 
-func mustInsertGroup(t *testing.T, name string) uuid.UUID {
+func mustCreateGroup(t *testing.T, name string) uuid.UUID {
 	t.Helper()
 
 	const defaultSenderID = "11111111-1111-1111-1111-111111111111"
@@ -113,7 +113,7 @@ func mustInsertGroup(t *testing.T, name string) uuid.UUID {
 		uuid.New(), defaultSenderID, name,
 	).Scan(&id)
 	if err != nil {
-		t.Fatalf("mustInsertGroup: %v", err)
+		t.Fatalf("mustCreateGroup: %v", err)
 	}
 
 	return id
@@ -306,7 +306,7 @@ func TestFindContact(t *testing.T) {
 	t.Run("existing contact returns 200 and full contact", func(t *testing.T) {
 		id := mustCreateContact(t, "Keisari", "+123456789")
 
-		response, err := http.Get(testServer.URL + "/contacts/" + id.String())
+		response, err := http.Get(fmt.Sprintf("%s/contacts/%s", testServer.URL, id))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -334,7 +334,7 @@ func TestFindContact(t *testing.T) {
 	})
 
 	t.Run("non-existent UUID returns 404", func(t *testing.T) {
-		response, err := http.Get(testServer.URL + "/contacts/" + uuid.New().String())
+		response, err := http.Get(fmt.Sprintf("%s/contacts/%s", testServer.URL, uuid.New()))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -360,7 +360,7 @@ func TestDeleteContact(t *testing.T) {
 	t.Run("existing contact returns 204 and is deleted", func(t *testing.T) {
 		id := mustCreateContact(t, "Keisari", "+123456789")
 
-		request, err := http.NewRequest(http.MethodDelete, testServer.URL+"/contacts/"+id.String(), nil)
+		request, err := http.NewRequest(http.MethodDelete, fmt.Sprintf("%s/contacts/%s", testServer.URL, id), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -374,7 +374,7 @@ func TestDeleteContact(t *testing.T) {
 
 		response.Body.Close()
 
-		response, err = http.Get(testServer.URL + "/contacts/" + id.String())
+		response, err = http.Get(fmt.Sprintf("%s/contacts/%s", testServer.URL, id))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -385,7 +385,7 @@ func TestDeleteContact(t *testing.T) {
 	})
 
 	t.Run("non-existent UUID returns 404", func(t *testing.T) {
-		request, err := http.NewRequest(http.MethodDelete, testServer.URL+"/contacts/"+uuid.New().String(), nil)
+		request, err := http.NewRequest(http.MethodDelete, fmt.Sprintf("%s/contacts/%s", testServer.URL, uuid.New()), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -422,7 +422,7 @@ func TestUpdateContact(t *testing.T) {
 		id := mustCreateContact(t, "Keisari", "+123456789")
 		body := `{"name":"Apina","number":"+9999"}`
 
-		request, err := http.NewRequest(http.MethodPut, testServer.URL+"/contacts/"+id.String(), strings.NewReader(body))
+		request, err := http.NewRequest(http.MethodPut, fmt.Sprintf("%s/contacts/%s", testServer.URL, id), strings.NewReader(body))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -458,7 +458,7 @@ func TestUpdateContact(t *testing.T) {
 	t.Run("non-existent UUID returns 404", func(t *testing.T) {
 		body := `{"name":"Keisari","number":"+123456789"}`
 
-		request, err := http.NewRequest(http.MethodPut, testServer.URL+"/contacts/"+uuid.New().String(), strings.NewReader(body))
+		request, err := http.NewRequest(http.MethodPut, fmt.Sprintf("%s/contacts/%s", testServer.URL, uuid.New()), strings.NewReader(body))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -479,7 +479,7 @@ func TestUpdateContact(t *testing.T) {
 		id := mustCreateContact(t, "Keisari", "+123456789")
 		body := `{"name":"","number":"+9999"}`
 
-		request, err := http.NewRequest(http.MethodPut, testServer.URL+"/contacts/"+id.String(), strings.NewReader(body))
+		request, err := http.NewRequest(http.MethodPut, fmt.Sprintf("%s/contacts/%s", testServer.URL, id), strings.NewReader(body))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -494,7 +494,7 @@ func TestUpdateContact(t *testing.T) {
 
 		response.Body.Close()
 
-		response, err = http.Get(testServer.URL + "/contacts/" + id.String())
+		response, err = http.Get(fmt.Sprintf("%s/contacts/%s", testServer.URL, id))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -528,7 +528,7 @@ func TestUpdateContact(t *testing.T) {
 		id := mustCreateContact(t, "Keisari", "+123456789")
 		body := `{"name":"Apina","number":""}`
 
-		request, err := http.NewRequest(http.MethodPut, testServer.URL+"/contacts/"+id.String(), strings.NewReader(body))
+		request, err := http.NewRequest(http.MethodPut, fmt.Sprintf("%s/contacts/%s", testServer.URL, id), strings.NewReader(body))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -543,7 +543,7 @@ func TestUpdateContact(t *testing.T) {
 
 		response.Body.Close()
 
-		response, err = http.Get(testServer.URL + "/contacts/" + id.String())
+		response, err = http.Get(fmt.Sprintf("%s/contacts/%s", testServer.URL, id))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -594,7 +594,7 @@ func TestUpdateContact(t *testing.T) {
 
 		id := mustCreateContact(t, "Keisari", "+123456789")
 
-		request, err := http.NewRequest(http.MethodPut, testServer.URL+"/contacts/+"+id.String(), strings.NewReader(`{not json}`))
+		request, err := http.NewRequest(http.MethodPut, fmt.Sprintf("%s/contacts/%s", testServer.URL, id), strings.NewReader(`{not json}`))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -616,7 +616,7 @@ func TestListGroupsForContact(t *testing.T) {
 	t.Run("contact with no groups returns 200 and empty array", func(t *testing.T) {
 		id := mustCreateContact(t, "Keisari", "+123456789")
 
-		response, err := http.Get(testServer.URL + "/contacts/" + id.String() + "/groups")
+		response, err := http.Get(fmt.Sprintf("%s/contacts/%s/groups", testServer.URL, id))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -643,12 +643,12 @@ func TestListGroupsForContact(t *testing.T) {
 		truncate(t)
 
 		contactID := mustCreateContact(t, "Keisari", "+123456789")
-		groupID1 := mustInsertGroup(t, "VIP")
-		groupID2 := mustInsertGroup(t, "Eläintarha")
+		groupID1 := mustCreateGroup(t, "VIP")
+		groupID2 := mustCreateGroup(t, "Eläintarha")
 		mustInsertGroupMembership(t, groupID1, contactID)
 		mustInsertGroupMembership(t, groupID2, contactID)
 
-		response, err := http.Get(testServer.URL + "/contacts/" + contactID.String() + "/groups")
+		response, err := http.Get(fmt.Sprintf("%s/contacts/%s/groups", testServer.URL, contactID))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -686,7 +686,7 @@ func TestListGroupsForContact(t *testing.T) {
 	})
 
 	t.Run("non-existent contact UUID returns 404", func(t *testing.T) {
-		response, err := http.Get(testServer.URL + "/contacts/" + uuid.New().String() + "/groups")
+		response, err := http.Get(fmt.Sprintf("%s/contacts/%s/groups", testServer.URL, uuid.New()))
 		if err != nil {
 			t.Fatal(err)
 		}
