@@ -685,7 +685,15 @@ func TestListGroupsForContact(t *testing.T) {
 		}
 	})
 
-	// add not found uuid
+	t.Run("non-existent contact UUID returns 404", func(t *testing.T) {
+		response, err := http.Get(testServer.URL + "/contacts/" + uuid.New().String() + "/groups")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+
+		assertStatus(t, response, http.StatusNotFound)
+	})
 
 	t.Run("invalid UUID returns 400", func(t *testing.T) {
 		response, err := http.Get(testServer.URL + "/contacts/invalid-uuid/groups")
