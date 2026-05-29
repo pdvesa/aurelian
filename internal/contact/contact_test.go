@@ -102,10 +102,10 @@ func mustCreateContact(t *testing.T, name, number string) uuid.UUID {
 	return id
 }
 
+const defaultSenderID = "11111111-1111-1111-1111-111111111111"
+
 func mustCreateGroup(t *testing.T, name string) uuid.UUID {
 	t.Helper()
-
-	const defaultSenderID = "11111111-1111-1111-1111-111111111111"
 
 	var id uuid.UUID
 	err := testPool.QueryRow(context.Background(),
@@ -456,6 +456,8 @@ func TestUpdateContact(t *testing.T) {
 	})
 
 	t.Run("non-existent UUID returns 404", func(t *testing.T) {
+		truncate(t)
+
 		body := `{"name":"Keisari","number":"+123456789"}`
 
 		request, err := http.NewRequest(http.MethodPut, fmt.Sprintf("%s/contacts/%s", testServer.URL, uuid.New()), strings.NewReader(body))
@@ -572,6 +574,8 @@ func TestUpdateContact(t *testing.T) {
 	})
 
 	t.Run("invalid UUID returns 400", func(t *testing.T) {
+		truncate(t)
+
 		body := `{"name":"Keisari","number":"+123456789"}`
 
 		request, err := http.NewRequest(http.MethodPut, testServer.URL+"/contacts/invalid-uuid", strings.NewReader(body))
@@ -686,6 +690,8 @@ func TestListGroupsForContact(t *testing.T) {
 	})
 
 	t.Run("non-existent contact UUID returns 404", func(t *testing.T) {
+		truncate(t)
+
 		response, err := http.Get(fmt.Sprintf("%s/contacts/%s/groups", testServer.URL, uuid.New()))
 		if err != nil {
 			t.Fatal(err)
@@ -696,6 +702,8 @@ func TestListGroupsForContact(t *testing.T) {
 	})
 
 	t.Run("invalid UUID returns 400", func(t *testing.T) {
+		truncate(t)
+
 		response, err := http.Get(testServer.URL + "/contacts/invalid-uuid/groups")
 		if err != nil {
 			t.Fatal(err)

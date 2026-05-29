@@ -62,6 +62,12 @@ func (s *svc) createGroup(ctx context.Context, req CreateGroupRequest) (Group, e
 	group, err := s.repo.createGroup(ctx, req)
 	if err != nil {
 
+		// sender key check
+		var pgxErr *pgconn.PgError
+		if errors.As(err, &pgxErr) && pgxErr.Code == "23503" {
+			return Group{}, fmt.Errorf("%w: %v", ErrInvalidRequest, err)
+		}
+
 		// could wrap all the most common ones
 		if errors.Is(err, context.DeadlineExceeded) {
 			return Group{}, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
@@ -187,7 +193,7 @@ func (s *svc) addContact(ctx context.Context, groupID, ContactID uuid.UUID) erro
 			return fmt.Errorf("%w: %v", ErrNonExisting, err)
 		}
 
-		// duplicate, check if logic works, think about return
+		// ON CONFLICT DO NOTHING in the repo returns ErrNoRows
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
