@@ -92,7 +92,7 @@ func (repo *PGXRepository) listGroup(ctx context.Context) ([]Group, error) {
 
 	rows, err := repo.db.Query(ctx, query)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("listGroup: %w", err)
 	}
 	defer rows.Close()
 
@@ -106,14 +106,14 @@ func (repo *PGXRepository) listGroup(ctx context.Context) ([]Group, error) {
 			&group.CreatedAt,
 		)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("listGroup: %w", err)
 		}
 		groups = append(groups, group)
 	}
 
 	err = rows.Err()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("listGroup: %w", err)
 	}
 
 	return groups, nil
@@ -136,7 +136,7 @@ func (repo *PGXRepository) findGroup(ctx context.Context, id uuid.UUID) (Group, 
 		&group.CreatedAt,
 	)
 	if err != nil {
-		return Group{}, err
+		return Group{}, fmt.Errorf("findGroup: %w", err)
 	}
 
 	return group, nil
@@ -152,11 +152,11 @@ func (repo *PGXRepository) deleteGroup(ctx context.Context, id uuid.UUID) error 
 		id, //$1
 	)
 	if err != nil {
-		return err
+		return fmt.Errorf("deleteGroup: %w", err)
 	}
 
 	if ct.RowsAffected() == 0 {
-		return pgx.ErrNoRows // could fmt.error
+		return fmt.Errorf("deleteGroup: %w", pgx.ErrNoRows)
 	}
 
 	return nil
@@ -181,7 +181,7 @@ func (repo *PGXRepository) updateGroup(ctx context.Context, id uuid.UUID, req Up
 		&group.CreatedAt,
 	)
 	if err != nil {
-		return Group{}, err
+		return Group{}, fmt.Errorf("updateGroup: %w", err)
 	}
 
 	return group, nil
@@ -199,11 +199,11 @@ func (repo *PGXRepository) addContact(ctx context.Context, groupID, contactID uu
 		contactID, //$2
 	)
 	if err != nil {
-		return err
+		return fmt.Errorf("addContact: %w", err)
 	}
 
 	if ct.RowsAffected() == 0 {
-		return pgx.ErrNoRows
+		return fmt.Errorf("addContact: %w", pgx.ErrNoRows)
 	}
 
 	return nil
@@ -220,11 +220,11 @@ func (repo *PGXRepository) removeContact(ctx context.Context, groupID, contactID
 		contactID, //$2
 	)
 	if err != nil {
-		return err
+		return fmt.Errorf("removeContact: %w", err)
 	}
 
 	if ct.RowsAffected() == 0 {
-		return pgx.ErrNoRows // could fmt.error
+		return fmt.Errorf("removeContact: %w", pgx.ErrNoRows)
 	}
 
 	return nil
@@ -243,7 +243,7 @@ func (repo *PGXRepository) listContact(ctx context.Context, id uuid.UUID) ([]Con
 		id, //$1
 	)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("listContact: %w", err)
 	}
 	defer rows.Close()
 
@@ -255,14 +255,14 @@ func (repo *PGXRepository) listContact(ctx context.Context, id uuid.UUID) ([]Con
 			&contact.Name,
 			&contact.Number)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("listContact: %w", err)
 		}
 		contacts = append(contacts, contact)
 	}
 
 	err = rows.Err()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("listContact: %w", err)
 	}
 
 	return contacts, nil

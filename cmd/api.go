@@ -88,5 +88,5 @@ func (a *api) run(h http.Handler) error {
 	}
 
 	a.logger.Info("server listening", "address", server.Addr)
-	return server.ListenAndServe()
+	return fmt.Errorf("ListenAndServe: %w", server.ListenAndServe())
 }

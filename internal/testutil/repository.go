@@ -28,7 +28,11 @@ func NewTestPGXPool(log logging.Logger) (*pgxpool.Pool, error) {
 			Name:     os.Getenv("DB_NAME"),
 		},
 	}
-	return repository.NewPGXPool(cfg, log)
+	pool, err := repository.NewPGXPool(cfg, log)
+	if err != nil {
+		return nil, fmt.Errorf("NewPGXPool: %w", err)
+	}
+	return pool, nil
 }
 
 func Truncate(t *testing.T, pool *pgxpool.Pool, table string) {
