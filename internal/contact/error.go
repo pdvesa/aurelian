@@ -11,7 +11,7 @@ var (
 	ErrContactNotUnique = errors.New("contact already exists")
 	ErrInvalidJSON      = errors.New("invalid json body")
 	ErrInvalidRequest   = errors.New("invalid request parameter(s)")
-	ErrInvalidContactID = errors.New("invalid Contact_id")
+	ErrInvalidContactID = errors.New("invalid contact_id")
 	ErrDatabaseTimeout  = errors.New("database timeout")
 	ErrRequestTimeout   = errors.New("request timeout")
 )

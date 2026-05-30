@@ -58,17 +58,12 @@ func (s *svc) createContact(ctx context.Context, req CreateContactRequest) (Cont
 
 	contact, err := s.repo.createContact(ctx, req)
 	if err != nil {
-
-		// could wrap all the most common ones
 		if errors.Is(err, context.DeadlineExceeded) {
 			return Contact{}, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
 		}
-
-		// dont know what to return
 		if errors.Is(err, context.Canceled) {
 			return Contact{}, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
 		}
-
 		return Contact{}, err
 	}
 
@@ -80,15 +75,12 @@ func (s *svc) createContact(ctx context.Context, req CreateContactRequest) (Cont
 func (s *svc) listContact(ctx context.Context) ([]Contact, error) {
 	contacts, err := s.repo.listContact(ctx)
 	if err != nil {
-
 		if errors.Is(err, context.DeadlineExceeded) {
 			return nil, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
 		}
-
 		if errors.Is(err, context.Canceled) {
 			return nil, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
 		}
-
 		return nil, err
 	}
 
@@ -100,19 +92,15 @@ func (s *svc) listContact(ctx context.Context) ([]Contact, error) {
 func (s *svc) findContact(ctx context.Context, id uuid.UUID) (Contact, error) {
 	contact, err := s.repo.findContact(ctx, id)
 	if err != nil {
-
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Contact{}, fmt.Errorf("%w: %v", ErrContactNotFound, err)
 		}
-
 		if errors.Is(err, context.DeadlineExceeded) {
 			return Contact{}, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
 		}
-
 		if errors.Is(err, context.Canceled) {
 			return Contact{}, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
 		}
-
 		return Contact{}, err
 	}
 
@@ -124,19 +112,15 @@ func (s *svc) findContact(ctx context.Context, id uuid.UUID) (Contact, error) {
 func (s *svc) deleteContact(ctx context.Context, id uuid.UUID) error {
 	err := s.repo.deleteContact(ctx, id)
 	if err != nil {
-
 		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrContactNotFound
+			return fmt.Errorf("%w: %v", ErrContactNotFound, err)
 		}
-
 		if errors.Is(err, context.DeadlineExceeded) {
-			return ErrRequestTimeout
+			return fmt.Errorf("%w: %v", ErrRequestTimeout, err)
 		}
-
 		if errors.Is(err, context.Canceled) {
-			return ErrRequestTimeout
+			return fmt.Errorf("%w: %v", ErrRequestTimeout, err)
 		}
-
 		return err
 	}
 
@@ -151,19 +135,15 @@ func (s *svc) updateContact(ctx context.Context, id uuid.UUID, req UpdateContact
 
 	contact, err := s.repo.updateContact(ctx, id, req)
 	if err != nil {
-
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Contact{}, fmt.Errorf("%w: %v", ErrContactNotFound, err)
 		}
-
 		if errors.Is(err, context.DeadlineExceeded) {
 			return Contact{}, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
 		}
-
 		if errors.Is(err, context.Canceled) {
 			return Contact{}, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
 		}
-
 		return Contact{}, err
 	}
 

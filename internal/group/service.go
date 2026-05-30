@@ -12,8 +12,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// one problems is that we import pgx package here to differ some errors
-
 type service interface {
 	createGroup(ctx context.Context, req CreateGroupRequest) (Group, error)
 	listGroup(ctx context.Context) ([]Group, error)
@@ -61,23 +59,17 @@ func (s *svc) createGroup(ctx context.Context, req CreateGroupRequest) (Group, e
 	// uuid gets checked at decoding
 	group, err := s.repo.createGroup(ctx, req)
 	if err != nil {
-
 		// sender key check
 		var pgxErr *pgconn.PgError
 		if errors.As(err, &pgxErr) && pgxErr.Code == "23503" {
 			return Group{}, fmt.Errorf("%w: %v", ErrInvalidRequest, err)
 		}
-
-		// could wrap all the most common ones
 		if errors.Is(err, context.DeadlineExceeded) {
 			return Group{}, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
 		}
-
-		// dont know what return
 		if errors.Is(err, context.Canceled) {
 			return Group{}, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
 		}
-
 		return Group{}, err
 	}
 
@@ -89,15 +81,12 @@ func (s *svc) createGroup(ctx context.Context, req CreateGroupRequest) (Group, e
 func (s *svc) listGroup(ctx context.Context) ([]Group, error) {
 	groups, err := s.repo.listGroup(ctx)
 	if err != nil {
-
 		if errors.Is(err, context.DeadlineExceeded) {
 			return nil, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
 		}
-
 		if errors.Is(err, context.Canceled) {
 			return nil, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
 		}
-
 		return nil, err
 	}
 
@@ -109,19 +98,15 @@ func (s *svc) listGroup(ctx context.Context) ([]Group, error) {
 func (s *svc) findGroup(ctx context.Context, id uuid.UUID) (Group, error) {
 	group, err := s.repo.findGroup(ctx, id)
 	if err != nil {
-
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Group{}, fmt.Errorf("%w: %v", ErrGroupNotFound, err)
 		}
-
 		if errors.Is(err, context.DeadlineExceeded) {
 			return Group{}, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
 		}
-
 		if errors.Is(err, context.Canceled) {
 			return Group{}, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
 		}
-
 		return Group{}, err
 	}
 
@@ -133,19 +118,15 @@ func (s *svc) findGroup(ctx context.Context, id uuid.UUID) (Group, error) {
 func (s *svc) deleteGroup(ctx context.Context, id uuid.UUID) error {
 	err := s.repo.deleteGroup(ctx, id)
 	if err != nil {
-
 		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrGroupNotFound
+			return fmt.Errorf("%w: %v", ErrGroupNotFound, err)
 		}
-
 		if errors.Is(err, context.DeadlineExceeded) {
-			return ErrRequestTimeout
+			return fmt.Errorf("%w: %v", ErrRequestTimeout, err)
 		}
-
 		if errors.Is(err, context.Canceled) {
-			return ErrRequestTimeout
+			return fmt.Errorf("%w: %v", ErrRequestTimeout, err)
 		}
-
 		return err
 	}
 
@@ -159,19 +140,15 @@ func (s *svc) updateGroup(ctx context.Context, id uuid.UUID, req UpdateGroupRequ
 
 	group, err := s.repo.updateGroup(ctx, id, req)
 	if err != nil {
-
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Group{}, fmt.Errorf("%w: %v", ErrGroupNotFound, err)
 		}
-
 		if errors.Is(err, context.DeadlineExceeded) {
 			return Group{}, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
 		}
-
 		if errors.Is(err, context.Canceled) {
 			return Group{}, fmt.Errorf("%w: %v", ErrRequestTimeout, err)
 		}
-
 		return Group{}, err
 	}
 
@@ -183,7 +160,6 @@ func (s *svc) updateGroup(ctx context.Context, id uuid.UUID, req UpdateGroupRequ
 func (s *svc) addContact(ctx context.Context, groupID, ContactID uuid.UUID) error {
 	err := s.repo.addContact(ctx, groupID, ContactID)
 	if err != nil {
-
 		// same problem as in other package
 		// decide if we check pgx errors here or return domain errors form repo layer
 		// i dont think changing db is going to happen (thats why no sql driver interface)
@@ -201,11 +177,9 @@ func (s *svc) addContact(ctx context.Context, groupID, ContactID uuid.UUID) erro
 		if errors.Is(err, context.DeadlineExceeded) {
 			return fmt.Errorf("%w: %v", ErrRequestTimeout, err)
 		}
-
 		if errors.Is(err, context.Canceled) {
 			return fmt.Errorf("%w: %v", ErrRequestTimeout, err)
 		}
-
 		return err
 	}
 
@@ -215,20 +189,16 @@ func (s *svc) addContact(ctx context.Context, groupID, ContactID uuid.UUID) erro
 func (s *svc) removeContact(ctx context.Context, groupID, ContactID uuid.UUID) error {
 	err := s.repo.removeContact(ctx, groupID, ContactID)
 	if err != nil {
-
 		// not found
 		if errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("%w: %v", ErrNonExisting, err)
 		}
-
 		if errors.Is(err, context.DeadlineExceeded) {
 			return fmt.Errorf("%w: %v", ErrRequestTimeout, err)
 		}
-
 		if errors.Is(err, context.Canceled) {
 			return fmt.Errorf("%w: %v", ErrRequestTimeout, err)
 		}
-
 		return err
 	}
 

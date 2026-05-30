@@ -3,6 +3,7 @@ package contact
 import (
 	"aurelian/internal/logging"
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -68,7 +69,7 @@ func (repo *PGXRepository) createContact(ctx context.Context, req CreateContactR
 		&contact.CreatedAt,
 	)
 	if err != nil {
-		return Contact{}, err
+		return Contact{}, fmt.Errorf("createContact: %w", err)
 	}
 
 	return contact, nil
@@ -82,7 +83,7 @@ func (repo *PGXRepository) listContact(ctx context.Context) ([]Contact, error) {
 
 	rows, err := repo.db.Query(ctx, query)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("listContact: %w", err)
 	}
 	defer rows.Close()
 
@@ -96,14 +97,14 @@ func (repo *PGXRepository) listContact(ctx context.Context) ([]Contact, error) {
 			&contact.CreatedAt,
 		)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("listContact: %w", err)
 		}
 		contacts = append(contacts, contact)
 	}
 
 	err = rows.Err()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("listContact: %w", err)
 	}
 
 	return contacts, nil
@@ -126,7 +127,7 @@ func (repo *PGXRepository) findContact(ctx context.Context, id uuid.UUID) (Conta
 		&contact.CreatedAt,
 	)
 	if err != nil {
-		return Contact{}, err
+		return Contact{}, fmt.Errorf("findContact: %w", err)
 	}
 
 	return contact, nil
@@ -141,11 +142,11 @@ func (repo *PGXRepository) deleteContact(ctx context.Context, id uuid.UUID) erro
 		query,
 		id)
 	if err != nil {
-		return err
+		return fmt.Errorf("deleteContact: %w", err)
 	}
 
 	if ct.RowsAffected() == 0 {
-		return pgx.ErrNoRows
+		return fmt.Errorf("deleteContact: %w", pgx.ErrNoRows)
 	}
 
 	return nil
@@ -172,7 +173,7 @@ func (repo *PGXRepository) updateContact(ctx context.Context, id uuid.UUID, req 
 		&contact.CreatedAt,
 	)
 	if err != nil {
-		return Contact{}, err
+		return Contact{}, fmt.Errorf("updateContact: %w", err)
 	}
 
 	return contact, nil
@@ -191,7 +192,7 @@ func (repo *PGXRepository) listGroup(ctx context.Context, id uuid.UUID) ([]Group
 		id, //$1
 	)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("listGroup: %w", err)
 	}
 	defer rows.Close()
 
@@ -204,14 +205,14 @@ func (repo *PGXRepository) listGroup(ctx context.Context, id uuid.UUID) ([]Group
 			&group.Name,
 		)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("listGroup: %w", err)
 		}
 		groups = append(groups, group)
 	}
 
 	err = rows.Err()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("listGroup: %w", err)
 	}
 
 	return groups, nil

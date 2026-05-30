@@ -62,7 +62,7 @@ type ContactDTO struct {
 	ContactID uuid.UUID
 	Number    string
 } // check consistent naming
-// if this style where rows are spearate from DTO i dont need to export these or insides
+// if this style where rows are separate from DTO i dont need to export these or insides
 
 type GroupContactDTO struct {
 	ContactID uuid.UUID
@@ -99,11 +99,11 @@ func (repo *PGXRepository) getContacts(ctx context.Context, ids []uuid.UUID) ([]
 		ids, //$1
 	)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("getContacts: %w", err)
 	}
 	defer rows.Close()
 
-	// could chage other packages to pre alloc but kinda eh with my use
+	// could change other packages to pre alloc but kinda eh with my use
 	contacts := make([]ContactDTO, 0, len(ids))
 	for rows.Next() {
 		var contact Contact
@@ -114,9 +114,9 @@ func (repo *PGXRepository) getContacts(ctx context.Context, ids []uuid.UUID) ([]
 			&contact.CreatedAt,
 		)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("getContacts: %w", err)
 		}
-		// dont know if it is better to only pull what i need or pull everything and do liek this
+		// dont know if it is better to only pull what i need or pull everything and do like this
 		contacts = append(contacts, ContactDTO{
 			ContactID: contact.ID,
 			Number:    contact.Number,
@@ -125,7 +125,7 @@ func (repo *PGXRepository) getContacts(ctx context.Context, ids []uuid.UUID) ([]
 
 	err = rows.Err()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("getContacts: %w", err)
 	}
 
 	return contacts, nil
@@ -143,7 +143,7 @@ func (repo *PGXRepository) getGroupContacts(ctx context.Context, groupIDs []uuid
 		groupIDs, //$1
 	)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("getGroupContacts: %w", err)
 	}
 	defer rows.Close()
 
@@ -158,7 +158,7 @@ func (repo *PGXRepository) getGroupContacts(ctx context.Context, groupIDs []uuid
 			&contact.CreatedAt,
 		)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("getGroupContacts: %w", err)
 		}
 		contacts = append(contacts, GroupContactDTO{
 			ContactID: contact.ID,
@@ -169,7 +169,7 @@ func (repo *PGXRepository) getGroupContacts(ctx context.Context, groupIDs []uuid
 
 	err = rows.Err()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("getGroupContacts: %w", err)
 	}
 
 	return contacts, nil
@@ -236,7 +236,7 @@ func (repo *PGXRepository) createRecipients(ctx context.Context, messageID uuid.
 			&recipient.CreatedAt,
 		)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("createRecipients: %w", err)
 		}
 		output = append(output, RecipientDTO{
 			RecipientID: recipient.ID,
@@ -262,11 +262,11 @@ func (repo *PGXRepository) updateRecipient(ctx context.Context, id uuid.UUID, st
 		errMsg, //$3
 	)
 	if err != nil {
-		return err
+		return fmt.Errorf("updateRecipient: %w", err)
 	}
 
 	if ct.RowsAffected() == 0 {
-		return pgx.ErrNoRows // could fmt.error
+		return fmt.Errorf("updateRecipient: %w", pgx.ErrNoRows)
 	}
 
 	return nil
