@@ -113,13 +113,13 @@ func (s *svc) deleteContact(ctx context.Context, id uuid.UUID) error {
 	err := s.repo.deleteContact(ctx, id)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrContactNotFound
+			return fmt.Errorf("%w: %v", ErrContactNotFound, err)
 		}
 		if errors.Is(err, context.DeadlineExceeded) {
-			return ErrRequestTimeout
+			return fmt.Errorf("%w: %v", ErrRequestTimeout, err)
 		}
 		if errors.Is(err, context.Canceled) {
-			return ErrRequestTimeout
+			return fmt.Errorf("%w: %v", ErrRequestTimeout, err)
 		}
 		return err
 	}
