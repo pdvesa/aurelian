@@ -42,6 +42,7 @@ func (h *handler) CreateContact(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// very basic input check, expand and move (or use lib)
+	// differ error messages sent to client etc.
 	if req.Name == "" ||
 		req.Number == "" ||
 		len(req.Name) > MaxUsernameLength ||
@@ -84,9 +85,7 @@ func (h *handler) ListContact(w http.ResponseWriter, r *http.Request) {
 func (h *handler) FindContact(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
-	unparsedID := r.PathValue("id")
-
-	id, err := uuid.Parse(unparsedID)
+	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		h.handleError(w, errors.Join(ErrInvalidContactID, err))
 		return
@@ -110,9 +109,7 @@ func (h *handler) FindContact(w http.ResponseWriter, r *http.Request) {
 func (h *handler) DeleteContact(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
-	unparsedID := r.PathValue("id")
-
-	id, err := uuid.Parse(unparsedID)
+	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		h.handleError(w, errors.Join(ErrInvalidContactID, err))
 		return
@@ -130,9 +127,7 @@ func (h *handler) DeleteContact(w http.ResponseWriter, r *http.Request) {
 func (h *handler) UpdateContact(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
-	unparsedID := r.PathValue("id")
-
-	id, err := uuid.Parse(unparsedID)
+	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		h.handleError(w, errors.Join(ErrInvalidContactID, err))
 		return
@@ -145,7 +140,7 @@ func (h *handler) UpdateContact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// very basic input check, expand and move (or use lib)
+	// full update, allow partials in future
 	if req.Name == "" ||
 		req.Number == "" ||
 		len(req.Name) > MaxUsernameLength ||
@@ -172,9 +167,7 @@ func (h *handler) UpdateContact(w http.ResponseWriter, r *http.Request) {
 func (h *handler) ListGroup(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
-	unparsedID := r.PathValue("id")
-
-	id, err := uuid.Parse(unparsedID)
+	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		h.handleError(w, errors.Join(ErrInvalidContactID, err))
 		return

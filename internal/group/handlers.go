@@ -89,9 +89,7 @@ func (h *handler) ListGroup(w http.ResponseWriter, r *http.Request) {
 func (h *handler) FindGroup(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
-	unparsedID := r.PathValue("id")
-
-	id, err := uuid.Parse(unparsedID)
+	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		h.handleError(w, errors.Join(ErrInvalidGroupID, err))
 		return
@@ -115,9 +113,7 @@ func (h *handler) FindGroup(w http.ResponseWriter, r *http.Request) {
 func (h *handler) DeleteGroup(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
-	unparsedID := r.PathValue("id")
-
-	id, err := uuid.Parse(unparsedID)
+	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		h.handleError(w, errors.Join(ErrInvalidGroupID, err))
 		return
@@ -135,9 +131,7 @@ func (h *handler) DeleteGroup(w http.ResponseWriter, r *http.Request) {
 func (h *handler) UpdateGroup(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
-	unparsedID := r.PathValue("id")
-
-	id, err := uuid.Parse(unparsedID)
+	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		h.handleError(w, errors.Join(ErrInvalidGroupID, err))
 		return
@@ -174,46 +168,37 @@ func (h *handler) UpdateGroup(w http.ResponseWriter, r *http.Request) {
 func (h *handler) AddContact(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
-	unparsedID := r.PathValue("id")
-
-	groupID, err := uuid.Parse(unparsedID)
+	groupID, err := uuid.Parse(r.PathValue("groupId"))
 	if err != nil {
 		h.handleError(w, errors.Join(ErrInvalidGroupID, err))
 		return
 	}
 
-	var req struct {
-		ContactID uuid.UUID `json:"id"`
-	}
-	err = json.NewDecoder(r.Body).Decode(&req)
+	contactID, err := uuid.Parse(r.PathValue("contactId"))
 	if err != nil {
-		h.handleError(w, errors.Join(ErrInvalidJSON, err))
+		h.handleError(w, errors.Join(ErrInvalidContactID, err))
 		return
 	}
 
-	err = h.svc.addContact(r.Context(), groupID, req.ContactID)
+	err = h.svc.addContact(r.Context(), groupID, contactID)
 	if err != nil {
 		h.handleError(w, err)
 		return
 	}
 
-	w.WriteHeader(http.StatusNoContent) // idk correct rest return, this will do
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *handler) RemoveContact(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
-	unparsedID := r.PathValue("groupId")
-
-	groupID, err := uuid.Parse(unparsedID)
+	groupID, err := uuid.Parse(r.PathValue("groupId"))
 	if err != nil {
 		h.handleError(w, errors.Join(ErrInvalidGroupID, err))
 		return
 	}
 
-	unparsedID = r.PathValue("contactId")
-
-	contactID, err := uuid.Parse(unparsedID)
+	contactID, err := uuid.Parse(r.PathValue("contactId"))
 	if err != nil {
 		h.handleError(w, errors.Join(ErrInvalidContactID, err))
 		return
@@ -231,9 +216,7 @@ func (h *handler) RemoveContact(w http.ResponseWriter, r *http.Request) {
 func (h *handler) ListContact(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
-	unparsedID := r.PathValue("id")
-
-	id, err := uuid.Parse(unparsedID)
+	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		h.handleError(w, errors.Join(ErrInvalidGroupID, err))
 		return

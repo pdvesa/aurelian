@@ -49,7 +49,7 @@ func TestMain(m *testing.M) {
 	mux.HandleFunc("GET /groups/{id}", h.FindGroup)
 	mux.HandleFunc("DELETE /groups/{id}", h.DeleteGroup)
 	mux.HandleFunc("PUT /groups/{id}", h.UpdateGroup)
-	mux.HandleFunc("POST /groups/{id}/contacts", h.AddContact)
+	mux.HandleFunc("POST /groups/{groupId}/contacts/{contactId}", h.AddContact)
 	mux.HandleFunc("DELETE /groups/{groupId}/contacts/{contactId}", h.RemoveContact)
 	mux.HandleFunc("GET /groups/{id}/contacts", h.ListContact)
 
@@ -194,6 +194,28 @@ func TestCreateGroup(t *testing.T) {
 
 	t.Run("non-existent sender_id returns 400", func(t *testing.T) {
 		body := fmt.Sprintf(`{"sender_id":"%s","name":"VIP"}`, uuid.New())
+		response, err := http.Post(testServer.URL+"/groups", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+
+		assertStatus(t, response, http.StatusBadRequest)
+	})
+
+	t.Run("missing sender_id returns 400", func(t *testing.T) {
+		body := `{"name":"VIP"}`
+		response, err := http.Post(testServer.URL+"/groups", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+
+		assertStatus(t, response, http.StatusBadRequest)
+	})
+
+	t.Run("missing name returns 400", func(t *testing.T) {
+		body := fmt.Sprintf(`{"sender_id":"%s"}`, defaultSenderID)
 		response, err := http.Post(testServer.URL+"/groups", "application/json", strings.NewReader(body))
 		if err != nil {
 			t.Fatal(err)
@@ -553,12 +575,11 @@ func TestAddContact(t *testing.T) {
 		groupID := mustCreateGroup(t, "VIP")
 		contactID := mustCreateContact(t, "Keisari", "+123456789")
 
-		body := fmt.Sprintf(`{"id":"%s"}`, contactID)
-		request, err := http.NewRequest(http.MethodPost, fmt.Sprintf("%s/groups/%s/contacts", testServer.URL, groupID), strings.NewReader(body))
+		request, err := http.NewRequest(http.MethodPost,
+			fmt.Sprintf("%s/groups/%s/contacts/%s", testServer.URL, groupID, contactID), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		request.Header.Set("Content-Type", "application/json")
 
 		response, err := http.DefaultClient.Do(request)
 		if err != nil {
@@ -574,12 +595,11 @@ func TestAddContact(t *testing.T) {
 
 		contactID := mustCreateContact(t, "Keisari", "+123456789")
 
-		body := fmt.Sprintf(`{"id":"%s"}`, contactID)
-		request, err := http.NewRequest(http.MethodPost, fmt.Sprintf("%s/groups/%s/contacts", testServer.URL, uuid.New()), strings.NewReader(body))
+		request, err := http.NewRequest(http.MethodPost,
+			fmt.Sprintf("%s/groups/%s/contacts/%s", testServer.URL, uuid.New(), contactID), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		request.Header.Set("Content-Type", "application/json")
 
 		response, err := http.DefaultClient.Do(request)
 		if err != nil {
@@ -597,12 +617,11 @@ func TestAddContact(t *testing.T) {
 
 		groupID := mustCreateGroup(t, "Eläintarha")
 
-		body := fmt.Sprintf(`{"id":"%s"}`, uuid.New())
-		request, err := http.NewRequest(http.MethodPost, fmt.Sprintf("%s/groups/%s/contacts", testServer.URL, groupID), strings.NewReader(body))
+		request, err := http.NewRequest(http.MethodPost,
+			fmt.Sprintf("%s/groups/%s/contacts/%s", testServer.URL, groupID, uuid.New()), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		request.Header.Set("Content-Type", "application/json")
 
 		response, err := http.DefaultClient.Do(request)
 		if err != nil {
@@ -617,12 +636,11 @@ func TestAddContact(t *testing.T) {
 	t.Run("invalid group UUID returns 400", func(t *testing.T) {
 		truncate(t)
 
-		body := fmt.Sprintf(`{"id":"%s"}`, uuid.New())
-		request, err := http.NewRequest(http.MethodPost, testServer.URL+"/groups/invalid-uuid/contacts", strings.NewReader(body))
+		request, err := http.NewRequest(http.MethodPost,
+			fmt.Sprintf("%s/groups/invalid-uuid/contacts/%s", testServer.URL, uuid.New()), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		request.Header.Set("Content-Type", "application/json")
 
 		response, err := http.DefaultClient.Do(request)
 		if err != nil {
@@ -633,16 +651,16 @@ func TestAddContact(t *testing.T) {
 		assertStatus(t, response, http.StatusBadRequest)
 	})
 
-	t.Run("malformed JSON returns 400", func(t *testing.T) {
+	t.Run("invalid contact UUID returns 400", func(t *testing.T) {
 		truncate(t)
 
 		groupID := mustCreateGroup(t, "Jääkarhujen_hyljepaikka_arvostelut")
 
-		request, err := http.NewRequest(http.MethodPost, fmt.Sprintf("%s/groups/%s/contacts", testServer.URL, groupID), strings.NewReader(`{not json}`))
+		request, err := http.NewRequest(http.MethodPost,
+			fmt.Sprintf("%s/groups/%s/contacts/invalid-uuid", testServer.URL, groupID), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		request.Header.Set("Content-Type", "application/json")
 
 		response, err := http.DefaultClient.Do(request)
 		if err != nil {
