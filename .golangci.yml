@@ -1,5 +1,6 @@
+version: "2"
 linters:
-  disable-all: true
+  default: none
   enable:
     - errcheck
     - gosec
@@ -7,12 +8,28 @@ linters:
     - misspell
     - unparam
     - wrapcheck
-
-linters-settings:
-  errcheck:
-    check-type-assertions: true
-    check-blank: true
-
-run:
-  go: "1.24"
-  timeout: 1m
+    - govet
+    - staticcheck
+    - exhaustive
+  settings:
+    errcheck:
+      check-type-assertions: true
+      check-blank: true
+  exclusions:
+    generated: lax
+    presets:
+      - comments
+      - common-false-positives
+      - legacy
+      - std-error-handling
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
+formatters:
+  exclusions:
+    generated: lax
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
