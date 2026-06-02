@@ -14,4 +14,5 @@ linters-settings:
     check-blank: true
 
 run:
+  go: "1.24"
   timeout: 1m
