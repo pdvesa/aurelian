@@ -25,7 +25,7 @@ jobs:
 
       - name: Install golangci-lint
         run: go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest
-		
+
       - name: Lint
         run: golangci-lint run
 
