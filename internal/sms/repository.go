@@ -252,7 +252,9 @@ func (repo *PGXRepository) updateRecipient(ctx context.Context, id uuid.UUID, st
 	// could do some magic here to decide if sent is stamped or not, idc
 	const query = `
 		UPDATE message_recipients
-		SET status = $2, error_message = $3,  sent_at = CASE WHEN $2 = 'sent' THEN NOW() ELSE NULL END
+		SET status = $2::recipient_status_enum,
+			error_message = $3,
+			sent_at = CASE WHEN $2 = 'sent' THEN NOW() ELSE NULL END
 		WHERE id = $1`
 
 	ct, err := repo.db.Exec(ctx,
