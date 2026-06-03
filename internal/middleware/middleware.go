@@ -15,11 +15,14 @@ func Log(next http.Handler, log logging.Logger) http.Handler {
 
 		next.ServeHTTP(w, r)
 
-		log.Info("request",
-			"method", r.Method,
-			"path", r.URL.Path,
-			"duration", time.Since(start),
-		)
+		// hardcoded to lessen healthcheck noise
+		if r.URL.Path != "/status" {
+			log.Info("request",
+				"method", r.Method,
+				"path", r.URL.Path,
+				"duration", time.Since(start),
+			)
+		}
 	})
 }
 
