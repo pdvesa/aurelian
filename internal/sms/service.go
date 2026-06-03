@@ -221,6 +221,7 @@ func (s *svc) sendSMS(ctx context.Context, req sendSMSRequest) error {
 				defer func() { <-limit }()
 
 				s.log.Debug("sending to recipient", "recipient_id", r.RecipientID)
+				// s.log.Info("sending to recipient", "recipient_id", r.RecipientID)
 
 				status := messageSent
 				errMsg := ""

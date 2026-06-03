@@ -29,6 +29,7 @@ func NewISPGateway() smsGateway {
 }
 
 func (s *routerGateway) sendSMS(ctx context.Context, number, message string) error {
+	println("HITTING GATEWAY")
 	return nil
 }
 
