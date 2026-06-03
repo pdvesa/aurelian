@@ -21,7 +21,7 @@ func NewTestPGXPool(log logging.Logger) (*pgxpool.Pool, error) {
 	}
 	cfg := config.Config{
 		DB: config.DBConfig{
-			Address:  os.Getenv("DB_ADDRESS"),
+			Address:  os.Getenv("DB_HOST"),
 			Port:     port,
 			User:     os.Getenv("DB_USER"),
 			Password: os.Getenv("DB_PASS"),

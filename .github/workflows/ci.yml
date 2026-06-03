@@ -54,7 +54,7 @@ jobs:
           --health-retries 5
 
     env:
-      DB_ADDRESS: localhost
+      DB_HOST: localhost
       DB_PORT: 5432
       DB_USER: ${{ secrets.DB_USER }}
       DB_PASS: ${{ secrets.DB_PASS }}
@@ -73,7 +73,7 @@ jobs:
           sudo mv migrate /usr/local/bin/migrate
 
       - name: Run migrations
-        run: migrate -path ./migrations -database "postgres://$DB_USER:$DB_PASS@$DB_ADDRESS:$DB_PORT/$DB_NAME?sslmode=disable" up
+        run: migrate -path ./migrations -database "postgres://$DB_USER:$DB_PASS@$DB_HOST:$DB_PORT/$DB_NAME?sslmode=disable" up
 
       - name: Run integration tests
         run: go test -count=1 -cover -v -p 1 -tags integration ./...

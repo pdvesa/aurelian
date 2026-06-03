@@ -52,7 +52,7 @@ func NewConfig() (Config, error) {
 			Timeout: time.Duration(getEnvInt("HTTP_TIMEOUT", 30)) * time.Second,
 		},
 		DB: DBConfig{
-			Address:  getEnv("DB_ADDRESS", "localhost"),
+			Address:  getEnv("DB_HOST", "localhost"),
 			Port:     getEnvInt("DB_PORT", 5432),
 			User:     getEnv("DB_USER", "user"),
 			Password: getEnv("DB_PASS", "pass"),
