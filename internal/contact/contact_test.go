@@ -216,6 +216,28 @@ func TestCreateContact(t *testing.T) {
 		assertStatus(t, response, http.StatusBadRequest)
 	})
 
+	t.Run("missing name returns 400", func(t *testing.T) {
+		body := `{"number":"+123456789"}`
+		response, err := http.Post(testServer.URL+"/contacts", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+
+		assertStatus(t, response, http.StatusBadRequest)
+	})
+
+	t.Run("missing number returns 400", func(t *testing.T) {
+		body := `{"name":"Keisari"}`
+		response, err := http.Post(testServer.URL+"/contacts", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+
+		assertStatus(t, response, http.StatusBadRequest)
+	})
+
 	t.Run("malformed JSON returns 400", func(t *testing.T) {
 		response, err := http.Post(testServer.URL+"/contacts", "application/json", strings.NewReader(`{not json}`))
 		if err != nil {
