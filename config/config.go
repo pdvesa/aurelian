@@ -12,8 +12,9 @@ import (
 const timeoutNotify time.Duration = 300 * time.Second
 
 type Config struct {
-	HTTP HTTPConfig
-	DB   DBConfig
+	HTTP    HTTPConfig
+	DB      DBConfig
+	Gateway GatewayConfig
 	// JWTSecret []byte
 	// Auth AuthConfig
 	// SMS  SMSConfig
@@ -36,12 +37,17 @@ type DBConfig struct {
 	// etc
 }
 
+type GatewayConfig struct {
+	Address   string
+	User      string
+	Password  string
+	AuthToken string
+	//	AuthType  string
+} // could make own type that doesnt print to console for secrets
+// generic struct, some providers use user,pass some token, some all 3
+
 /*type AuthConfig struct {
 	JWTSecret []byte
-}
-
-type SMSConfig struct {
-	Address string
 }*/
 
 func NewConfig() (Config, error) {
@@ -57,6 +63,12 @@ func NewConfig() (Config, error) {
 			User:     getEnv("DB_USER", "user"),
 			Password: getEnv("DB_PASS", "pass"),
 			Name:     getEnv("DB_NAME", "db"),
+		},
+		Gateway: GatewayConfig{
+			Address:   getEnv("GATEWAY_ADDRESS", "sms.real.gateway"),
+			User:      getEnv("GATEWAY_USER", "user"),
+			Password:  getEnv("GATEWAY_PASS", "pass"),
+			AuthToken: getEnv("GATEWAY_TOKEN", "empty"),
 		},
 	}
 
@@ -97,6 +109,22 @@ func (cfg Config) validate() error {
 	}
 	if cfg.DB.Password == "" {
 		return fmt.Errorf("empty db password")
+	}
+
+	// gateway stuff
+	// these checks like db ones could make more sense
+	// i guess in reality we could ping the sms gateway to check validity
+	if cfg.Gateway.Address == "" {
+		return fmt.Errorf("empty gateway address")
+	}
+	if cfg.DB.User == "" {
+		return fmt.Errorf("empty gateway user")
+	}
+	if cfg.DB.Password == "" {
+		return fmt.Errorf("empty gateway password")
+	}
+	if cfg.Gateway.AuthToken == "" {
+		return fmt.Errorf("empty gateway token")
 	}
 
 	return nil

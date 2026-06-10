@@ -202,6 +202,11 @@ func (s *svc) sendSMS(ctx context.Context, req sendSMSRequest) error {
 		"msg_id", msg.ID,
 		"msg_body", msg.Body)
 
+	from, err := s.repo.getSenderNumber(ctx, req.SenderID)
+	if err != nil {
+		return handleRepoError(err)
+	}
+
 	// could make worker pool to main and consume the queue generated to db from here (or use in memory queue)
 	// for more robust system the outside routine for reading should be done, currently if some reason program shuts down it wont start sending again even though db keeps records persistent
 	// after this the errors will get logged and stored to the message also, request will be answered with 202
@@ -225,7 +230,7 @@ func (s *svc) sendSMS(ctx context.Context, req sendSMSRequest) error {
 
 				status := messageSent
 				errMsg := ""
-				err := s.gateway.sendSMS(gatewayCtx, r.Number, msg.Body)
+				err := s.gateway.sendSMS(gatewayCtx, from, r.Number, msg.Body)
 				if err != nil {
 					s.log.Error("sms send failed", "recipient_id", r.RecipientID, "err", err)
 					status = messageFailed

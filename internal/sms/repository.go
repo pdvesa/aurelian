@@ -17,6 +17,7 @@ type repository interface {
 	createMessage(ctx context.Context, senderID uuid.UUID, body string) (Message, error)
 	createRecipients(ctx context.Context, messageID uuid.UUID, recipients []RecipientDTO) ([]RecipientDTO, error)
 	updateRecipient(ctx context.Context, id uuid.UUID, status, errMsg string) error
+	getSenderNumber(ctx context.Context, senderID uuid.UUID) (string, error)
 	// updateMessage()
 } // check consistent naming
 
@@ -272,4 +273,24 @@ func (repo *PGXRepository) updateRecipient(ctx context.Context, id uuid.UUID, st
 	}
 
 	return nil
+}
+
+func (repo *PGXRepository) getSenderNumber(ctx context.Context, senderID uuid.UUID) (string, error) {
+	const query = `
+		SELECT phonenumber
+		FROM senders
+		WHERE id = $1`
+
+	var number string
+	err := repo.db.QueryRow(ctx,
+		query,
+		senderID, //$1
+	).Scan(
+		&number,
+	)
+	if err != nil {
+		return "", fmt.Errorf("getSenderNumber: %w", err)
+	}
+
+	return number, nil
 }
