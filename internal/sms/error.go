@@ -13,6 +13,11 @@ var (
 	ErrRequestTimeout = errors.New("request timeout")
 )
 
+type ErrorResponse struct {
+	Status  int    `json:"status"`
+	Message string `json:"message"`
+}
+
 func (h *handler) handleError(w http.ResponseWriter, err error) {
 	var status int
 	var message string
@@ -44,9 +49,9 @@ func (h *handler) handleError(w http.ResponseWriter, err error) {
 		h.log.Error("sms request failed", "status", status, "err", err)
 	}
 
-	response := map[string]any{
-		"status":  status,
-		"message": message,
+	response := ErrorResponse{
+		Status:  status,
+		Message: message,
 	}
 
 	w.Header().Set("Content-Type", "application/json")

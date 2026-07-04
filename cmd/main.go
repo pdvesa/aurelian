@@ -1,3 +1,13 @@
+// Package main is the entry point for the Aurelian API server.
+//
+// @title           Aurelian API
+// @version         0.01
+// @description     REST API for managing SMS contacts, groups, and sending messages.
+//
+// @host      localhost:8080
+// @BasePath  /
+//
+// @contact.name   pdvesa
 package main
 
 import (
@@ -11,14 +21,6 @@ import (
 
 var debug = flag.Bool("debug", false, "enable debug info")
 
-// CHECK CTX AND TIMEOUTS, THEY ARE WONKY
-// make branches for:
-// -tests/unit/integr (maybe m ake migrations run from prog)
-// -gateway impl
-// -front
-// -documentation (can clean up stuff i guess)
-// check how messages etc are deleted if users get deleted, might be mistake in foreign keys
-// realistically sms would need endpoint to check status of the message
 func main() {
 	flag.Parse()
 
@@ -34,17 +36,14 @@ func main() {
 
 	db, err := repository.NewPGXPool(cfg, log)
 	if err != nil {
-		// check what happens to db in case of ping exit, could print error here also
 		os.Exit(1)
 	}
 	defer db.Close()
 
 	api := api{config: cfg, database: db, logger: log}
-	// i guess this is idiomatic go but i would just like to call ctor and have working instance with verified config (no calls here to verify)
 	err = api.run(api.setup())
 	if err != nil {
-		// sep errors and retries?
-		log.Error("i hold places", "error", err)
+		log.Error("server stopped", "error", err)
 		os.Exit(1)
 	}
 }

@@ -23,7 +23,7 @@ type handler struct {
 func NewHandler(s service, l logging.Logger) *handler {
 	if s == nil || l == nil {
 		panic("i hate you")
-	} // could use default logger if nil
+	}
 
 	return &handler{
 		svc: s,
@@ -31,6 +31,18 @@ func NewHandler(s service, l logging.Logger) *handler {
 	}
 }
 
+// CreateContact godoc
+//
+//	@Summary		Create a contact
+//	@Description	Creates a new contact with a name and phone number. Returns the new contact's UUID.
+//	@Tags			contacts
+//	@Accept			json
+//	@Produce		json
+//	@Param			request	body		CreateContactRequest	true	"Contact details"
+//	@Success		201		{string}	string					"Contact UUID"
+//	@Failure		400		{object}	ErrorResponse			"Invalid request body or missing/oversized fields"
+//	@Failure		500		{object}	ErrorResponse			"Internal server error"
+//	@Router			/contacts [post]
 func (h *handler) CreateContact(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
@@ -42,7 +54,6 @@ func (h *handler) CreateContact(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// very basic input check, expand and move (or use lib)
-	// differ error messages sent to client etc.
 	if req.Name == "" ||
 		req.Number == "" ||
 		len(req.Name) > MaxUsernameLength ||
@@ -58,12 +69,21 @@ func (h *handler) CreateContact(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
-	err = json.NewEncoder(w).Encode(contact.ID) // just return id
+	err = json.NewEncoder(w).Encode(contact.ID)
 	if err != nil {
 		h.log.Error("failed to encode json", "error", err)
 	}
 }
 
+// ListContact godoc
+//
+//	@Summary		List all contacts
+//	@Description	Returns all contacts ordered by name.
+//	@Tags			contacts
+//	@Produce		json
+//	@Success		200	{array}		Contact			"List of contacts"
+//	@Failure		500	{object}	ErrorResponse	"Internal server error"
+//	@Router			/contacts [get]
 func (h *handler) ListContact(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
@@ -82,6 +102,18 @@ func (h *handler) ListContact(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// FindContact godoc
+//
+//	@Summary		Get a contact
+//	@Description	Returns a single contact by UUID.
+//	@Tags			contacts
+//	@Produce		json
+//	@Param			id	path		string			true	"Contact UUID"
+//	@Success		200	{object}	Contact			"Contact details"
+//	@Failure		400	{object}	ErrorResponse	"Invalid UUID"
+//	@Failure		404	{object}	ErrorResponse	"Contact not found"
+//	@Failure		500	{object}	ErrorResponse	"Internal server error"
+//	@Router			/contacts/{id} [get]
 func (h *handler) FindContact(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
@@ -106,6 +138,17 @@ func (h *handler) FindContact(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// DeleteContact godoc
+//
+//	@Summary		Delete a contact
+//	@Description	Deletes a contact by UUID. Also removes the contact from all group memberships via cascade.
+//	@Tags			contacts
+//	@Param			id	path	string	true	"Contact UUID"
+//	@Success		204	"No content"
+//	@Failure		400	{object}	ErrorResponse	"Invalid UUID"
+//	@Failure		404	{object}	ErrorResponse	"Contact not found"
+//	@Failure		500	{object}	ErrorResponse	"Internal server error"
+//	@Router			/contacts/{id} [delete]
 func (h *handler) DeleteContact(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
@@ -124,6 +167,20 @@ func (h *handler) DeleteContact(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// UpdateContact godoc
+//
+//	@Summary		Update a contact
+//	@Description	Full replacement of name and phone number for the given contact UUID.
+//	@Tags			contacts
+//	@Accept			json
+//	@Produce		json
+//	@Param			id		path		string				true	"Contact UUID"
+//	@Param			request	body		UpdateContactRequest	true	"Updated contact fields"
+//	@Success		200		{object}	Contact				"Updated contact"
+//	@Failure		400		{object}	ErrorResponse		"Invalid UUID, body, or field values"
+//	@Failure		404		{object}	ErrorResponse		"Contact not found"
+//	@Failure		500		{object}	ErrorResponse		"Internal server error"
+//	@Router			/contacts/{id} [put]
 func (h *handler) UpdateContact(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
@@ -140,7 +197,7 @@ func (h *handler) UpdateContact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// full update, allow partials in future
+	// full update; partial updates (PATCH) not yet supported
 	if req.Name == "" ||
 		req.Number == "" ||
 		len(req.Name) > MaxUsernameLength ||
@@ -164,6 +221,18 @@ func (h *handler) UpdateContact(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// ListGroup godoc
+//
+//	@Summary		List groups for a contact
+//	@Description	Returns all groups the given contact is a member of.
+//	@Tags			contacts
+//	@Produce		json
+//	@Param			id	path		string			true	"Contact UUID"
+//	@Success		200	{array}		GroupDTO		"Groups the contact belongs to"
+//	@Failure		400	{object}	ErrorResponse	"Invalid UUID"
+//	@Failure		404	{object}	ErrorResponse	"Contact not found"
+//	@Failure		500	{object}	ErrorResponse	"Internal server error"
+//	@Router			/contacts/{id}/groups [get]
 func (h *handler) ListGroup(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 

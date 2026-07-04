@@ -13,7 +13,7 @@ import (
 )
 
 type service interface {
-	sendSMS(ctx context.Context, req sendSMSRequest) error
+	sendSMS(ctx context.Context, req SendSMSRequest) error
 }
 
 type svc struct {
@@ -34,23 +34,26 @@ const (
 	messageFailed  messageStatus = "failed"
 )
 
-type recipientType string
+type RecipientType string
 
 const (
-	recipientContacts recipientType = "contacts"
-	recipientGroups   recipientType = "groups"
+	recipientContacts RecipientType = "contacts"
+	recipientGroups   RecipientType = "groups"
 )
 
-type recipient struct {
-	Type recipientType `json:"type"`
+// SMSRecipient is a single entry in the Recipients list of SendSMSRequest.
+// Type must be "contacts" or "groups"; ID is the UUID of that resource.
+type SMSRecipient struct {
+	Type RecipientType `json:"type"`
 	ID   uuid.UUID     `json:"id"`
 }
 
-// allows mixed senders against original plan
-type sendSMSRequest struct {
-	SenderID   uuid.UUID   `json:"sender_id"`
-	Message    string      `json:"message"`
-	Recipients []recipient `json:"recipient"`
+// SendSMSRequest is the JSON body for POST /send_sms.
+// Recipients may mix individual contacts and groups in the same request.
+type SendSMSRequest struct {
+	SenderID   uuid.UUID      `json:"sender_id"`
+	Message    string         `json:"message"`
+	Recipients []SMSRecipient `json:"recipient"`
 }
 
 func NewService(g smsGateway, r repository, l logging.Logger) service {
@@ -64,9 +67,9 @@ func NewService(g smsGateway, r repository, l logging.Logger) service {
 	}
 }
 
-// for empty rows we just log it and have debug function to show what were not found
-// could change to send the not found IDs to client but that needs some adjustments
-// like accepting the rest of the contacts and sending sms but simultaneously sending failed IDs back as json
+// handleRepoError maps context cancellation/timeout to ErrRequestTimeout.
+// All other errors pass through unchanged so callers can handle them.
+// Not-found cases are intentionally not mapped here — missing recipients are logged and skipped.
 func handleRepoError(err error) error {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return fmt.Errorf("%w: %v", ErrRequestTimeout, err)
@@ -74,6 +77,8 @@ func handleRepoError(err error) error {
 	return err
 }
 
+// deduplicateByPhone removes entries with duplicate phone numbers, keeping the first occurrence.
+// This prevents double-sends when a contact appears both directly and as a group member.
 func deduplicateByPhone(recipients []RecipientDTO) []RecipientDTO {
 	seen := make(map[string]struct{})
 	unique := make([]RecipientDTO, 0, len(recipients))
@@ -88,17 +93,10 @@ func deduplicateByPhone(recipients []RecipientDTO) []RecipientDTO {
 	return unique
 }
 
-// notes for me :)
-// populate message entry
-// map out numbers
-// populate recipients
-// bulk send, easier for me but harder for tracking statuses depending on gateway returns
-// async send and track status and update db
-// DONE
-
-func (s *svc) sendSMS(ctx context.Context, req sendSMSRequest) error {
-	// basic validation here or handler
-
+// sendSMS resolves recipients, persists message + recipient rows, then dispatches sends asynchronously.
+// It returns 202 immediately; the goroutine updates each recipient's status in the DB after the gateway responds.
+// If the process crashes after returning, in-flight messages remain in "pending" state and are not retried automatically. This is the next todo after webhook.
+func (s *svc) sendSMS(ctx context.Context, req SendSMSRequest) error {
 	var groupIDs []uuid.UUID
 	var contactIDs []uuid.UUID
 	for _, r := range req.Recipients {
@@ -108,12 +106,10 @@ func (s *svc) sendSMS(ctx context.Context, req sendSMSRequest) error {
 		case recipientContacts:
 			contactIDs = append(contactIDs, r.ID)
 		default:
-			// this is way better error formatting style, check other packages for this improvement
 			return fmt.Errorf("%w: unknown recipient type %q", ErrInvalidRequest, r.Type)
 		}
 	}
 
-	// REMEMBER: tst diffirent ID comps, i think uuid package protects from absolute mayhem
 	// could just remove this block to func
 	recipients := make([]RecipientDTO, 0, len(contactIDs)+len(groupIDs))
 	if len(contactIDs) > 0 {
@@ -133,8 +129,7 @@ func (s *svc) sendSMS(ctx context.Context, req sendSMSRequest) error {
 			})
 		}
 
-		// this could also be done while in dedup loop, if it would be a real problem, these could be unified
-		// change function name and pass it contact ids and it could do this in same loop, now we do basically same thing multiple times
+		// same loop again
 		for _, id := range contactIDs {
 			_, found := seen[id]
 			if !found {
@@ -143,15 +138,13 @@ func (s *svc) sendSMS(ctx context.Context, req sendSMSRequest) error {
 		}
 	}
 
+	// note: group id is used for nothing in this version
 	if len(groupIDs) > 0 {
-		// actually not tracking group id anymore
-		// maybe allowing both in same endpoint is a mistake :)()()
 		groupContacts, err := s.repo.getGroupContacts(ctx, groupIDs)
 		if err != nil {
 			return handleRepoError(err)
 		}
 
-		// i could just append the db structs and in dedup do this operation to save looping twice but eh
 		seen := make(map[uuid.UUID]struct{}, len(groupContacts))
 		for _, c := range groupContacts {
 			seen[c.ContactID] = struct{}{}
@@ -162,7 +155,7 @@ func (s *svc) sendSMS(ctx context.Context, req sendSMSRequest) error {
 			})
 		}
 
-		// same as previosu loop
+		// again doing loops
 		for _, id := range groupIDs {
 			_, found := seen[id]
 			if !found {
@@ -177,7 +170,7 @@ func (s *svc) sendSMS(ctx context.Context, req sendSMSRequest) error {
 	//-contact_id
 	//-phone_number
 
-	// idk if in real world this overwrite would have any effect in anything, basically just rewrite the whole slice instead of removing dups from orig. i guess the performance would never be problem here.
+	// no idea if in real world this overwrite would have any effect, basically just rewrite the whole slice instead of removing dups from orig. i guess the performance would never be problem here.
 	recipients = deduplicateByPhone(recipients)
 
 	if len(recipients) == 0 {
@@ -207,9 +200,7 @@ func (s *svc) sendSMS(ctx context.Context, req sendSMSRequest) error {
 		return handleRepoError(err)
 	}
 
-	// could make worker pool to main and consume the queue generated to db from here (or use in memory queue)
-	// for more robust system the outside routine for reading should be done, currently if some reason program shuts down it wont start sending again even though db keeps records persistent
-	// after this the errors will get logged and stored to the message also, request will be answered with 202
+	// context.WithoutCancel keeps the goroutine alive after the HTTP response is sent.
 	go func() {
 		var failed atomic.Uint64
 		gatewayCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
@@ -226,7 +217,6 @@ func (s *svc) sendSMS(ctx context.Context, req sendSMSRequest) error {
 				defer func() { <-limit }()
 
 				s.log.Debug("sending to recipient", "recipient_id", r.RecipientID)
-				// s.log.Info("sending to recipient", "recipient_id", r.RecipientID)
 
 				status := messageSent
 				errMsg := ""
@@ -250,7 +240,7 @@ func (s *svc) sendSMS(ctx context.Context, req sendSMSRequest) error {
 
 		wg.Wait()
 
-		// REMEMBER: update message status here
+		// TODO: update messages.status to reflect aggregate outcome
 		if failed.Load() > 0 {
 			s.log.Info("failed deliveries", "cnt", failed.Load())
 		}

@@ -1,4 +1,4 @@
-// Package sms handles sending esemes
+// Package sms handles sending SMS messages via an external gateway.
 package sms
 
 import (
@@ -16,7 +16,7 @@ type handler struct {
 func NewHandler(s service, l logging.Logger) *handler {
 	if s == nil || l == nil {
 		panic("i hate you")
-	} // could use default logger if nil
+	}
 
 	return &handler{
 		svc: s,
@@ -24,28 +24,38 @@ func NewHandler(s service, l logging.Logger) *handler {
 	}
 }
 
-// i changed my mind and allowed arrays of contacts and/or groups
+// SendSMS godoc
+//
+//	@Summary		Send an SMS
+//	@Description	Queues and dispatches an SMS to one or more recipients (individual contacts and/or groups).
+//	@Description	Recipients of type "contacts" and "groups" may be mixed in the same request.
+//	@Description	The response is 202 Accepted immediately; sending happens asynchronously.
+//	@Description	Each recipient's delivery status is written back to the database after the gateway responds.
+//	@Tags			sms
+//	@Accept			json
+//	@Param			request	body	SendSMSRequest	true	"SMS payload"
+//	@Success		202	"Accepted — message queued for delivery"
+//	@Failure		400	{object}	ErrorResponse	"Invalid request body or unknown recipient type"
+//	@Failure		404	{object}	ErrorResponse	"Sender not found"
+//	@Failure		408	{object}	ErrorResponse	"Request timeout"
+//	@Failure		500	{object}	ErrorResponse	"Internal server error"
+//	@Router			/send_sms [post]
 func (h *handler) SendSMS(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
-	// make program generate token for master user at startup, or something
-	// make middleware to check user token
-
-	var req sendSMSRequest
+	var req SendSMSRequest
 	err := json.NewDecoder(r.Body).Decode(&req)
 	if err != nil {
 		h.handleError(w, errors.Join(ErrInvalidJSON, err))
 		return
 	}
 
-	// maybe validate some inputs here man
-
+	// mandatory no input validation complaint here
 	err = h.svc.sendSMS(r.Context(), req)
 	if err != nil {
 		h.handleError(w, err)
 		return
 	}
 
-	// REMEMBER: make responses consistent (json etc, no mixed text and json)
 	w.WriteHeader(http.StatusAccepted)
 }
