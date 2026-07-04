@@ -1,4 +1,4 @@
-// Package group PLACEHOLDER for static
+// Package group handles CRUD for contact groups and group membership operations.
 package group
 
 import (

@@ -1,4 +1,4 @@
-// Package contact PLACEHOLDER for static
+// Package contact handles CRUD for contacts and their group memberships.
 package contact
 
 import (

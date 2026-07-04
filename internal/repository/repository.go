@@ -1,3 +1,4 @@
+// Package repository provides shared database connection setup.
 package repository
 
 import (

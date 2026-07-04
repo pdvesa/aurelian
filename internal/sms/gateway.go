@@ -74,5 +74,9 @@ func (s *genericGateway) sendSMS(ctx context.Context, from, to, message string) 
 	}
 	defer resp.Body.Close()
 
+	//if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+	//	return fmt.Errorf("sendSMS: gateway returned %d", resp.StatusCode)
+	//}
+
 	return nil
 }
