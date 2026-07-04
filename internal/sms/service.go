@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 type service interface {
@@ -197,6 +198,9 @@ func (s *svc) sendSMS(ctx context.Context, req SendSMSRequest) error {
 
 	from, err := s.repo.getSenderNumber(ctx, req.SenderID)
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("%w: %v", ErrSenderNotFound, err)
+		}
 		return handleRepoError(err)
 	}
 

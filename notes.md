@@ -32,6 +32,21 @@ Collected planning comments and TODOs from the codebase. File references are app
 - Validate the `message` field in `SendSMSRequest` (empty check, max length per DB schema is 1028). (`internal/sms/handlers.go`)
 - Test with different UUID combinations to confirm deduplication is sound. (`internal/sms/service.go`). Just unit test it.
 
+### SMS Request Shape
+
+The `SendSMSRequest.Recipients []SMSRecipient` discriminator pattern (each entry carries `{"type": "contacts"|"groups", "id": "uuid"}`) adds a stringly-typed switch in the service for exactly two known, fixed types. A simpler alternative with two explicit UUID arrays:
+
+```json
+{
+  "sender_id": "...",
+  "message":   "Hello",
+  "contact_ids": ["uuid", "uuid"],
+  "group_ids":   ["uuid"]
+}
+```
+
+Benefits: no `type` string for callers to know or get wrong, no switch in service, cleaner swagger schema, simpler validation (at least one must be non-empty). Only keep the discriminator approach if more recipient types are planned — for two fixed types it's unnecessary ceremony. Would also let `SMSRecipient` and `RecipientType` be removed entirely.
+
 ### Contacts / Groups
 - Input validation is minimal — expand checks or introduce a validation library. Emojis, special characters, and international number formats are not handled. (`internal/contact/handlers.go`, `internal/group/handlers.go`)
   **Note: this is intentional.** Focus has not been  writing validators. Both config validation (`config/config.go`) and request validation in handlers are barebones placeholders.
@@ -93,7 +108,7 @@ Two distinct leaks:
 
 1. **`pgconn.PgError` with code `"23503"`** (group service only, `createGroup` and `addContact`) — checking for a PostgreSQL-specific foreign key violation error code in the service. This is the worse one: it couples the service to both pgx and Postgres-specific error codes. If the driver or DB ever changed, this breaks silently.
 
-2. **`pgx.ErrNoRows`** (both group and contact services, multiple places) — the repo lets this sentinel bubble up and the service catches it to produce domain errors like `ErrGroupNotFound`. This is a lighter coupling but still wrong: the service shouldn't need to know what the repo's underlying driver considers "no rows".
+2. **`pgx.ErrNoRows`** (group, contact, and sms services, multiple places) — the repo lets this sentinel bubble up and the service catches it to produce domain errors like `ErrGroupNotFound`. This is a lighter coupling but still wrong: the service shouldn't need to know what the repo's underlying driver considers "no rows". The sms service also imports pgx specifically to map `getSenderNumber` returning no rows to `ErrSenderNotFound`.
 
 **Fix:** translate in the repository layer before returning. The repo already knows its driver; it should map driver errors to domain errors and return those. Options:
 
