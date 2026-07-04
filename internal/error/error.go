@@ -1,3 +1,4 @@
+// Package error contains experimental error type sketches. Not used in production — see notes.md.
 package error
 
 // IDEAS HERE, I DONT THINK THIS WILL EXIST IN FINAL PRODUCT

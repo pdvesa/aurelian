@@ -27,10 +27,12 @@ var (
 	ErrRequestTimeout   = errors.New("request timeout")
 )
 
+type ErrorResponse struct {
+	Status  int    `json:"status"`
+	Message string `json:"message"`
+}
+
 // if handlers changed to return errors simply modify this func instead of every handler
-// writer would be useless though
-// not supporting extra details for now (not going to face public anyways)
-// i dont know if handler should own this, i guess its okay, nobody else SHOULD NOT use it anyway
 func (h *handler) handleError(w http.ResponseWriter, err error) {
 	var status int
 	var message string
@@ -82,9 +84,9 @@ func (h *handler) handleError(w http.ResponseWriter, err error) {
 		h.log.Error("group request failed", "status", status, "err", err)
 	}
 
-	response := map[string]any{
-		"status":  status,
-		"message": message,
+	response := ErrorResponse{
+		Status:  status,
+		Message: message,
 	}
 
 	w.Header().Set("Content-Type", "application/json")

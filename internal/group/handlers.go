@@ -1,4 +1,4 @@
-// Package group PLACEHOLDER for static
+// Package group handles CRUD for contact groups and group membership operations.
 package group
 
 import (
@@ -9,10 +9,6 @@ import (
 
 	"github.com/google/uuid"
 )
-
-// dependent on definition of request in service, dont like it
-// same problem in other package
-// could use anonymous structs
 
 const (
 	MaxUsernameLength = 255 // from migrations
@@ -26,7 +22,7 @@ type handler struct {
 func NewHandler(s service, l logging.Logger) *handler {
 	if s == nil || l == nil {
 		panic("i hate you")
-	} // could use default logger if nil
+	}
 
 	return &handler{
 		svc: s,
@@ -34,19 +30,31 @@ func NewHandler(s service, l logging.Logger) *handler {
 	}
 }
 
+// CreateGroup godoc
+//
+//	@Summary		Create a group
+//	@Description	Creates a contact group owned by the given sender UUID. Returns the new group's UUID.
+//	@Tags			groups
+//	@Accept			json
+//	@Produce		json
+//	@Param			request	body		CreateGroupRequest	true	"Group details"
+//	@Success		201		{string}	string				"Group UUID"
+//	@Failure		400		{object}	ErrorResponse		"Invalid request body or missing/oversized fields"
+//	@Failure		404		{object}	ErrorResponse		"Sender UUID does not exist"
+//	@Failure		500		{object}	ErrorResponse		"Internal server error"
+//	@Router			/groups [post]
 func (h *handler) CreateGroup(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
 	var req CreateGroupRequest
 	err := json.NewDecoder(r.Body).Decode(&req)
 	if err != nil {
-		// check uuid error and maybe make specific Err
 		h.handleError(w, errors.Join(ErrInvalidJSON, err))
 		return
 	}
 
 	// very basic input checks, expand and move (or use lib)
-	// uuid package basically verifies at decoding
+	// uuid package validates the sender_id field at decode time
 	if req.SenderID == uuid.Nil ||
 		req.Name == "" ||
 		len(req.Name) > MaxUsernameLength {
@@ -62,12 +70,21 @@ func (h *handler) CreateGroup(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
-	err = json.NewEncoder(w).Encode(group.ID) // just return id
+	err = json.NewEncoder(w).Encode(group.ID)
 	if err != nil {
 		h.log.Error("failed to encode json", "error", err)
 	}
 }
 
+// ListGroup godoc
+//
+//	@Summary		List all groups
+//	@Description	Returns all contact groups ordered by name.
+//	@Tags			groups
+//	@Produce		json
+//	@Success		200	{array}		Group			"List of groups"
+//	@Failure		500	{object}	ErrorResponse	"Internal server error"
+//	@Router			/groups [get]
 func (h *handler) ListGroup(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
@@ -86,6 +103,18 @@ func (h *handler) ListGroup(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// FindGroup godoc
+//
+//	@Summary		Get a group
+//	@Description	Returns a single group by UUID.
+//	@Tags			groups
+//	@Produce		json
+//	@Param			id	path		string			true	"Group UUID"
+//	@Success		200	{object}	Group			"Group details"
+//	@Failure		400	{object}	ErrorResponse	"Invalid UUID"
+//	@Failure		404	{object}	ErrorResponse	"Group not found"
+//	@Failure		500	{object}	ErrorResponse	"Internal server error"
+//	@Router			/groups/{id} [get]
 func (h *handler) FindGroup(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
@@ -110,6 +139,17 @@ func (h *handler) FindGroup(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// DeleteGroup godoc
+//
+//	@Summary		Delete a group
+//	@Description	Deletes a group by UUID. Membership rows are removed via cascade; contacts themselves are not deleted.
+//	@Tags			groups
+//	@Param			id	path	string	true	"Group UUID"
+//	@Success		204	"No content"
+//	@Failure		400	{object}	ErrorResponse	"Invalid UUID"
+//	@Failure		404	{object}	ErrorResponse	"Group not found"
+//	@Failure		500	{object}	ErrorResponse	"Internal server error"
+//	@Router			/groups/{id} [delete]
 func (h *handler) DeleteGroup(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
@@ -128,6 +168,20 @@ func (h *handler) DeleteGroup(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// UpdateGroup godoc
+//
+//	@Summary		Update a group
+//	@Description	Full replacement of the group name for the given group UUID.
+//	@Tags			groups
+//	@Accept			json
+//	@Produce		json
+//	@Param			id		path		string				true	"Group UUID"
+//	@Param			request	body		UpdateGroupRequest	true	"Updated group fields"
+//	@Success		200		{object}	Group				"Updated group"
+//	@Failure		400		{object}	ErrorResponse		"Invalid UUID, body, or field values"
+//	@Failure		404		{object}	ErrorResponse		"Group not found"
+//	@Failure		500		{object}	ErrorResponse		"Internal server error"
+//	@Router			/groups/{id} [put]
 func (h *handler) UpdateGroup(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
@@ -165,6 +219,18 @@ func (h *handler) UpdateGroup(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// AddContact godoc
+//
+//	@Summary		Add contact to group
+//	@Description	Adds an existing contact to a group. Silently succeeds if the membership already exists.
+//	@Tags			groups
+//	@Param			groupId		path	string	true	"Group UUID"
+//	@Param			contactId	path	string	true	"Contact UUID"
+//	@Success		204	"No content"
+//	@Failure		400	{object}	ErrorResponse	"Invalid UUID"
+//	@Failure		404	{object}	ErrorResponse	"Group or contact does not exist"
+//	@Failure		500	{object}	ErrorResponse	"Internal server error"
+//	@Router			/groups/{groupId}/contacts/{contactId} [post]
 func (h *handler) AddContact(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
@@ -189,6 +255,18 @@ func (h *handler) AddContact(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// RemoveContact godoc
+//
+//	@Summary		Remove contact from group
+//	@Description	Removes a contact from a group. Returns 404 if the membership does not exist.
+//	@Tags			groups
+//	@Param			groupId		path	string	true	"Group UUID"
+//	@Param			contactId	path	string	true	"Contact UUID"
+//	@Success		204	"No content"
+//	@Failure		400	{object}	ErrorResponse	"Invalid UUID"
+//	@Failure		404	{object}	ErrorResponse	"Membership not found"
+//	@Failure		500	{object}	ErrorResponse	"Internal server error"
+//	@Router			/groups/{groupId}/contacts/{contactId} [delete]
 func (h *handler) RemoveContact(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
@@ -213,6 +291,18 @@ func (h *handler) RemoveContact(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// ListContact godoc
+//
+//	@Summary		List contacts in a group
+//	@Description	Returns all contacts that are members of the given group.
+//	@Tags			groups
+//	@Produce		json
+//	@Param			id	path		string			true	"Group UUID"
+//	@Success		200	{array}		ContactDTO		"Members of the group"
+//	@Failure		400	{object}	ErrorResponse	"Invalid UUID"
+//	@Failure		404	{object}	ErrorResponse	"Group not found"
+//	@Failure		500	{object}	ErrorResponse	"Internal server error"
+//	@Router			/groups/{id}/contacts [get]
 func (h *handler) ListContact(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 

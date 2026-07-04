@@ -1,4 +1,4 @@
-// Package config placeholder
+// Package config loads and validates application configuration from environment variables.
 package config
 
 import (
@@ -12,8 +12,9 @@ import (
 const timeoutNotify time.Duration = 300 * time.Second
 
 type Config struct {
-	HTTP HTTPConfig
-	DB   DBConfig
+	HTTP    HTTPConfig
+	DB      DBConfig
+	Gateway GatewayConfig
 	// JWTSecret []byte
 	// Auth AuthConfig
 	// SMS  SMSConfig
@@ -36,12 +37,17 @@ type DBConfig struct {
 	// etc
 }
 
+type GatewayConfig struct {
+	Address   string
+	User      string
+	Password  string
+	AuthToken string
+	//	AuthType  string
+} // could make own type that doesnt print to console for secrets
+// generic struct, some providers use user,pass some token, some all 3
+
 /*type AuthConfig struct {
 	JWTSecret []byte
-}
-
-type SMSConfig struct {
-	Address string
 }*/
 
 func NewConfig() (Config, error) {
@@ -58,6 +64,12 @@ func NewConfig() (Config, error) {
 			Password: getEnv("DB_PASS", "pass"),
 			Name:     getEnv("DB_NAME", "db"),
 		},
+		Gateway: GatewayConfig{
+			Address:   getEnv("GATEWAY_ADDRESS", "sms.real.gateway"),
+			User:      getEnv("GATEWAY_USER", "user"),
+			Password:  getEnv("GATEWAY_PASS", "pass"),
+			AuthToken: getEnv("GATEWAY_TOKEN", "empty"),
+		},
 	}
 
 	err := cfg.validate()
@@ -65,7 +77,7 @@ func NewConfig() (Config, error) {
 		return Config{}, err
 	}
 
-	slog.Debug("api config", "cfg", cfg) // output kinda garbo, breaks time.duration
+	slog.Debug("api config", "cfg", cfg)
 
 	return cfg, nil
 }
@@ -99,8 +111,22 @@ func (cfg Config) validate() error {
 		return fmt.Errorf("empty db password")
 	}
 
+	// gateway stuff
+	if cfg.Gateway.Address == "" {
+		return fmt.Errorf("empty gateway address")
+	}
+	if cfg.Gateway.User == "" {
+		return fmt.Errorf("empty gateway user")
+	}
+	if cfg.Gateway.Password == "" {
+		return fmt.Errorf("empty gateway password")
+	}
+	if cfg.Gateway.AuthToken == "" {
+		return fmt.Errorf("empty gateway token")
+	}
+
 	return nil
-} // barebones, return on first failure. could just fallback to defaults tbh...
+}
 
 func getEnv(key, defaultVal string) string {
 	val := os.Getenv(key)
@@ -112,15 +138,15 @@ func getEnv(key, defaultVal string) string {
 	return defaultVal
 }
 
+// getEnvInt returns -1 on parse failure so that validate() catches it as an invalid port/timeout.
+// The parse error is logged here; validate() will surface a domain-level error to the caller.
+// not the best solution but i was lazy and wanted to keep NewConfig cleaner and move error handling to validate
 func getEnvInt(key string, defaultVal int) int {
 	val := os.Getenv(key)
 	if val != "" {
 		num, err := strconv.Atoi(val)
 		if err != nil {
 			slog.Error("invalid integer conversion in", "key", key, "value", val)
-			// this is getting bit magic number territory, indicates for validate that error happened here
-			// not the best solution but i was lazy and wanted to keep NewConfig cleaner and move error handling to validate
-			// it will be confusing as the error is first shown here but the actual problem for program will be visible in validate, ie. BAD DESIGN MONKE
 			return -1
 		}
 		return num

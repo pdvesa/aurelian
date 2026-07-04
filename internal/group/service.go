@@ -157,19 +157,18 @@ func (s *svc) updateGroup(ctx context.Context, id uuid.UUID, req UpdateGroupRequ
 	return group, nil
 }
 
-func (s *svc) addContact(ctx context.Context, groupID, ContactID uuid.UUID) error {
-	err := s.repo.addContact(ctx, groupID, ContactID)
+// addContact adds a contact to a group. Duplicate membership is silently ignored.
+// pgx error 23503 (foreign key violation) means either the group or contact does not exist.
+// The repo uses ON CONFLICT DO NOTHING, which returns ErrNoRows when the membership already exists — treated as success.
+func (s *svc) addContact(ctx context.Context, groupID, contactID uuid.UUID) error {
+	err := s.repo.addContact(ctx, groupID, contactID)
 	if err != nil {
-		// same problem as in other package
-		// decide if we check pgx errors here or return domain errors form repo layer
-		// i dont think changing db is going to happen (thats why no sql driver interface)
-		// still this layer "knows" maybe bit too much from dependency
 		var pgxErr *pgconn.PgError
 		if errors.As(err, &pgxErr) && pgxErr.Code == "23503" {
 			return fmt.Errorf("%w: %v", ErrNonExisting, err)
 		}
 
-		// ON CONFLICT DO NOTHING in the repo returns ErrNoRows
+		// ON CONFLICT DO NOTHING returns ErrNoRows when the row already exists — not an error.
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -186,8 +185,8 @@ func (s *svc) addContact(ctx context.Context, groupID, ContactID uuid.UUID) erro
 	return nil
 }
 
-func (s *svc) removeContact(ctx context.Context, groupID, ContactID uuid.UUID) error {
-	err := s.repo.removeContact(ctx, groupID, ContactID)
+func (s *svc) removeContact(ctx context.Context, groupID, contactID uuid.UUID) error {
+	err := s.repo.removeContact(ctx, groupID, contactID)
 	if err != nil {
 		// not found
 		if errors.Is(err, pgx.ErrNoRows) {

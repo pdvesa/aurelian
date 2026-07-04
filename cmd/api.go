@@ -13,20 +13,15 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// could test one handler layer to be changed to diffirent server protocol in future (for fun)
-
-// the db connection could be abstracted away with sql.DB but that does not seem necessery
 type api struct {
 	config   config.Config
 	database *pgxpool.Pool
 	logger   logging.Logger
 }
 
-// any checks here?
 func (a *api) setup() http.Handler {
 	mux := http.NewServeMux()
 
-	// could make status endpoint check db health also
 	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
@@ -60,13 +55,13 @@ func (a *api) setup() http.Handler {
 	mux.HandleFunc("GET /contacts/{id}/groups", contactHandler.ListGroup) // vaikka sama
 
 	// optionals if the emperor wills it
-	// check if contact in group?
 	// mux.HandleFunc("POST /groups/{id}/contacts/bulk", groupHandler.AddContactToGroupBulk)
 	// mux.HandleFunc("DELETE /groups/{id}/contacts/bulk", groupHandler.RemoveContactFromGroupBulk)
 
 	// setup sms and endpoint(s)
+	// now the address, name etc. are configable, in reality i guess choose the provider(s) from config
+	smsGateway := sms.NewGenericGateway(a.config.Gateway, a.logger)
 	smsRepo := sms.NewPGXRepository(a.database, a.logger)
-	smsGateway := sms.NewRouterGateway()
 	smsService := sms.NewService(smsGateway, smsRepo, a.logger)
 	smsHandler := sms.NewHandler(smsService, a.logger)
 

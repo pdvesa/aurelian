@@ -1,3 +1,4 @@
+// Package logging defines the Logger interface and provides a slog-backed implementation.
 package logging
 
 import (
