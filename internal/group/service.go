@@ -160,8 +160,8 @@ func (s *svc) updateGroup(ctx context.Context, id uuid.UUID, req UpdateGroupRequ
 // addContact adds a contact to a group. Duplicate membership is silently ignored.
 // pgx error 23503 (foreign key violation) means either the group or contact does not exist.
 // The repo uses ON CONFLICT DO NOTHING, which returns ErrNoRows when the membership already exists — treated as success.
-func (s *svc) addContact(ctx context.Context, groupID, ContactID uuid.UUID) error {
-	err := s.repo.addContact(ctx, groupID, ContactID)
+func (s *svc) addContact(ctx context.Context, groupID, contactID uuid.UUID) error {
+	err := s.repo.addContact(ctx, groupID, contactID)
 	if err != nil {
 		var pgxErr *pgconn.PgError
 		if errors.As(err, &pgxErr) && pgxErr.Code == "23503" {
@@ -185,8 +185,8 @@ func (s *svc) addContact(ctx context.Context, groupID, ContactID uuid.UUID) erro
 	return nil
 }
 
-func (s *svc) removeContact(ctx context.Context, groupID, ContactID uuid.UUID) error {
-	err := s.repo.removeContact(ctx, groupID, ContactID)
+func (s *svc) removeContact(ctx context.Context, groupID, contactID uuid.UUID) error {
+	err := s.repo.removeContact(ctx, groupID, contactID)
 	if err != nil {
 		// not found
 		if errors.Is(err, pgx.ErrNoRows) {
