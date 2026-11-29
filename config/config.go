@@ -44,6 +44,7 @@ type GatewayConfig struct {
 	AuthToken Secret
 	//	AuthType  string
 }
+
 // generic struct, some providers use user,pass some token, some all 3
 
 /*type AuthConfig struct {
