@@ -1,6 +1,10 @@
 package config
 
-import "log/slog"
+import (
+	"fmt"
+	"io"
+	"log/slog"
+)
 
 const redacted = "[REDACTED]"
 
@@ -22,3 +26,10 @@ func (s Secret) MarshalText() ([]byte, error) { return []byte(redacted), nil }
 
 // Reveal returns the underlying value. It is the only way to get at it.
 func (s Secret) Reveal() string { return string(s) }
+
+// Format implements fmt.Formatter so every verb, including wrong ones like %d, prints the redacted marker.
+func (s Secret) Format(f fmt.State, _ rune) {
+	if _, err := io.WriteString(f, redacted); err != nil {
+		return // nothing useful to do if the writer fails
+	}
+}
