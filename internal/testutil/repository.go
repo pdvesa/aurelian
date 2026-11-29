@@ -25,7 +25,7 @@ func NewTestPGXPool(log logging.Logger) (*pgxpool.Pool, error) {
 			Address:  os.Getenv("DB_HOST"),
 			Port:     port,
 			User:     os.Getenv("DB_USER"),
-			Password: os.Getenv("DB_PASS"),
+			Password: config.Secret(os.Getenv("DB_PASS")),
 			Name:     os.Getenv("DB_NAME"),
 		},
 	}

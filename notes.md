@@ -58,7 +58,7 @@ Benefits: no `type` string for callers to know or get wrong, no switch in servic
 ### Infra / Config
 - Status endpoint `GET /status` could also check DB connectivity. (`cmd/api.go`)
 - SMS gateway: in reality multiple providers would be configured and selected from config. `routerGateway` stub exists but does nothing. (`internal/sms/gateway.go`, `cmd/api.go`)
-- `GatewayConfig` holds both user/pass and token fields — some providers use one, some the other. Consider a typed secret wrapper that doesn't print to logs. (`config/config.go`)
+- `GatewayConfig` holds both user/pass and token fields — some providers use one, some the other. Consider a typed secret wrapper that doesn't print to logs. (`config/config.go`) Secret wrapper done (`config.Secret`, fix/secret-redaction).
 - `getEnvInt` returns `-1` on parse failure to signal `validate()` of a bad value — this is fragile. Consider returning `(int, error)` instead. (`config/config.go`)
 - HTTP timeout is the same value for Read, Write, and Idle — consider splitting these. (`cmd/api.go`)
 

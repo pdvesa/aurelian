@@ -30,7 +30,7 @@ type DBConfig struct {
 	Address  string
 	Port     int
 	User     string
-	Password string
+	Password Secret
 	Name     string
 	// connections int
 	// dbname string
@@ -40,10 +40,11 @@ type DBConfig struct {
 type GatewayConfig struct {
 	Address   string
 	User      string
-	Password  string
-	AuthToken string
+	Password  Secret
+	AuthToken Secret
 	//	AuthType  string
-} // could make own type that doesnt print to console for secrets
+}
+
 // generic struct, some providers use user,pass some token, some all 3
 
 /*type AuthConfig struct {
@@ -61,14 +62,14 @@ func NewConfig() (Config, error) {
 			Address:  getEnv("DB_HOST", "localhost"),
 			Port:     getEnvInt("DB_PORT", 5432),
 			User:     getEnv("DB_USER", "user"),
-			Password: getEnv("DB_PASS", "pass"),
+			Password: getEnvSecret("DB_PASS", "pass"),
 			Name:     getEnv("DB_NAME", "db"),
 		},
 		Gateway: GatewayConfig{
 			Address:   getEnv("GATEWAY_ADDRESS", "sms.real.gateway"),
 			User:      getEnv("GATEWAY_USER", "user"),
-			Password:  getEnv("GATEWAY_PASS", "pass"),
-			AuthToken: getEnv("GATEWAY_TOKEN", "empty"),
+			Password:  getEnvSecret("GATEWAY_PASS", "pass"),
+			AuthToken: getEnvSecret("GATEWAY_TOKEN", "empty"),
 		},
 	}
 
@@ -76,8 +77,6 @@ func NewConfig() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-
-	slog.Debug("api config", "cfg", cfg)
 
 	return cfg, nil
 }
@@ -136,6 +135,17 @@ func getEnv(key, defaultVal string) string {
 
 	slog.Info("using default value for", "key", key, "value", defaultVal)
 	return defaultVal
+}
+
+// getEnvSecret is like getEnv but never logs the default value.
+func getEnvSecret(key, defaultVal string) Secret {
+	val := os.Getenv(key)
+	if val != "" {
+		return Secret(val)
+	}
+
+	slog.Info("using default value for", "key", key)
+	return Secret(defaultVal)
 }
 
 // getEnvInt returns -1 on parse failure so that validate() catches it as an invalid port/timeout.
