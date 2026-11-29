@@ -15,6 +15,13 @@ Collected planning comments and TODOs from the codebase. File references are app
   `ON DELETE CASCADE` on `messages.sender_id` means deleting a sender wipes all message history.
   This is noted in the migration comment. Consider `ON DELETE SET NULL` or soft-delete.
 
+- **Whitespace-only names/numbers are accepted and stored empty** (`internal/contact/handlers.go:57-60`,
+  `:201-204`, `internal/group/handlers.go:58-60`, `:200-202`): handlers check `== ""` before the
+  service runs `strings.TrimSpace`, so `"   "` passes validation and an empty string is stored
+  (201/200 instead of 400). Fix: trim before validating. Covered by 6 skipped tests
+  (`t.Skip("BUG: whitespace-only ...")`) in `TestContactTrimmingAndBoundaries` and
+  `TestGroupTrimmingAndBoundaries`; un-skip them with the fix.
+
 ---
 
 ## TODOs
@@ -76,6 +83,9 @@ What needs to be added:
 
 ### Tests
 - Add unit and integration test branches, consider running migrations programmatically in tests. Integration test location away from package level. (`cmd/main.go`)
+- [x] Integration test files renamed to `<domain>_integration_test.go`; contact/group integration tests assert error JSON bodies and Content-Type (test/integration-coverage).
+- [x] Unit tests (stub repo) for contact/group timeout + 500 paths and every `handleError` mapping, and for `middleware.Log` (test/unit-error-paths). Coverage with both: contact 93%, group 94%, middleware 100%.
+- Not covered on purpose: `config/` and `internal/sms/` (both about to be rewritten).
 
 ---
 
@@ -174,3 +184,23 @@ The send flow is: parse request → split into contactIDs/groupIDs → fetch pho
 - `internal/error/error.go` — scratch pad for error type ideas. Not used anywhere. Remove or commit to one approach.
 - `twiliotest.go` — manual Twilio gateway test script. Lives at repo root with `package main`, conflicts with `cmd/`. Move to `scripts/` or delete when no longer needed. Not even tracked in git, thanks Claude.
 - `routerGateway` in `internal/sms/gateway.go` — stub that returns nil, placeholder for a future router-based SMS provider.
+
+---
+
+## Suggestions
+
+- [S01] gccgo shadows the real Go toolchain (dev env; impact: high; effort: S)
+  Why: `/usr/bin/go` is gccgo 1.18 and comes before `/usr/local/go/bin` (go1.26.2) on PATH, so `go` fails on `go.mod` ("invalid go version '1.26.1'"), and so does gopls in VS Code. Every agent brief currently has to `export PATH=/usr/local/go/bin:$PATH`.
+  Proposal: reorder PATH in the shell profile (or remove the gccgo-go package). Until then, add one line about it under Commands in CLAUDE.md.
+- [S02] Delete dead code (simplification; impact: low; effort: S)
+  Why: `internal/json` (`WriteJSONResponse`) is imported nowhere; `internal/error/error.go` is unused and not gofmt-clean on main; sentinels `ErrContactNotUnique`, `ErrGroupNotUnique`, `ErrDatabaseTimeout` are never returned (no UNIQUE constraints exist).
+  Proposal: remove the two packages; drop the unused sentinels with D01 (or keep `*NotUnique` only if a UNIQUE constraint is planned).
+- [S03] CI doesn't check formatting (CI; impact: med; effort: S)
+  Why: `gofmt -l .` prints `internal/error/error.go` on main, yet CI is green (`.github/workflows/ci.yml` has no gofmt step and golangci-lint has no formatter enabled).
+  Proposal: add a `test -z "$(gofmt -l .)"` step (or enable `formatters: gofmt` in `.golangci.yml`). Owner-only change.
+- [S04] Enforce D01 with a lint rule (lint; impact: med; effort: S)
+  Why: services import pgx/pgconn today (contact/group/sms `service.go`); nothing stops it coming back after the D01 refactor.
+  Proposal: `depguard` rule denying `github.com/jackc/pgx/**` in `**/service.go` and `**/handlers.go`. Owner-only change (`.golangci.yml`).
+- [S05] Length limits count bytes, DB counts characters (validation; impact: low; effort: S)
+  Why: `len(req.Name) > MaxUsernameLength` (`internal/contact/handlers.go:59`, `internal/group/handlers.go:60`) counts bytes, while `VARCHAR(255)` counts characters, so a 130-character name in Finnish/Cyrillic/emoji is rejected.
+  Proposal: use `utf8.RuneCountInString`; fold into the whitespace fix.

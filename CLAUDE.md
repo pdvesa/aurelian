@@ -43,7 +43,8 @@ internal/<domain>/   contact, group, sms. Each has:
     service.go       business logic + service interface + request types
     repository.go    SQL via pgx + repository interface + row types
     error.go         domain sentinel errors, ErrorResponse, handleError
-    *_test.go        integration tests (build tag `integration`, package <domain>_test)
+    <domain>_integration_test.go  integration tests (build tag `integration`, package <domain>_test)
+    *_test.go        unit tests, no build tag (package <domain> when they need unexported types)
 internal/sms/        also gateway.go (gateway interface + implementations)
 internal/repository  pgx pool setup
 internal/testutil    test pool + Truncate helper
@@ -98,9 +99,11 @@ docs/providers/      per-provider API facts (send, webhook, auth, config), lead-
 - **Tests:** new tests for a feature are written by `test-engineer` after the
   implementation is finished. The implementer keeps existing tests green (updating them
   when the brief changes behavior) but doesn't write the new test suite. Style:
-  integration tests in the package's `_test.go`, table-driven where it fits,
-  `truncate(t)` at the start, assert status code AND body. Pure logic (dedup,
-  validation) gets plain unit tests without the build tag.
+  integration tests in `<domain>_integration_test.go` (any new integration test file
+  ends in `_integration_test.go`), table-driven where it fits, `truncate(t)` at the
+  start, assert status code AND body. Pure logic (dedup, validation) and handler
+  error paths with a stub repository get plain unit tests in other `*_test.go`
+  files without the build tag.
 - **Comments:** the codebase has informal comments and TODOs. Leave ones you didn't
   touch. When you finish a TODO, remove its comment and tick it in `notes.md`.
 

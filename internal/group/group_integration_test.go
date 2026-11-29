@@ -130,6 +130,74 @@ func assertStatus(t *testing.T, response *http.Response, correct int) {
 	}
 }
 
+func assertJSONContentType(t *testing.T, response *http.Response) {
+	t.Helper()
+	if ct := response.Header.Get("Content-Type"); ct != "application/json" {
+		t.Errorf("content-type: got %q, want %q", ct, "application/json")
+	}
+}
+
+func assertErrorBody(t *testing.T, response *http.Response, status int, message string) {
+	t.Helper()
+	assertStatus(t, response, status)
+	assertJSONContentType(t, response)
+
+	var body group.ErrorResponse
+	err := json.NewDecoder(response.Body).Decode(&body)
+	if err != nil {
+		t.Errorf("decode error body: %v", err)
+		return
+	}
+	if body.Status != status {
+		t.Errorf("body status: got %d, want %d", body.Status, status)
+	}
+	if body.Message != message {
+		t.Errorf("body message: got %q, want %q", body.Message, message)
+	}
+}
+
+func countRows(t *testing.T, query string, args ...any) int {
+	t.Helper()
+
+	var n int
+	err := testPool.QueryRow(context.Background(), query, args...).Scan(&n)
+	if err != nil {
+		t.Fatalf("countRows: %v", err)
+	}
+
+	return n
+}
+
+// sendJSON sends a request with a body and returns the response (caller closes body).
+func sendJSON(t *testing.T, method, url, body string) *http.Response {
+	t.Helper()
+
+	request, err := http.NewRequest(method, url, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return response
+}
+
+func groupName(t *testing.T, id uuid.UUID) string {
+	t.Helper()
+
+	var name string
+	err := testPool.QueryRow(context.Background(), `SELECT name FROM contact_groups WHERE id = $1`, id).Scan(&name)
+	if err != nil {
+		t.Fatalf("groupName: %v", err)
+	}
+
+	return name
+}
+
 /* HELPERS END */
 
 /* TESTS */
@@ -147,6 +215,7 @@ func TestCreateGroup(t *testing.T) {
 		defer response.Body.Close()
 
 		assertStatus(t, response, http.StatusCreated)
+		assertJSONContentType(t, response)
 
 		var id uuid.UUID
 		err = json.NewDecoder(response.Body).Decode(&id)
@@ -166,7 +235,7 @@ func TestCreateGroup(t *testing.T) {
 		}
 		defer response.Body.Close()
 
-		assertStatus(t, response, http.StatusBadRequest)
+		assertErrorBody(t, response, http.StatusBadRequest, group.ErrInvalidRequest.Error())
 	})
 
 	t.Run("name exceeds max length returns 400", func(t *testing.T) {
@@ -178,7 +247,7 @@ func TestCreateGroup(t *testing.T) {
 		}
 		defer response.Body.Close()
 
-		assertStatus(t, response, http.StatusBadRequest)
+		assertErrorBody(t, response, http.StatusBadRequest, group.ErrInvalidRequest.Error())
 	})
 
 	t.Run("nil sender_id returns 400", func(t *testing.T) {
@@ -189,7 +258,7 @@ func TestCreateGroup(t *testing.T) {
 		}
 		defer response.Body.Close()
 
-		assertStatus(t, response, http.StatusBadRequest)
+		assertErrorBody(t, response, http.StatusBadRequest, group.ErrInvalidRequest.Error())
 	})
 
 	t.Run("non-existent sender_id returns 400", func(t *testing.T) {
@@ -200,7 +269,7 @@ func TestCreateGroup(t *testing.T) {
 		}
 		defer response.Body.Close()
 
-		assertStatus(t, response, http.StatusBadRequest)
+		assertErrorBody(t, response, http.StatusBadRequest, group.ErrInvalidRequest.Error())
 	})
 
 	t.Run("missing sender_id returns 400", func(t *testing.T) {
@@ -211,7 +280,7 @@ func TestCreateGroup(t *testing.T) {
 		}
 		defer response.Body.Close()
 
-		assertStatus(t, response, http.StatusBadRequest)
+		assertErrorBody(t, response, http.StatusBadRequest, group.ErrInvalidRequest.Error())
 	})
 
 	t.Run("missing name returns 400", func(t *testing.T) {
@@ -222,7 +291,7 @@ func TestCreateGroup(t *testing.T) {
 		}
 		defer response.Body.Close()
 
-		assertStatus(t, response, http.StatusBadRequest)
+		assertErrorBody(t, response, http.StatusBadRequest, group.ErrInvalidRequest.Error())
 	})
 
 	t.Run("malformed JSON returns 400", func(t *testing.T) {
@@ -232,7 +301,7 @@ func TestCreateGroup(t *testing.T) {
 		}
 		defer response.Body.Close()
 
-		assertStatus(t, response, http.StatusBadRequest)
+		assertErrorBody(t, response, http.StatusBadRequest, group.ErrInvalidJSON.Error())
 	})
 }
 
@@ -247,6 +316,7 @@ func TestListGroup(t *testing.T) {
 		defer response.Body.Close()
 
 		assertStatus(t, response, http.StatusOK)
+		assertJSONContentType(t, response)
 
 		var groups []group.Group
 		err = json.NewDecoder(response.Body).Decode(&groups)
@@ -275,6 +345,7 @@ func TestListGroup(t *testing.T) {
 		defer response.Body.Close()
 
 		assertStatus(t, response, http.StatusOK)
+		assertJSONContentType(t, response)
 
 		var groups []group.Group
 		err = json.NewDecoder(response.Body).Decode(&groups)
@@ -312,6 +383,7 @@ func TestFindGroup(t *testing.T) {
 		defer response.Body.Close()
 
 		assertStatus(t, response, http.StatusOK)
+		assertJSONContentType(t, response)
 
 		var g group.Group
 		err = json.NewDecoder(response.Body).Decode(&g)
@@ -335,7 +407,7 @@ func TestFindGroup(t *testing.T) {
 		}
 		defer response.Body.Close()
 
-		assertStatus(t, response, http.StatusNotFound)
+		assertErrorBody(t, response, http.StatusNotFound, group.ErrGroupNotFound.Error())
 	})
 
 	t.Run("invalid UUID returns 400", func(t *testing.T) {
@@ -345,7 +417,7 @@ func TestFindGroup(t *testing.T) {
 		}
 		defer response.Body.Close()
 
-		assertStatus(t, response, http.StatusBadRequest)
+		assertErrorBody(t, response, http.StatusBadRequest, group.ErrInvalidGroupID.Error())
 	})
 }
 
@@ -372,7 +444,7 @@ func TestDeleteGroup(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		assertStatus(t, response, http.StatusNotFound)
+		assertErrorBody(t, response, http.StatusNotFound, group.ErrGroupNotFound.Error())
 		response.Body.Close()
 	})
 
@@ -388,7 +460,7 @@ func TestDeleteGroup(t *testing.T) {
 		}
 		defer response.Body.Close()
 
-		assertStatus(t, response, http.StatusNotFound)
+		assertErrorBody(t, response, http.StatusNotFound, group.ErrGroupNotFound.Error())
 	})
 
 	t.Run("invalid UUID returns 400", func(t *testing.T) {
@@ -403,7 +475,7 @@ func TestDeleteGroup(t *testing.T) {
 		}
 		defer response.Body.Close()
 
-		assertStatus(t, response, http.StatusBadRequest)
+		assertErrorBody(t, response, http.StatusBadRequest, group.ErrInvalidGroupID.Error())
 	})
 }
 
@@ -427,6 +499,7 @@ func TestUpdateGroup(t *testing.T) {
 		defer response.Body.Close()
 
 		assertStatus(t, response, http.StatusOK)
+		assertJSONContentType(t, response)
 
 		var g group.Group
 		err = json.NewDecoder(response.Body).Decode(&g)
@@ -459,7 +532,7 @@ func TestUpdateGroup(t *testing.T) {
 		}
 		defer response.Body.Close()
 
-		assertStatus(t, response, http.StatusNotFound)
+		assertErrorBody(t, response, http.StatusNotFound, group.ErrGroupNotFound.Error())
 	})
 
 	t.Run("empty name returns 400 and group is not modified", func(t *testing.T) {
@@ -479,7 +552,7 @@ func TestUpdateGroup(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		assertStatus(t, response, http.StatusBadRequest)
+		assertErrorBody(t, response, http.StatusBadRequest, group.ErrInvalidRequest.Error())
 		response.Body.Close()
 
 		response, err = http.Get(fmt.Sprintf("%s/groups/%s", testServer.URL, id))
@@ -489,6 +562,7 @@ func TestUpdateGroup(t *testing.T) {
 		defer response.Body.Close()
 
 		assertStatus(t, response, http.StatusOK)
+		assertJSONContentType(t, response)
 
 		var g group.Group
 		err = json.NewDecoder(response.Body).Decode(&g)
@@ -524,7 +598,7 @@ func TestUpdateGroup(t *testing.T) {
 		}
 		defer response.Body.Close()
 
-		assertStatus(t, response, http.StatusBadRequest)
+		assertErrorBody(t, response, http.StatusBadRequest, group.ErrInvalidRequest.Error())
 	})
 
 	t.Run("invalid UUID returns 400", func(t *testing.T) {
@@ -544,7 +618,7 @@ func TestUpdateGroup(t *testing.T) {
 		}
 		defer response.Body.Close()
 
-		assertStatus(t, response, http.StatusBadRequest)
+		assertErrorBody(t, response, http.StatusBadRequest, group.ErrInvalidGroupID.Error())
 	})
 
 	t.Run("malformed JSON returns 400", func(t *testing.T) {
@@ -564,7 +638,7 @@ func TestUpdateGroup(t *testing.T) {
 		}
 		defer response.Body.Close()
 
-		assertStatus(t, response, http.StatusBadRequest)
+		assertErrorBody(t, response, http.StatusBadRequest, group.ErrInvalidJSON.Error())
 	})
 }
 
@@ -609,7 +683,7 @@ func TestAddContact(t *testing.T) {
 
 		// TODO: non-existent group and non-existent contact both return ErrNonExisting
 		// cannot differ which FK constraint failed
-		assertStatus(t, response, http.StatusNotFound)
+		assertErrorBody(t, response, http.StatusNotFound, group.ErrNonExisting.Error())
 	})
 
 	t.Run("non-existent contact returns 404", func(t *testing.T) {
@@ -630,7 +704,7 @@ func TestAddContact(t *testing.T) {
 		defer response.Body.Close()
 
 		// TODO: same as above
-		assertStatus(t, response, http.StatusNotFound)
+		assertErrorBody(t, response, http.StatusNotFound, group.ErrNonExisting.Error())
 	})
 
 	t.Run("invalid group UUID returns 400", func(t *testing.T) {
@@ -648,7 +722,7 @@ func TestAddContact(t *testing.T) {
 		}
 		defer response.Body.Close()
 
-		assertStatus(t, response, http.StatusBadRequest)
+		assertErrorBody(t, response, http.StatusBadRequest, group.ErrInvalidGroupID.Error())
 	})
 
 	t.Run("invalid contact UUID returns 400", func(t *testing.T) {
@@ -668,7 +742,7 @@ func TestAddContact(t *testing.T) {
 		}
 		defer response.Body.Close()
 
-		assertStatus(t, response, http.StatusBadRequest)
+		assertErrorBody(t, response, http.StatusBadRequest, group.ErrInvalidContactID.Error())
 	})
 }
 
@@ -701,6 +775,7 @@ func TestRemoveContact(t *testing.T) {
 		defer response.Body.Close()
 
 		assertStatus(t, response, http.StatusOK)
+		assertJSONContentType(t, response)
 
 		var contacts []group.ContactDTO
 		err = json.NewDecoder(response.Body).Decode(&contacts)
@@ -730,7 +805,7 @@ func TestRemoveContact(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		assertStatus(t, response, http.StatusNotFound)
+		assertErrorBody(t, response, http.StatusNotFound, group.ErrNonExisting.Error())
 		response.Body.Close()
 
 		response, err = http.Get(fmt.Sprintf("%s/groups/%s", testServer.URL, groupID))
@@ -738,6 +813,7 @@ func TestRemoveContact(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertStatus(t, response, http.StatusOK)
+		assertJSONContentType(t, response)
 		response.Body.Close()
 	})
 
@@ -757,7 +833,7 @@ func TestRemoveContact(t *testing.T) {
 		}
 		defer response.Body.Close()
 
-		assertStatus(t, response, http.StatusBadRequest)
+		assertErrorBody(t, response, http.StatusBadRequest, group.ErrInvalidGroupID.Error())
 	})
 
 	t.Run("invalid contact UUID returns 400", func(t *testing.T) {
@@ -778,7 +854,7 @@ func TestRemoveContact(t *testing.T) {
 		}
 		defer response.Body.Close()
 
-		assertStatus(t, response, http.StatusBadRequest)
+		assertErrorBody(t, response, http.StatusBadRequest, group.ErrInvalidContactID.Error())
 	})
 }
 
@@ -796,6 +872,7 @@ func TestListContactsForGroup(t *testing.T) {
 		defer response.Body.Close()
 
 		assertStatus(t, response, http.StatusOK)
+		assertJSONContentType(t, response)
 
 		var contacts []group.ContactDTO
 		err = json.NewDecoder(response.Body).Decode(&contacts)
@@ -829,6 +906,7 @@ func TestListContactsForGroup(t *testing.T) {
 		defer response.Body.Close()
 
 		assertStatus(t, response, http.StatusOK)
+		assertJSONContentType(t, response)
 
 		var contacts []group.ContactDTO
 		err = json.NewDecoder(response.Body).Decode(&contacts)
@@ -864,7 +942,7 @@ func TestListContactsForGroup(t *testing.T) {
 		}
 		defer response.Body.Close()
 
-		assertStatus(t, response, http.StatusNotFound)
+		assertErrorBody(t, response, http.StatusNotFound, group.ErrGroupNotFound.Error())
 	})
 
 	t.Run("invalid UUID returns 400", func(t *testing.T) {
@@ -877,7 +955,137 @@ func TestListContactsForGroup(t *testing.T) {
 		}
 		defer response.Body.Close()
 
-		assertStatus(t, response, http.StatusBadRequest)
+		assertErrorBody(t, response, http.StatusBadRequest, group.ErrInvalidGroupID.Error())
+	})
+}
+
+func TestGroupTrimmingAndBoundaries(t *testing.T) {
+	truncate(t)
+	truncateContacts(t)
+
+	createURL := testServer.URL + "/groups"
+
+	t.Run("create trims whitespace from name", func(t *testing.T) {
+		body := fmt.Sprintf(`{"sender_id":"%s","name":"  Team  "}`, defaultSenderID)
+		response := sendJSON(t, http.MethodPost, createURL, body)
+		defer response.Body.Close()
+
+		assertStatus(t, response, http.StatusCreated)
+		assertJSONContentType(t, response)
+
+		var id uuid.UUID
+		err := json.NewDecoder(response.Body).Decode(&id)
+		if err != nil {
+			t.Fatalf("decode id: %v", err)
+		}
+
+		if got := groupName(t, id); got != "Team" {
+			t.Errorf("stored name: got %q, want %q", got, "Team")
+		}
+	})
+
+	t.Run("update trims whitespace from name", func(t *testing.T) {
+		id := mustCreateGroup(t, "VIP")
+
+		response := sendJSON(t, http.MethodPut, fmt.Sprintf("%s/groups/%s", testServer.URL, id), `{"name":"  Team  "}`)
+		defer response.Body.Close()
+
+		assertStatus(t, response, http.StatusOK)
+		assertJSONContentType(t, response)
+
+		var g group.Group
+		err := json.NewDecoder(response.Body).Decode(&g)
+		if err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if g.Name != "Team" {
+			t.Errorf("returned name: got %q, want %q", g.Name, "Team")
+		}
+
+		if got := groupName(t, id); got != "Team" {
+			t.Errorf("stored name: got %q, want %q", got, "Team")
+		}
+	})
+
+	t.Run("name at exactly max length returns 201", func(t *testing.T) {
+		name := strings.Repeat("a", group.MaxUsernameLength)
+		body := fmt.Sprintf(`{"sender_id":"%s","name":%q}`, defaultSenderID, name)
+
+		response := sendJSON(t, http.MethodPost, createURL, body)
+		defer response.Body.Close()
+
+		assertStatus(t, response, http.StatusCreated)
+		assertJSONContentType(t, response)
+	})
+
+	t.Run("create with whitespace-only name returns 400", func(t *testing.T) {
+		t.Skip("BUG: whitespace-only name/number passes validation and is stored empty")
+
+		body := fmt.Sprintf(`{"sender_id":"%s","name":"   "}`, defaultSenderID)
+		response := sendJSON(t, http.MethodPost, createURL, body)
+		defer response.Body.Close()
+
+		assertErrorBody(t, response, http.StatusBadRequest, group.ErrInvalidRequest.Error())
+	})
+
+	t.Run("update with whitespace-only name returns 400", func(t *testing.T) {
+		t.Skip("BUG: whitespace-only name/number passes validation and is stored empty")
+
+		id := mustCreateGroup(t, "VIP")
+
+		response := sendJSON(t, http.MethodPut, fmt.Sprintf("%s/groups/%s", testServer.URL, id), `{"name":"   "}`)
+		defer response.Body.Close()
+
+		assertErrorBody(t, response, http.StatusBadRequest, group.ErrInvalidRequest.Error())
+	})
+}
+
+func TestGroupMembershipLifecycle(t *testing.T) {
+	const memberCount = `SELECT count(*) FROM contact_group_members WHERE group_id = $1 AND contact_id = $2`
+
+	t.Run("adding the same contact twice is idempotent", func(t *testing.T) {
+		truncate(t)
+		truncateContacts(t)
+
+		groupID := mustCreateGroup(t, "VIP")
+		contactID := mustCreateContact(t, "Keisari", "+123456789")
+		url := fmt.Sprintf("%s/groups/%s/contacts/%s", testServer.URL, groupID, contactID)
+
+		for i := range 2 {
+			response := sendJSON(t, http.MethodPost, url, "")
+			assertStatus(t, response, http.StatusNoContent)
+			response.Body.Close()
+
+			if t.Failed() {
+				t.Fatalf("add attempt %d failed", i+1)
+			}
+		}
+
+		if n := countRows(t, memberCount, groupID, contactID); n != 1 {
+			t.Errorf("membership rows: got %d, want 1", n)
+		}
+	})
+
+	t.Run("deleting a group removes memberships but not contacts", func(t *testing.T) {
+		truncate(t)
+		truncateContacts(t)
+
+		groupID := mustCreateGroup(t, "VIP")
+		contactID := mustCreateContact(t, "Keisari", "+123456789")
+		mustInsertGroupMembership(t, groupID, contactID)
+
+		response := sendJSON(t, http.MethodDelete, fmt.Sprintf("%s/groups/%s", testServer.URL, groupID), "")
+		defer response.Body.Close()
+
+		assertStatus(t, response, http.StatusNoContent)
+
+		if n := countRows(t, `SELECT count(*) FROM contact_group_members WHERE group_id = $1`, groupID); n != 0 {
+			t.Errorf("membership rows after group delete: got %d, want 0", n)
+		}
+
+		if n := countRows(t, `SELECT count(*) FROM contacts WHERE id = $1`, contactID); n != 1 {
+			t.Errorf("contact rows after group delete: got %d, want 1", n)
+		}
 	})
 }
 
