@@ -65,7 +65,7 @@ func (s *genericGateway) sendSMS(ctx context.Context, from, to, message string) 
 		return fmt.Errorf("sendSMS: %w", err)
 	}
 
-	req.SetBasicAuth(s.cfg.User, s.cfg.Password)
+	req.SetBasicAuth(s.cfg.User, s.cfg.Password.Reveal())
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := http.DefaultClient.Do(req)
