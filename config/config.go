@@ -43,7 +43,7 @@ type GatewayConfig struct {
 	Password  Secret
 	AuthToken Secret
 	//	AuthType  string
-} // could make own type that doesnt print to console for secrets
+}
 // generic struct, some providers use user,pass some token, some all 3
 
 /*type AuthConfig struct {
