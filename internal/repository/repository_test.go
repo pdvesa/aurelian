@@ -16,7 +16,7 @@ func TestNewPGXPoolSpecialCredentials(t *testing.T) {
 		Address: "127.0.0.1", Port: 1, User: "u@ser", Password: config.Secret(special), Name: "db",
 	}}
 	var buf bytes.Buffer
-	log := slog.New(slog.NewTextHandler(&buf, nil))
+	log := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
 	pool, err := repository.NewPGXPool(cfg, log)
 	if err == nil {

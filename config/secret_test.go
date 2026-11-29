@@ -108,6 +108,78 @@ func TestJSONMarshalRedacts(t *testing.T) {
 	}
 }
 
+// TestSecretAllVerbs guards Format: without it %d would print raw bytes as numbers and
+// %t/%e/%U would print "%!t(...)" style output without the marker.
+func TestSecretAllVerbs(t *testing.T) {
+	s := Secret(rawSecret)
+	for _, verb := range []string{"%s", "%v", "%+v", "%#v", "%q", "%d", "%x", "%X", "%o", "%b", "%t", "%e", "%U", "%10s", "%-10v"} {
+		t.Run(verb, func(t *testing.T) {
+			out := fmt.Sprintf(verb, s)
+			if strings.Contains(out, rawSecret) {
+				t.Fatalf("%s leaked: %q", verb, out)
+			}
+			if !strings.Contains(out, "[REDACTED]") {
+				t.Fatalf("%s missing marker: %q", verb, out)
+			}
+		})
+	}
+}
+
+func TestSecretInErrorsAndStructs(t *testing.T) {
+	s := Secret(rawSecret)
+	outs := []string{
+		fmt.Errorf("bad %d", s).Error(),
+		fmt.Errorf("%v", s).Error(),
+		fmt.Sprintf("%d", struct{ P Secret }{s}),
+		fmt.Sprintf("%x", struct{ P Secret }{s}),
+	}
+	for _, out := range outs {
+		if strings.Contains(out, rawSecret) || !strings.Contains(out, "[REDACTED]") {
+			t.Fatalf("bad output %q", out)
+		}
+	}
+}
+
+// TestSecretMethodsDirect guards String, GoString and MarshalText (fmt prefers Format,
+// so only direct calls fail if String/GoString are removed).
+func TestSecretMethodsDirect(t *testing.T) {
+	s := Secret(rawSecret)
+	if got := s.String(); got != "[REDACTED]" {
+		t.Fatalf("String = %q", got)
+	}
+	if got := s.GoString(); got != "[REDACTED]" {
+		t.Fatalf("GoString = %q", got)
+	}
+	b, err := s.MarshalText()
+	if err != nil || string(b) != "[REDACTED]" {
+		t.Fatalf("MarshalText = %q, %v", b, err)
+	}
+}
+
+// TestSecretLogValue guards LogValue, directly and through a slog handler.
+func TestSecretLogValue(t *testing.T) {
+	v := Secret(rawSecret).LogValue()
+	if v.Kind() != slog.KindString || v.String() != "[REDACTED]" {
+		t.Fatalf("LogValue = kind %v, %q", v.Kind(), v.String())
+	}
+
+	kind := slog.Kind(-1)
+	var buf bytes.Buffer
+	h := slog.NewTextHandler(&buf, &slog.HandlerOptions{ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+		if a.Key == "pw" {
+			kind = a.Value.Kind()
+		}
+		return a
+	}})
+	slog.New(h).Info("x", "pw", Secret(rawSecret))
+	if kind != slog.KindString {
+		t.Fatalf("attr kind = %v, want KindString", kind)
+	}
+	if strings.Contains(buf.String(), rawSecret) {
+		t.Fatalf("leaked: %s", buf.String())
+	}
+}
+
 func TestReveal(t *testing.T) {
 	for _, v := range []string{rawSecret, `p@ss:/%w0rd`, ""} {
 		if got := Secret(v).Reveal(); got != v {
