@@ -49,7 +49,7 @@ Handlers are annotated for [swag](https://github.com/swaggo/swag).
 Currently `POST /send_sms` stores the message and recipients, returns `202 Accepted`,
 and sends from a fire-and-forget goroutine.
 
-It is being replaced by a persistent outbox and worker pool
+It is being replaced by a persistent outbox and worker pool.
 
 ## Project docs
 
