@@ -26,7 +26,7 @@ refer to.
 | D04 | Error handling and error responses | ACCEPTED |
 | D05 | Input validation and sanitizing | ACCEPTED |
 | D06 | Request size and fan-out limits | ACCEPTED |
-| D07 | Persistent SMS outbox and worker | ACCEPTED (summary; design doc pending), D07a OPEN |
+| D07 | Persistent SMS outbox and worker | ACCEPTED (summary; design doc pending) |
 | D08 | Authentication and resource ownership | ACCEPTED (direction) |
 | D09 | Test console UI | ACCEPTED (in effect) |
 | D10 | SMS gateway interface and providers | ACCEPTED |
@@ -173,7 +173,7 @@ Approved by the owner 2026-12-04, kept separate from D05.
 When `SMS_ALLOWED_PREFIXES` is unset, every valid E.164 destination is allowed and a startup
 warning is logged.
 
-## D07: Persistent SMS outbox and worker (ACCEPTED as direction; D07a OPEN)
+## D07: Persistent SMS outbox and worker (ACCEPTED as direction)
 
 Summary only. A separate implementation design (`docs/design/d07-sms-outbox.md`) is
 written and agreed before any D07 brief.
@@ -196,9 +196,10 @@ written and agreed before any D07 brief.
 - **Schema:** migration `007` is reserved (a `sending` status, attempt/claim columns,
   indexes).
 
-**D07a (OPEN, public API):** a JSON body for the 202 response (message ID, recipient count,
-IDs that weren't found) and `GET /messages/{id}` for status. Until the owner signs off, 202
-stays body-less.
+**D07a (ACCEPTED by the owner 2026-12-04, public API):** the 202 response gets a JSON body
+(message ID, recipient count, IDs that weren't found), and `GET /messages/{id}` returns
+status. Until D08, that endpoint isn't scoped per sender. The exact shapes go in the D07
+design doc.
 
 ## D08: Authentication and resource ownership (ACCEPTED as direction)
 
@@ -376,7 +377,7 @@ automatically.
 
 ## Planned order
 
-1. **Owner sign-off round:** D07a, D12, D16.
+1. **Owner sign-off round:** D12, D16.
 2. **Can start now, in parallel (no shared files):**
    - `refactor/d01-contact` (contact `repository.go`, `service.go`, `error.go`)
    - `refactor/d01-group` (group `repository.go`, `service.go`, `error.go`)
