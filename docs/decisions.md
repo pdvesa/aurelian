@@ -25,7 +25,7 @@ refer to.
 | D03 | Layering, interfaces and repository types | ACCEPTED |
 | D04 | Error handling and error responses | ACCEPTED |
 | D05 | Input validation and sanitizing | ACCEPTED |
-| D06 | Request size and fan-out limits | OPEN |
+| D06 | Request size and fan-out limits | ACCEPTED |
 | D07 | Persistent SMS outbox and worker | ACCEPTED (summary; design doc pending), D07a OPEN |
 | D08 | Authentication and resource ownership | ACCEPTED (direction) |
 | D09 | Test console UI | ACCEPTED (in effect) |
@@ -156,9 +156,10 @@ message → 400. The existing test "name and number at
 exactly max length return 201" sends 30 digits without `+`, which becomes invalid. The fix
 branch changes it to the E.164 limit (`+` and 15 digits → 201; 16 digits → 400).
 
-## D06: Request size and fan-out limits (OPEN, security and new status code)
+## D06: Request size and fan-out limits (ACCEPTED)
 
-Proposal:
+Approved by the owner 2026-12-04, kept separate from D05.
+
 - Every request body is wrapped in `http.MaxBytesReader` at **64 KiB** by a middleware.
   Exceeding it returns **413** with the sentinel `request body too large`; each package's
   `handleError` gets an `ErrBodyTooLarge` case before `ErrInvalidJSON`.
@@ -168,7 +169,8 @@ Proposal:
 - Destination allowlist: `SMS_ALLOWED_PREFIXES` (comma-separated, e.g. `+358`) checked
   before anything is stored. It relies on the E.164 numbers from D05.
 
-Owner to confirm the numbers, and whether the allowlist is wanted now.
+When `SMS_ALLOWED_PREFIXES` is unset, every valid E.164 destination is allowed and a startup
+warning is logged.
 
 ## D07: Persistent SMS outbox and worker (ACCEPTED as direction; D07a OPEN)
 
@@ -359,7 +361,7 @@ together with D08 (which removes `sender_id`), so clients break once. Recommende
 
 ## Planned order
 
-1. **Owner sign-off round:** D06, D07a, D12, D16.
+1. **Owner sign-off round:** D07a, D12, D16.
 2. **Can start now, in parallel (no shared files):**
    - `refactor/d01-contact` (contact `repository.go`, `service.go`, `error.go`)
    - `refactor/d01-group` (group `repository.go`, `service.go`, `error.go`)
