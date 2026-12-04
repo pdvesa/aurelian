@@ -208,8 +208,8 @@ written and agreed before any D07 brief.
   `message_recipients(message_id)`.
 
 **D07a (ACCEPTED by the owner 2026-12-04, public API):** the 202 response gets a JSON body
-(message ID, recipient count, IDs that weren't found), and `GET /messages/{id}` returns
-status. Until D08, that endpoint isn't scoped per sender. The exact shapes go in the D07
+(message ID, `status_url` = `/messages/{id}`, recipient count, IDs that weren't found), and
+`GET /messages/{id}` returns status. Until D08, that endpoint isn't scoped per sender. The exact shapes go in the D07
 design doc.
 
 ## D08: Authentication and resource ownership (ACCEPTED as direction)
@@ -356,7 +356,8 @@ Decided by the owner 2026-12-04.
   `/send_sms` is dropped, with no alias (the owner is the only client).
 - **No `Location` header.** RFC 9110 defines `Location` only for 201 and 3xx (§10.2.2). For
   202, it asks that the body "describe the request's current status and point to (or
-  embed) a status monitor" (§15.3.3). The D07a body does that through `message_id`.
+  embed) a status monitor" (§15.3.3). The D07a body does that with `message_id` and a
+  `status_url` field (`/messages/{id}`, relative to the API root).
 - **Optional, not pressing:** an `Idempotency-Key` header that stops one message from
   going out twice when a client retries. Stored unique per (sender, key); a repeated key
   returns the original 202. Not breaking, so it can come any time.
