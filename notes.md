@@ -2,44 +2,91 @@
 
 Collected planning comments and TODOs from the codebase. File references are approximate. Collection done by Claude.
 
+Design decisions live in [`docs/decisions.md`](docs/decisions.md) (D01–D18, rewritten 2026-12-04); this file is the backlog, bugs and suggestions.
+
 ---
 
 ## Known Bugs
+
+- **A panic in the send goroutine kills the whole server** (`internal/sms/service.go:208-251`):
+  `net/http` recovers panics only in the request goroutine, not in goroutines it starts.
+  Verified 2026-12-04 in a scratch test: `sms.NewService(nil, repo, log)` is accepted (only the
+  logger is checked), `sendSMS` returns nil (the client gets 202), and the goroutine then
+  dereferences the nil gateway, so the process exits. Any panic there does the same:
+  `NewGenericGateway(cfg, nil)` has no nil check and calls `s.log.Debug`. Today's wiring passes
+  real values, so it's latent, but one bad edit takes the API down. Fixed by D03 (nil checks
+  everywhere) and D07 (supervised worker with `recover`).
 
 - **DB pool has no query timeout** (`internal/repository/repository.go:33`):
   `pgxpool.New` is called with `context.Background()` and no timeout. If the DB becomes slow,
   client connections will eventually be killed by the HTTP server timeout but the DB queries keep running.
   Fix: set `pool_max_conn_idle_time`, `pool_max_conn_lifetime`, or use `pgxpool.ParseConfig` to configure timeouts.
+  **Decided: D15** (`ParseConfig`, pool limits, `statement_timeout`).
 
 - **Foreign key cascade on sender delete kills messages** (`migrations/005_create_message.up.sql`):
   `ON DELETE CASCADE` on `messages.sender_id` means deleting a sender wipes all message history.
-  This is noted in the migration comment. Consider `ON DELETE SET NULL` or soft-delete.
+  This is noted in the migration comment. ~~Consider `ON DELETE SET NULL` or soft-delete.~~
+  **Decided: D12** (`ON DELETE RESTRICT`).
 
 - **Whitespace-only names/numbers are accepted and stored empty** (`internal/contact/handlers.go:57-60`,
   `:201-204`, `internal/group/handlers.go:58-60`, `:200-202`): handlers check `== ""` before the
   service runs `strings.TrimSpace`, so `"   "` passes validation and an empty string is stored
-  (201/200 instead of 400). Fix: trim before validating. Covered by 6 skipped tests
+  (201/200 instead of 400). Fix: trim before validating, both in the service (**D05**). Covered by 6 skipped tests
   (`t.Skip("BUG: whitespace-only ...")`) in `TestContactTrimmingAndBoundaries` and
   `TestGroupTrimmingAndBoundaries`; un-skip them with the fix.
+
+- **`POST /send_sms` with an unknown `sender_id` returns 500, not the documented 404** (`internal/sms/service.go:181`
+  vs `:199`): `createMessage` runs before `getSenderNumber`, so the FK on `messages.sender_id`
+  fails first (pg 23503). `handleRepoError` passes it through and the result is a 500. The
+  documented 404 is unreachable. Fixed by D07 (sender lookup first), and per D21 the
+  status becomes 400 (an ID in the body, not the target URL).
+
+- **Gateway ignores timeout and response status** (`internal/sms/gateway.go:63,71,77-79`):
+  `http.NewRequest` without the context, so the 30 s `gatewayCtx` is never applied, and
+  `http.DefaultClient` has no timeout. The status check is commented out, so every non-2xx
+  response is recorded as `sent`. Fixed by D10.
+
+- **Empty or oversized `message` reaches the DB** (`internal/sms/handlers.go:53`): an empty body
+  is stored and "sent". More than 1028 characters fails with pg 22001 and returns 500. Fixed by
+  D05 (already listed under SMS TODOs).
+
+- **No cap on SMS fan-out** (`internal/sms/service.go:100-205`): one request can expand any
+  number of groups into unlimited paid sends. Fixed by D06 (accepted).
+
+- **Misleading "contact not found from group" log** (`internal/sms/service.go:149-165`): the loop
+  checks group IDs against a set of *contact* IDs, so every group is logged as not found and
+  empty groups go unnoticed. Low impact (log only). Goes away with the D07 rewrite.
+
+- **`message_recipients.group_id` stores the zero UUID, not NULL** (`internal/sms/repository.go:218`):
+  `createRecipients` passes `uuid.Nil`, which pgx writes as `00000000-…`. Every row looks as
+  if it came from a group with the all-zero ID. Low impact (nothing reads it). The D07
+  rewrite stores NULL, or drops the column if group tracking stays unused.
+
+- **`CreateGroup` Swagger says 404 for an unknown sender, code returns 400**
+  (`internal/group/handlers.go:44` vs `internal/group/service.go:64`). Doc nit. The code is
+  right per D21 (400 for an ID in the body); fix the comment in `fix/http-conformance`.
 
 ---
 
 ## TODOs
 
 ### Auth / Security
+**Decided: D08** (per-sender token, hashed secret, issued from the CLI instead of at startup; JWT allowed later, low priority). The items below are the original notes.
 - Generate a token for the "master" sender at startup, or implement a proper auth mechanism. (`internal/sms/handlers.go`)
 - Add middleware to check the sender token before allowing SMS sends. (`internal/sms/handlers.go`)
 - `JWTSecret` and `AuthConfig` struct are stubbed in config but not wired. (`config/config.go`)
 
 ### SMS
-- Add an endpoint to check the status of a sent message. Currently 202 is returned and send is fire-and-forget. (`cmd/main.go`)
-- Write a persistent worker pool instead of goroutines: if the process restarts, in-flight messages are lost even though DB records exist. (`internal/sms/service.go`)
-- Update `messages.status` after all sends complete — currently only `message_recipients.status` is updated. (`internal/sms/service.go`). Requires webhook for gateway.
-- Not found recipient IDs are only logged — consider returning them in the response body alongside 202. (`internal/sms/service.go`)
-- Validate the `message` field in `SendSMSRequest` (empty check, max length per DB schema is 1028). (`internal/sms/handlers.go`)
+- Add an endpoint to check the status of a sent message. Currently 202 is returned and send is fire-and-forget. (`cmd/main.go`) → **D07a** (`GET /messages/{id}`).
+- Write a persistent worker pool instead of goroutines: if the process restarts, in-flight messages are lost even though DB records exist. (`internal/sms/service.go`) → **D07**.
+- Update `messages.status` after all sends complete — currently only `message_recipients.status` is updated. (`internal/sms/service.go`). Requires webhook for gateway. → **D07 + D10**: the worker sets the status for our part (accepted or rejected by the provider). The real delivery status comes only from the provider's status webhook, used whenever the provider has one.
+- Not found recipient IDs are only logged — consider returning them in the response body alongside 202. (`internal/sms/service.go`) → **D07a**.
+- Validate the `message` field in `SendSMSRequest` (empty check, max length per DB schema is 1028). (`internal/sms/handlers.go`) → **D05**.
 - Test with different UUID combinations to confirm deduplication is sound. (`internal/sms/service.go`). Just unit test it.
 
 ### SMS Request Shape
+
+**Decided 2026-12-04: D16** (arrays, and the route becomes `POST /send_message`; the reasoning is recorded in D16). The text below is the original proposal.
 
 The `SendSMSRequest.Recipients []SMSRecipient` discriminator pattern (each entry carries `{"type": "contacts"|"groups", "id": "uuid"}`) adds a stringly-typed switch in the service for exactly two known, fixed types. A simpler alternative with two explicit UUID arrays:
 
@@ -57,19 +104,22 @@ Benefits: no `type` string for callers to know or get wrong, no switch in servic
 ### Contacts / Groups
 - Input validation is minimal — expand checks or introduce a validation library. Emojis, special characters, and international number formats are not handled. (`internal/contact/handlers.go`, `internal/group/handlers.go`)
   **Note: this is intentional.** Focus has not been  writing validators. Both config validation (`config/config.go`) and request validation in handlers are barebones placeholders.
-- `UpdateContact` / `UpdateGroup` are full-replace only; add support for partial updates (PATCH) in the future. (`internal/contact/handlers.go`)
-- `ErrNonExisting` in group errors doesn't tell the client which foreign key failed (group or contact). (`internal/group/error.go`)
-- **Bulk membership operations** — implement `POST /groups/{id}/contacts/bulk` and `DELETE /groups/{id}/contacts/bulk`. Routes are already stubbed (commented out) in `cmd/api.go`; handler methods `AddContactToGroupBulk` / `RemoveContactFromGroupBulk` need to be written. Request body would be `{ "contact_ids": ["uuid", ...] }`. The repo already uses pgx batch for recipients in SMS — same pattern applies here. Update and find do not need bulk versions.
-- Route `GET /groups/{id}/contacts` vs `GET /contacts/{id}/groups` naming is a bit confusing. (`cmd/api.go`)
+  **Decided: D05** (requests, no library) and **D11** (config).
+- `UpdateContact` / `UpdateGroup` are full-replace only; add support for partial updates (PATCH) in the future. (`internal/contact/handlers.go`) → **D17** (deferred until after D08).
+- `ErrNonExisting` in group errors doesn't tell the client which foreign key failed (group or contact). (`internal/group/error.go`) Still open. After D01 the repo can tell them apart via `PgError.ConstraintName` (`fk_cgm_group_id` vs `fk_cgm_contact_id`).
+- **Bulk membership operations** — implement `POST /groups/{id}/contacts/bulk` and `DELETE /groups/{id}/contacts/bulk`. Routes are already stubbed (commented out) in `cmd/api.go`; handler methods `AddContactToGroupBulk` / `RemoveContactFromGroupBulk` need to be written. Request body would be `{ "contact_ids": ["uuid", ...] }`. The repo already uses pgx batch for recipients in SMS — same pattern applies here. Update and find do not need bulk versions. → **D17** (deferred until after D08; capped).
+- Route `GET /groups/{id}/contacts` vs `GET /contacts/{id}/groups` naming is a bit confusing. (`cmd/api.go`) → **D17**: keep both (rename rejected).
 
 ### Infra / Config
-- Status endpoint `GET /status` could also check DB connectivity. (`cmd/api.go`)
-- SMS gateway: in reality multiple providers would be configured and selected from config. `routerGateway` stub exists but does nothing. (`internal/sms/gateway.go`, `cmd/api.go`)
-- `GatewayConfig` holds both user/pass and token fields — some providers use one, some the other. Consider a typed secret wrapper that doesn't print to logs. (`config/config.go`) Secret wrapper done (`config.Secret`, fix/secret-redaction).
-- `getEnvInt` returns `-1` on parse failure to signal `validate()` of a bad value — this is fragile. Consider returning `(int, error)` instead. (`config/config.go`)
-- HTTP timeout is the same value for Read, Write, and Idle — consider splitting these. (`cmd/api.go`)
+- Status endpoint `GET /status` could also check DB connectivity. (`cmd/api.go`) → **D14**: `/status` stays liveness-only; a readiness check is deferred.
+- SMS gateway: in reality multiple providers would be configured and selected from config. `routerGateway` stub exists but does nothing. (`internal/sms/gateway.go`, `cmd/api.go`) → **D10**: one provider chosen by `SMS_PROVIDER`; the router stub is deleted; routing is deferred.
+- `GatewayConfig` holds both user/pass and token fields — some providers use one, some the other. Consider a typed secret wrapper that doesn't print to logs. (`config/config.go`) Secret wrapper done (`config.Secret`, fix/secret-redaction). → **D11**: `GatewayConfig` is replaced by one struct per provider.
+- `getEnvInt` returns `-1` on parse failure to signal `validate()` of a bad value — this is fragile. Consider returning `(int, error)` instead. (`config/config.go`) → **D11**.
+- HTTP timeout is the same value for Read, Write, and Idle — consider splitting these. (`cmd/api.go`) → **D14**.
 
 ### Graceful Shutdown
+
+**Decided: D13** (shutdown order: HTTP, then worker, then DB). The text below is the original analysis.
 
 Currently there is **no graceful shutdown**. `run()` in `cmd/api.go` calls `server.ListenAndServe()` which blocks forever, and `main()` has no signal handling. A `SIGTERM` (docker stop, systemd, Ctrl+C) immediately kills the process.
 
@@ -82,10 +132,10 @@ What needs to be added:
 2. **Wait for SMS goroutines** — the fire-and-forget goroutine in `sendSMS` is the actual bug. This will be remade anyways.
 
 ### Tests
-- Add unit and integration test branches, consider running migrations programmatically in tests. Integration test location away from package level. (`cmd/main.go`)
+- Add unit and integration test branches, consider running migrations programmatically in tests. Integration test location away from package level. (`cmd/main.go`) → Programmatic migrations: **deferred, good idea for later (D17)**. They must use a test database of their own, not the shared dev DB that agents may not migrate.
 - [x] Integration test files renamed to `<domain>_integration_test.go`; contact/group integration tests assert error JSON bodies and Content-Type (test/integration-coverage).
-- [x] Unit tests (stub repo) for contact/group timeout + 500 paths and every `handleError` mapping, and for `middleware.Log` (test/unit-error-paths). Coverage with both: contact 93%, group 94%, middleware 100%.
-- Not covered on purpose: `config/` and `internal/sms/` (both about to be rewritten).
+- [ ] Unit tests (stub repo) for contact/group timeout + 500 paths and every `handleError` mapping, and for `middleware.Log` (test/unit-error-paths). **Not on main** (checked 2026-12-04): `origin/main` has no contact/group/middleware unit test files and there is no `test/unit-error-paths` branch on origin. The earlier tick and the coverage figures (contact 93%, group 94%, middleware 100%) are unverified. Redo after D01/D05, since those change the code under test.
+- Not covered on purpose: `config/` and `internal/sms/` (both about to be rewritten). `config/secret_test.go` exists but isn't a proper suite. The rewrites (D11, D07) come with real tests.
 
 ---
 
@@ -95,22 +145,28 @@ What needs to be added:
 
 **SMS repository DTOs** — three types in `internal/sms/repository.go` have `// check consistent naming` markers: `ContactDTO`, `GroupContactDTO`, and `RecipientDTO`. The core question is whether the repo layer should return full row structs (like it does for `Message` and `Group`) or stripped-down DTOs. Currently it does both inconsistently: `Message` and `Contact` are full rows, while `ContactDTO`/`GroupContactDTO`/`RecipientDTO` are partial. Decision needed: pick one style for all types coming out of the repo layer.
 
-**`ContactID` parameter casing** — in `internal/group/service.go`, the method implementations `addContact` and `removeContact` use `ContactID` (capital C) as the parameter name, but the interface declaration uses `contactID` (lowercase). This compiles fine since parameter names in interface declarations are optional, but the impl is inconsistent with Go convention for unexported identifiers. Should be `contactID`.
+**Decided (2026-12-04):** the owner approved renaming the `*DTO` types to the D03 convention, including the Swagger-visible ones, provided Swagger still works. Conditions and scheduling: see D03 in `docs/decisions.md`.
 
-**`internal/json` package** — the package is named `json`, which shadows `encoding/json` for any file that imports both. The `JSONResponse` struct is noted as poorly named and the package is marked as "USELESS ABS BASICALLY". `WriteJSONResponse` is a useful helper but the package and struct name are worth revisiting. Consider moving `WriteJSONResponse` into a shared `internal/httputil` or just inlining it (it's three lines).
+~~**`ContactID` parameter casing**~~ **Done** (checked 2026-12-04: `internal/group/service.go:163` uses `contactID`). Original note: in `internal/group/service.go`, the method implementations `addContact` and `removeContact` use `ContactID` (capital C) as the parameter name, but the interface declaration uses `contactID` (lowercase). This compiles fine since parameter names in interface declarations are optional, but the impl is inconsistent with Go convention for unexported identifiers. Should be `contactID`.
 
-**Join table operation naming** — `// join table operations + naming` comment on the service interface in `internal/group/service.go` signals that `addContact` / `removeContact` / `listContact` living on the group service is a naming/ownership question. These could arguably live on a dedicated membership service or be named `AddMember` / `RemoveMember` to make the group ownership more explicit.
+**`internal/json` package** — the package is named `json`, which shadows `encoding/json` for any file that imports both. The `JSONResponse` struct is noted as poorly named and the package is marked as "USELESS ABS BASICALLY". `WriteJSONResponse` is a useful helper but the package and struct name are worth revisiting. ~~Consider moving `WriteJSONResponse` into a shared `internal/httputil` or just inlining it (it's three lines).~~ **Decided:** delete the package; it's imported nowhere (S02, D04).
+
+**Join table operation naming** — `// join table operations + naming` comment on the service interface in `internal/group/service.go` signals that `addContact` / `removeContact` / `listContact` living on the group service is a naming/ownership question. These could arguably live on a dedicated membership service or be named `AddMember` / `RemoveMember` to make the group ownership more explicit. → **D17**: rename rejected (churn, no behavior change).
 
 ### Response Consistency
 
+**Decided: D07a + D21.** The 202 gets a JSON body; the router's own 404/405 and nginx's error pages become JSON too (D21 items 5 and 6). The text below is the original analysis.
+
 All handlers that return data already use `Content-Type: application/json` + `json.Encode`. The 204 responses (delete contact, delete group, add/remove membership) correctly have no body — that's per spec. Two cases are inconsistent:
 
-- **`POST /send_sms` (202)** — returns status code only, no body and no `Content-Type` header. Should return a JSON body, e.g. `{"status": 202, "message": "accepted"}` using `ErrorResponse` or a dedicated `AcceptedResponse` struct.
-- **`GET /status` (200)** — returns status code only. Less critical (health checks often do this), but for full consistency could return `{"status": "ok"}`.
+- **`POST /send_sms` (202)** — returns status code only, no body and no `Content-Type` header. ~~Should return a JSON body, e.g. `{"status": 202, "message": "accepted"}` using `ErrorResponse` or a dedicated `AcceptedResponse` struct.~~ → **D07a**: 202 with a JSON body (message ID, recipient count, IDs not found) on `POST /send_message` (D16).
+- **`GET /status` (200)** — returns status code only. Less critical (health checks often do this), but for full consistency could return `{"status": "ok"}`. → **D14**: stays 200 with no body (liveness).
 
 The original comment in `sms/handlers.go` flagged exactly this: `REMEMBER: make responses consistent (json etc, no mixed text and json)`.
 
 ### Driver Leaking Into Service Layer
+
+**Decided: D01** (sentinels `errNotFound` / `errForeignKey` / `errUnique` in each `error.go`). The text below is the original analysis.
 
 `internal/group/service.go` imports both `github.com/jackc/pgx/v5` and `github.com/jackc/pgx/v5/pgconn` directly. `internal/contact/service.go` imports `pgx/v5` as well. The service layer should not know about the database driver.
 
@@ -131,13 +187,14 @@ The service comment in `addContact` already acknowledged this: `"decide if we ch
 
 Error responses use a named `ErrorResponse` struct (`Status int`, `Message string`) defined in each package's `error.go` — one copy in `contact`, `group`, and `sms`. This was chosen over `map[string]any` so swagger generates a real schema instead of an empty object.
 
-The struct is duplicated across packages intentionally as the simplest option while the overall error handling architecture is still undecided. If that gets resolved in favour of a shared package (`internal/httputil` or similar), these three copies should be collapsed into one.
+The struct is duplicated across packages intentionally as the simplest option while the overall error handling architecture is still undecided. If that gets resolved in favour of a shared package (`internal/httputil` or similar), these three copies should be collapsed into one. → **D04**: keep the per-package copies for now; revisit when a fourth domain lands.
 
 ### Error Handling
 - Current approach: domain sentinel errors per package + a `handleError` switch in each handler. Works but grows linearly as errors are added.
 - Considered alternative: a shared `ApiError` struct with `Status int` + `Message string` set in the service/handler layer. The `internal/error/error.go` file has stubs for this. Both `ApiError` and `GroupError` variants are sketched there.
 - Considered alternative: handlers return `error`, a middleware converts it — the commented-out `middleware.Error` in `internal/middleware/middleware.go` is a prototype of this.
 - The switch-based `handleError` could be replaced with a map if it keeps growing. (`internal/group/error.go`)
+- **Decided: D04**: keep sentinels plus the switch. The alternatives above are rejected for now, and `internal/error` and the `middleware.Error` prototype get deleted.
 
 ### Interface Locations
 
@@ -154,13 +211,18 @@ Options noted in the code:
 2. Define the types in `repository.go` and have the service map to/from them (correct dependency direction but adds mapping boilerplate).
 3. Use anonymous structs in the repository interface (avoids the issue but loses named types for swagger/docs).
 
+**Decided: D03**: none of these. Existing interfaces stay as they are, and new repository methods take explicit arguments.
+
 ### Repository / DTO Pattern
 - `repository` interfaces in contact and group packages reference the caller's own request types (`CreateContactRequest`, etc.). The cleaner direction would be a `types.go` per package or a separate internal DTO so the dependency flow is correct. (`internal/contact/repository.go`, `internal/group/repository.go`)
 - `ContactDTO` in the group package and `GroupDTO` in the contact package duplicate fields from the canonical types. If those types change, these copies need updating. (`internal/group/repository.go`)
 - SMS `Recipient` in repository.go is a full DB row but `RecipientDTO` in the same file is the stripped-down form used by the service. These could be in a separate `types.go`. The DB row struct is incomplete (fields exist but comment says so). (`internal/sms/repository.go`)
 - `GroupContactDTO.GroupID` is always set to `uuid.Nil` — group tracking for recipients was removed. (`internal/sms/repository.go`)
+- **Decided: D03** (no `types.go`; DTO renames allowed with a Swagger check). The sms types are reworked in D07.
 
 ### SMS Send Flow
+*Describes the current code on `main`; D07 replaces it.* Note: the "30 s gateway timeout" below is never actually applied (see Known Bugs: gateway ignores timeout).
+
 The send flow is: parse request → split into contactIDs/groupIDs → fetch phone numbers from DB → deduplicate by phone number → create message row → create recipient rows → launch goroutine → goroutine sends via gateway with concurrency limit (30) → goroutine updates each recipient status.
 
 - The goroutine uses `context.WithoutCancel` so HTTP cancellation doesn't abort in-progress sends after the response is sent (202). Good.
@@ -175,15 +237,15 @@ The send flow is: parse request → split into contactIDs/groupIDs → fetch pho
 
 ### Middleware
 - Currently only logging middleware is active. Commented-out error-propagation middleware exists in `internal/middleware/middleware.go` as an alternative error-handling prototype.
-- If more middleware is needed, consider adopting `chi` or a similar router. (`internal/middleware/middleware.go`)
+- If more middleware is needed, consider adopting `chi` or a similar router. (`internal/middleware/middleware.go`) → **D14**: stay on stdlib `ServeMux` (router dependency rejected).
 
 ---
 
 ## Discarded / Experimental Files
 
-- `internal/error/error.go` — scratch pad for error type ideas. Not used anywhere. Remove or commit to one approach.
-- `twiliotest.go` — manual Twilio gateway test script. Lives at repo root with `package main`, conflicts with `cmd/`. Move to `scripts/` or delete when no longer needed. Not even tracked in git, thanks Claude.
-- `routerGateway` in `internal/sms/gateway.go` — stub that returns nil, placeholder for a future router-based SMS provider.
+- `internal/error/error.go` — scratch pad for error type ideas. Not used anywhere. Remove or commit to one approach. → **Remove** (D04, S02).
+- `twiliotest.go` — manual Twilio gateway test script. Lives at repo root, not tracked in git. As of 2026-12-04 the whole file is commented out (no package clause), so the root package fails to parse locally (S07). Move to `scripts/` or delete when no longer needed. Agents never run it (`CLAUDE.md`).
+- `routerGateway` in `internal/sms/gateway.go` — stub that returns nil, placeholder for a future router-based SMS provider. → **Delete** (D10).
 
 ---
 
@@ -195,6 +257,7 @@ The send flow is: parse request → split into contactIDs/groupIDs → fetch pho
 - [S02] Delete dead code (simplification; impact: low; effort: S)
   Why: `internal/json` (`WriteJSONResponse`) is imported nowhere; `internal/error/error.go` is unused and not gofmt-clean on main; sentinels `ErrContactNotUnique`, `ErrGroupNotUnique`, `ErrDatabaseTimeout` are never returned (no UNIQUE constraints exist).
   Proposal: remove the two packages; drop the unused sentinels with D01 (or keep `*NotUnique` only if a UNIQUE constraint is planned).
+  Status: adopted into D04 (2026-12-04); sentinels removed until a UNIQUE constraint exists.
 - [S03] CI doesn't check formatting (CI; impact: med; effort: S)
   Why: `gofmt -l .` prints `internal/error/error.go` on main, yet CI is green (`.github/workflows/ci.yml` has no gofmt step and golangci-lint has no formatter enabled).
   Proposal: add a `test -z "$(gofmt -l .)"` step (or enable `formatters: gofmt` in `.golangci.yml`). Owner-only change.
@@ -204,3 +267,50 @@ The send flow is: parse request → split into contactIDs/groupIDs → fetch pho
 - [S05] Length limits count bytes, DB counts characters (validation; impact: low; effort: S)
   Why: `len(req.Name) > MaxUsernameLength` (`internal/contact/handlers.go:59`, `internal/group/handlers.go:60`) counts bytes, while `VARCHAR(255)` counts characters, so a 130-character name in Finnish/Cyrillic/emoji is rejected.
   Proposal: use `utf8.RuneCountInString`; fold into the whitespace fix.
+  Status: adopted into D05 (2026-12-04).
+- [S06] `ui/` is not tracked in git (infra; impact: med; effort: S)
+  Why: `docker-compose.yml` mounts `./ui` and `CLAUDE.md`/D09 describe it, but `git ls-files ui` is empty, so a clean clone (and every agent worktree) has no console; `make full-up` serves an empty nginx root.
+  Proposal: owner commits `ui/index.html` (empty `ui/html/`, `ui/js/` can be dropped) in a `chore/ui-track` branch.
+- [S07] Untracked generated Swagger breaks the local build (DX; impact: med; effort: S)
+  Why: `docs/docs.go` (untracked) imports `github.com/swaggo/swag`, which isn't in `go.mod`, so `go build ./...`, `go vet` and `go test ./...` fail in the owner's checkout (and gopls); `twiliotest.go` (untracked) is entirely commented out with no package clause, so the root package fails to parse. `origin/main` itself is green.
+  Proposal: either generate only `swagger.json/yaml` (`swag init --outputTypes json,yaml`) and add a `make swagger` target, or add `docs/docs.go` to `.gitignore`; move or delete `twiliotest.go`. Owner's call (dependency/tooling).
+- [S08] Missing index for contact → groups lookups (DB; impact: low; effort: S)
+  Why: `contact_group_members` PK is `(group_id, contact_id)` (`migrations/004_...up.sql:6`), so `GET /contacts/{id}/groups` (`internal/contact/repository.go:182`) and the cascade on contact delete scan the table.
+  Proposal: migration `CREATE INDEX ... ON contact_group_members (contact_id)` (number assigned when scheduled). `message_recipients(message_id)` is covered by the D07 migration.
+- [S09] API container runs as root (Docker; impact: med; effort: S)
+  Why: `Dockerfile` has no `USER`; runtime image installs curl only for the healthcheck.
+  Proposal: add a non-root user (`adduser -D app` + `USER app`); pin the alpine digest. Needs a brief that allows Docker changes.
+- [S10] CI lint uses `version: latest`, actions not SHA-pinned (CI; impact: low; effort: S)
+  Why: `.github/workflows/ci.yml:31-33` — a new golangci-lint release can turn CI red without a code change.
+  Proposal: pin the golangci-lint version (the one in `~/go/bin` locally) and pin actions to commit SHAs. Owner-only change.
+- [S11] 408 for server-side timeouts (API; impact: low; effort: S)
+  Why: `ErrRequestTimeout` → 408 (`internal/*/error.go`) is also returned when the *DB* is slow; 408 means "the client was too slow to send the request" and some clients retry it automatically.
+  Proposal: 503 (or 504) for `context.DeadlineExceeded` from the DB; keep `context.Canceled` (client gone) as is. Public API change → owner.
+  Status: adopted into D21 (2026-12-04): both map to 503 `ErrServiceUnavailable`.
+- [S12] List endpoints are unbounded (performance/DoS; impact: med; effort: M)
+  Why: `GET /contacts` and `GET /groups` return every row (`internal/contact/repository.go:78`, `internal/group/repository.go:87`).
+  Proposal: `?limit=&offset=` (or cursor) with a hard max of 500; schedule after D08 so lists are per sender (D17).
+- [S13] Agent setup: migrations and PR tooling (agent setup; impact: high; effort: S)
+  Why: (1) agents may not migrate the DB, but nothing in `CLAUDE.md` says how a branch's new migration gets applied, so the first migration brief would block; (2) `gh` is not installed in this environment, so the lead can't run `gh pr create` (step 6 of the pipeline).
+  Proposal: (1) add to `CLAUDE.md` › Database for tests: "A new migration is applied by the owner from its branch when the lead asks; until then, tests that need it are not run." (D18 records this); (2) install `gh` and authenticate it, or tell the lead to hand over PR title/body for the owner to open.
+- [S14] `testutil.Truncate` builds SQL with `fmt.Sprintf` (tests; impact: low; effort: S)
+  Why: `internal/testutil/repository.go:41`. Test-only and the table names are constants, so not exploitable, but it breaks the "never Sprintf SQL" rule agents copy patterns from.
+  Proposal: switch on an allowlist of table names (or `pgx.Identifier{table}.Sanitize()`). Trivial lane.
+- [S15] `query :=` instead of `const query` (style; impact: low; effort: S)
+  Why: `internal/contact/repository.go:183`, `internal/group/repository.go:191,213,234` deviate from the house rule.
+  Proposal: make them `const`; fold into the D01 branches for those files rather than a separate change.
+- [S16] `make full-up` drops the whole database (dev workflow; impact: med; effort: S)
+  Why: `Makefile` `full-up` runs `migrate ... down` and then `up`. migrate asks for confirmation, but answering `y` drops every table and all local data each time the full stack starts.
+  Proposal: drop the `down` line (migrations are idempotent with `up`). Keep destructive resets in `db-reset`/`nuke` only. Owner's call.
+- [S17] Request log has no status code or request ID (observability; impact: med; effort: S)
+  Why: `middleware.Log` (`internal/middleware/middleware.go:21-25`) logs method, path and duration only; the `// catch http status` comment (`:33`) shows the intent. Failed requests can't be found or correlated in logs.
+  Proposal: wrap the `ResponseWriter` to capture the status, add an `X-Request-ID` (generated with `uuid.New` if absent) to the log line and the response. Pairs with D21 item 5 (same wrapper idea).
+- [S18] Seed sender lives in a schema migration (DB; impact: low; effort: S)
+  Why: `migrations/001_create_sender.up.sql:9-17` inserts the `1111…` "Default" sender with a placeholder hash and a fixed phone number, so every environment gets it, and tests depend on it (`defaultSenderID`).
+  Proposal: fine for the local tool. Before any shared or production use, move it to a dev/test seed step and keep migrations schema-only.
+- [S19] `.gitignore` only ignores `.env` (repo hygiene; impact: med; effort: S)
+  Why: untracked in the working copy: `.claude/` (including agent `worktrees/`, which are nested checkouts), `docs/docs.go` + swagger output, `aurelian-agent-setup.zip`, backup files. One `git add -A` would commit them.
+  Proposal: ignore `.claude/worktrees/`, `.claude/settings.local.json`, `*.zip`, coverage files, and the swagger output (pending S07). Decide whether `.claude/agents/` should be tracked. Owner's call.
+- [S20] Small consistency nits (schema/docs; impact: low; effort: S)
+  Why: `contact_group_members.created_at` is `TIMESTAMP` (no time zone), unlike every other table (`migrations/004_...up.sql:4`). Swagger has `@host localhost:8080` and `@BasePath /` (`cmd/main.go:7-8`), but behind nginx the API lives under `/api`.
+  Proposal: fix the column in a later migration (with D12 or S08); set `@BasePath` when the swagger tooling is settled (S07).
