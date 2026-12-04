@@ -31,7 +31,7 @@ refer to.
 | D09 | Test console UI | ACCEPTED (in effect) |
 | D10 | SMS gateway interface and providers | ACCEPTED |
 | D11 | Configuration | ACCEPTED |
-| D12 | Data retention and delete semantics | OPEN |
+| D12 | Data retention and delete semantics | ACCEPTED |
 | D13 | Process lifecycle and graceful shutdown | ACCEPTED |
 | D14 | HTTP server and router | ACCEPTED |
 | D15 | Database pool settings | ACCEPTED |
@@ -278,16 +278,17 @@ this is low priority; details go in a short design note when it's scheduled.
 - Worker numbers (D07): > 0 with sane upper bounds (concurrency ≤ 100, batch ≤ 1000).
   Durations > 0. Claim TTL > gateway timeout.
 
-## D12: Data retention and delete semantics (OPEN, data retention)
+## D12: Data retention and delete semantics (ACCEPTED)
 
-Proposal:
-- `messages.sender_id`: change `ON DELETE CASCADE` to `ON DELETE RESTRICT` in a new
-  migration. There is no sender-delete endpoint, so only manual deletes are affected, but
-  message history must not vanish silently (Known Bug).
+Decided by the owner 2026-12-04.
+- `messages.sender_id`: `ON DELETE CASCADE` becomes `ON DELETE RESTRICT` in a new migration
+  (number assigned when scheduled). Message history never vanishes silently with a sender
+  (Known Bug).
 - Deleting a contact keeps its message history. `message_recipients` copies
   `phone_number` at send time and has no FK to `contacts` (status quo, intentional).
-- Phone numbers and message bodies are personal data. The owner decides between "keep for
-  now" and a purge after N days (e.g. 90: null `phone_number` and `body`, keep statuses).
+- Retention: keep everything for now. This is the owner's own tool. A production
+  deployment would need a GDPR retention policy for phone numbers and message bodies
+  (e.g. purge after N days) before going live.
 
 ## D13: Process lifecycle and graceful shutdown (ACCEPTED)
 
@@ -377,7 +378,7 @@ automatically.
 
 ## Planned order
 
-1. **Owner sign-off round:** D12, D16.
+1. **Owner sign-off round:** D16.
 2. **Can start now, in parallel (no shared files):**
    - `refactor/d01-contact` (contact `repository.go`, `service.go`, `error.go`)
    - `refactor/d01-group` (group `repository.go`, `service.go`, `error.go`)
