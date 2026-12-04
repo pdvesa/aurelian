@@ -90,10 +90,21 @@ rewrite. Lint enforcement (depguard) is suggestion S04 and needs the owner.
   ...) are accepted as they are. We won't refactor to `types.go`; the churn isn't worth
   it inside one package. **New** repository methods take explicit arguments (IDs,
   strings, or a small parameter struct declared in `repository.go`), not request types.
-- Naming: new types don't get a `DTO` suffix. Name them after what they hold
-  (`recipientRow`, `contactNumber`). The existing `contact.GroupDTO` and `group.ContactDTO`
-  keep their names because they are Swagger schema names. The sms repository types are
-  renamed during the D07 rewrite, not separately.
+- Naming: types don't get a `DTO` suffix. Name them after what they hold
+  (`recipientRow`, `contactNumber`). The owner approved (2026-12-04) renaming the existing
+  `*DTO` types to this convention, including the ones that appear in Swagger
+  (`contact.GroupDTO`, `group.ContactDTO`), as long as Swagger still works afterwards.
+  Only Go type names, and so Swagger schema names, change; JSON fields and routes don't.
+  A rename brief's DONE WHEN includes:
+  - every swag annotation that names a renamed type is updated
+    (`internal/contact/handlers.go:231`, `internal/group/handlers.go:301`), and
+    `grep -rn 'DTO' internal/` finds nothing stale;
+  - `swag init -g cmd/main.go -o /tmp/swag-<slug> --outputTypes json` succeeds, and the
+    generated `swagger.json` defines the new names and none of the old ones. Output goes
+    to `/tmp`, because the generated files aren't tracked (S07).
+
+  Full pipeline, not the trivial lane. Contact and group renames go in, or right after,
+  their D01 branches (same files). The sms types are renamed during the D07 rewrite.
 
 ## D04: Error handling and error responses (ACCEPTED)
 
