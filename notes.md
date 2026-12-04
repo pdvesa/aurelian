@@ -2,6 +2,8 @@
 
 Collected planning comments and TODOs from the codebase. File references are approximate. Collection done by Claude.
 
+Design decisions live in [`docs/decisions.md`](docs/decisions.md) (D01–D18, rewritten 2026-12-04); this file is the backlog, bugs and suggestions.
+
 ---
 
 ## Known Bugs
@@ -21,6 +23,31 @@ Collected planning comments and TODOs from the codebase. File references are app
   (201/200 instead of 400). Fix: trim before validating. Covered by 6 skipped tests
   (`t.Skip("BUG: whitespace-only ...")`) in `TestContactTrimmingAndBoundaries` and
   `TestGroupTrimmingAndBoundaries`; un-skip them with the fix.
+
+- **`POST /send_sms` with an unknown `sender_id` returns 500, not 404** (`internal/sms/service.go:181`
+  vs `:199`): `createMessage` runs before `getSenderNumber`, so the FK on `messages.sender_id`
+  fails first (pg 23503). `handleRepoError` passes it through and the result is a 500. The
+  documented 404 is unreachable. Fixed by D07 (sender lookup first).
+
+- **Gateway ignores timeout and response status** (`internal/sms/gateway.go:63,71,77-79`):
+  `http.NewRequest` without the context, so the 30 s `gatewayCtx` is never applied, and
+  `http.DefaultClient` has no timeout. The status check is commented out, so every non-2xx
+  response is recorded as `sent`. Fixed by D10.
+
+- **Empty or oversized `message` reaches the DB** (`internal/sms/handlers.go:53`): an empty body
+  is stored and "sent". More than 1028 characters fails with pg 22001 and returns 500. Fixed by
+  D05 (already listed under SMS TODOs).
+
+- **No cap on SMS fan-out** (`internal/sms/service.go:100-205`): one request can expand any
+  number of groups into unlimited paid sends. Proposal in D06 (OPEN).
+
+- **Misleading "contact not found from group" log** (`internal/sms/service.go:149-165`): the loop
+  checks group IDs against a set of *contact* IDs, so every group is logged as not found and
+  empty groups go unnoticed. Low impact (log only). Goes away with the D07 rewrite.
+
+- **`CreateGroup` Swagger says 404 for an unknown sender, code returns 400**
+  (`internal/group/handlers.go:44` vs `internal/group/service.go:64`). Doc nit. Fix the
+  comment with D01-group.
 
 ---
 
@@ -84,7 +111,7 @@ What needs to be added:
 ### Tests
 - Add unit and integration test branches, consider running migrations programmatically in tests. Integration test location away from package level. (`cmd/main.go`)
 - [x] Integration test files renamed to `<domain>_integration_test.go`; contact/group integration tests assert error JSON bodies and Content-Type (test/integration-coverage).
-- [x] Unit tests (stub repo) for contact/group timeout + 500 paths and every `handleError` mapping, and for `middleware.Log` (test/unit-error-paths). Coverage with both: contact 93%, group 94%, middleware 100%.
+- [ ] Unit tests (stub repo) for contact/group timeout + 500 paths and every `handleError` mapping, and for `middleware.Log` (test/unit-error-paths). **Not on main** (checked 2026-12-04): `origin/main` has no contact/group/middleware unit test files and there is no `test/unit-error-paths` branch on origin. The earlier tick and the coverage figures (contact 93%, group 94%, middleware 100%) are unverified. Redo after D01/D05, since those change the code under test.
 - Not covered on purpose: `config/` and `internal/sms/` (both about to be rewritten).
 
 ---
@@ -204,3 +231,34 @@ The send flow is: parse request → split into contactIDs/groupIDs → fetch pho
 - [S05] Length limits count bytes, DB counts characters (validation; impact: low; effort: S)
   Why: `len(req.Name) > MaxUsernameLength` (`internal/contact/handlers.go:59`, `internal/group/handlers.go:60`) counts bytes, while `VARCHAR(255)` counts characters, so a 130-character name in Finnish/Cyrillic/emoji is rejected.
   Proposal: use `utf8.RuneCountInString`; fold into the whitespace fix.
+  Status: adopted into D05 (2026-12-04).
+- [S06] `ui/` is not tracked in git (infra; impact: med; effort: S)
+  Why: `docker-compose.yml` mounts `./ui` and `CLAUDE.md`/D09 describe it, but `git ls-files ui` is empty, so a clean clone (and every agent worktree) has no console; `make full-up` serves an empty nginx root.
+  Proposal: owner commits `ui/index.html` (empty `ui/html/`, `ui/js/` can be dropped) in a `chore/ui-track` branch.
+- [S07] Untracked generated Swagger breaks the local build (DX; impact: med; effort: S)
+  Why: `docs/docs.go` (untracked) imports `github.com/swaggo/swag`, which isn't in `go.mod`, so `go build ./...`, `go vet` and `go test ./...` fail in the owner's checkout (and gopls); `twiliotest.go` (untracked) is entirely commented out with no package clause, so the root package fails to parse. `origin/main` itself is green.
+  Proposal: either generate only `swagger.json/yaml` (`swag init --outputTypes json,yaml`) and add a `make swagger` target, or add `docs/docs.go` to `.gitignore`; move or delete `twiliotest.go`. Owner's call (dependency/tooling).
+- [S08] Missing index for contact → groups lookups (DB; impact: low; effort: S)
+  Why: `contact_group_members` PK is `(group_id, contact_id)` (`migrations/004_...up.sql:6`), so `GET /contacts/{id}/groups` (`internal/contact/repository.go:182`) and the cascade on contact delete scan the table.
+  Proposal: migration `CREATE INDEX ... ON contact_group_members (contact_id)` (number assigned when scheduled). `message_recipients(message_id)` is covered by D07's migration 007.
+- [S09] API container runs as root (Docker; impact: med; effort: S)
+  Why: `Dockerfile` has no `USER`; runtime image installs curl only for the healthcheck.
+  Proposal: add a non-root user (`adduser -D app` + `USER app`); pin the alpine digest. Needs a brief that allows Docker changes.
+- [S10] CI lint uses `version: latest`, actions not SHA-pinned (CI; impact: low; effort: S)
+  Why: `.github/workflows/ci.yml:31-33` — a new golangci-lint release can turn CI red without a code change.
+  Proposal: pin the golangci-lint version (the one in `~/go/bin` locally) and pin actions to commit SHAs. Owner-only change.
+- [S11] 408 for server-side timeouts (API; impact: low; effort: S)
+  Why: `ErrRequestTimeout` → 408 (`internal/*/error.go`) is also returned when the *DB* is slow; 408 means "the client was too slow to send the request" and some clients retry it automatically.
+  Proposal: 503 (or 504) for `context.DeadlineExceeded` from the DB; keep `context.Canceled` (client gone) as is. Public API change → owner.
+- [S12] List endpoints are unbounded (performance/DoS; impact: med; effort: M)
+  Why: `GET /contacts` and `GET /groups` return every row (`internal/contact/repository.go:78`, `internal/group/repository.go:87`).
+  Proposal: `?limit=&offset=` (or cursor) with a hard max of 500; schedule after D08 so lists are per sender (D17).
+- [S13] Agent setup: migrations and PR tooling (agent setup; impact: high; effort: S)
+  Why: (1) agents may not migrate the DB, but nothing in `CLAUDE.md` says how a branch's new migration gets applied, so the first migration brief would block; (2) `gh` is not installed in this environment, so the lead can't run `gh pr create` (step 6 of the pipeline).
+  Proposal: (1) add to `CLAUDE.md` › Database for tests: "A new migration is applied by the owner from its branch when the lead asks; until then, tests that need it are not run." (D18 records this); (2) install `gh` and authenticate it, or tell the lead to hand over PR title/body for the owner to open.
+- [S14] `testutil.Truncate` builds SQL with `fmt.Sprintf` (tests; impact: low; effort: S)
+  Why: `internal/testutil/repository.go:41`. Test-only and the table names are constants, so not exploitable, but it breaks the "never Sprintf SQL" rule agents copy patterns from.
+  Proposal: switch on an allowlist of table names (or `pgx.Identifier{table}.Sanitize()`). Trivial lane.
+- [S15] `query :=` instead of `const query` (style; impact: low; effort: S)
+  Why: `internal/contact/repository.go:183`, `internal/group/repository.go:191,213,234` deviate from the house rule.
+  Proposal: make them `const`; fold into the D01 branches for those files rather than a separate change.
