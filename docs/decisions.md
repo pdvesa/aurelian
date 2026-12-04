@@ -209,7 +209,8 @@ this is low priority; details go in a short design note when it's scheduled.
   it; failures return a generic 401.
 - The sender comes from auth, not from the request body, and data is scoped per sender
   (another sender's resource → 404). This changes the API, so it ships together with D16.
-- JWT: rejected (revocation needs a DB lookup anyway). The config stubs get deleted.
+- JWT: allowed, low priority (owner, 2026-12-04). If added, it sits on top of the hashed
+  sender secret as short-lived session tokens; the `JWTSecret` config stub stays until then.
 
 ## D09: Test console UI (ACCEPTED, in effect)
 
@@ -335,7 +336,7 @@ together with D08 (which removes `sender_id`), so clients break once. Recommende
 - DEFERRED: a readiness endpoint (D14).
 - REJECTED: renaming `/groups/{id}/contacts` or `/contacts/{id}/groups` (both are normal
   REST sub-resources); renaming `addContact` to `addMember` (churn, no behavior change); a
-  validation library (D05); JWT (D08); a router dependency (D14); running migrations
+  validation library (D05); a router dependency (D14); running migrations
   programmatically from tests (D18).
 
 ## D18: Testing and migrations workflow (ACCEPTED)
