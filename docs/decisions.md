@@ -130,6 +130,20 @@ message is "sent" and an oversized one hits a DB error, which returns 500.
   away with D08).
 - No validation library (REJECTED: stdlib checks are enough here).
 
+**Why the service, not the handler.** Trimming has been in the service since #1, and the
+checks have been in the handler since #1. The bug is the split, not either layer:
+trimming and checking must happen in one place, trimming first. We pick the service
+because (1) "a name is never empty" is a business rule (D03), so every caller gets it,
+including future non-HTTP callers (the D08 token CLI, the D07 worker); (2) it can be
+unit-tested with a stub repository without HTTP; (3) it's the smaller move, since only
+the checks change layers. A DB `CHECK (btrim(name) <> '')` backstop was considered and
+not adopted for now: it would need a 23514 mapping (D01) for a case the service already
+rejects.
+
+Fix-branch test cases besides un-skipping the 6 existing ones: a value padded with spaces
+that is exactly at the limit after trimming → 201 (today 400, because the length is
+checked before trimming); 255 multi-byte characters → 201 (S05); tab/newline-only → 400.
+
 **D05a (OPEN, changes accepted input):** phone numbers must be E.164: `+`, then 1–15
 digits, first digit 1–9. Twilio needs E.164, and D06 country allowlists depend on it.
 Today any string of up to 30 characters is accepted, and existing rows may not match.
