@@ -5,7 +5,8 @@ One file per SMS provider, written by the lead from the provider's official docs
 (payload, status values, signature verification), retry/rate limits, error codes,
 required config (`<PROVIDER>_*` env vars), and the source URLs + date read.
 
-Sending without a delivery callback must always be possible: "accepted by the provider"
-(`sent`) is a valid final state, and delivery webhooks are optional per provider (D10).
+When a provider has a status webhook, we use it: it is the only source of the real
+delivery status. Sending must still work with a provider that has none; then `sent`
+("accepted by the provider") is the final state (D10).
 
 Implementers and the test-engineer treat these files as the spec.

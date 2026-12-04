@@ -64,7 +64,7 @@ Design decisions live in [`docs/decisions.md`](docs/decisions.md) (D01–D18, re
 ### SMS
 - Add an endpoint to check the status of a sent message. Currently 202 is returned and send is fire-and-forget. (`cmd/main.go`) → **D07a** (`GET /messages/{id}`).
 - Write a persistent worker pool instead of goroutines: if the process restarts, in-flight messages are lost even though DB records exist. (`internal/sms/service.go`) → **D07**.
-- Update `messages.status` after all sends complete — currently only `message_recipients.status` is updated. (`internal/sms/service.go`). ~~Requires webhook for gateway.~~ → **D07**: the worker rolls recipient results up into `messages.status`; no webhook needed (D10).
+- Update `messages.status` after all sends complete — currently only `message_recipients.status` is updated. (`internal/sms/service.go`). Requires webhook for gateway. → **D07 + D10**: the worker sets the status for our part (accepted or rejected by the provider). The real delivery status comes only from the provider's status webhook, used whenever the provider has one.
 - Not found recipient IDs are only logged — consider returning them in the response body alongside 202. (`internal/sms/service.go`) → **D07a**.
 - Validate the `message` field in `SendSMSRequest` (empty check, max length per DB schema is 1028). (`internal/sms/handlers.go`) → **D05**.
 - Test with different UUID combinations to confirm deduplication is sound. (`internal/sms/service.go`). Just unit test it.
@@ -117,10 +117,10 @@ What needs to be added:
 2. **Wait for SMS goroutines** — the fire-and-forget goroutine in `sendSMS` is the actual bug. This will be remade anyways.
 
 ### Tests
-- ~~Add unit and integration test branches, consider running migrations programmatically in tests. Integration test location away from package level.~~ (`cmd/main.go`) Rejected: agents never run migrations (D17, D18), and integration tests stay at package level (`CLAUDE.md`, Tests).
+- Add unit and integration test branches, consider running migrations programmatically in tests. Integration test location away from package level. (`cmd/main.go`) → Programmatic migrations: **deferred, good idea for later (D17)**. They must use a test database of their own, not the shared dev DB that agents may not migrate.
 - [x] Integration test files renamed to `<domain>_integration_test.go`; contact/group integration tests assert error JSON bodies and Content-Type (test/integration-coverage).
 - [ ] Unit tests (stub repo) for contact/group timeout + 500 paths and every `handleError` mapping, and for `middleware.Log` (test/unit-error-paths). **Not on main** (checked 2026-12-04): `origin/main` has no contact/group/middleware unit test files and there is no `test/unit-error-paths` branch on origin. The earlier tick and the coverage figures (contact 93%, group 94%, middleware 100%) are unverified. Redo after D01/D05, since those change the code under test.
-- Not covered on purpose: `config/config.go` and `internal/sms/` (both about to be rewritten; `config/secret_test.go` exists). Their rewrites (D11, D07) come with tests.
+- Not covered on purpose: `config/` and `internal/sms/` (both about to be rewritten). `config/secret_test.go` exists but isn't a proper suite. The rewrites (D11, D07) come with real tests.
 
 ---
 

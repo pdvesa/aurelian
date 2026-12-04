@@ -192,7 +192,10 @@ written and agreed before any D07 brief.
   its own (D20).
 - **Worker:** a background loop claims due rows atomically (`FOR UPDATE SKIP LOCKED`,
   which makes several instances safe), sends them with bounded concurrency, and records
-  the result per recipient. It then rolls the result up into `messages.status`.
+  the result per recipient. It rolls the results up into `messages.status`. That covers
+  our part (accepted or rejected by the provider). Real delivery outcomes arrive later
+  through the provider's status webhook when there is one (D10), and update the same
+  roll-up.
 - **Delivery semantics:** at-most-once when the outcome is ambiguous. Retries with backoff
   only when the gateway says the provider definitely didn't accept the message (D10).
   Stale claims are marked failed, not resent.
@@ -259,10 +262,13 @@ this is low priority; details go in a short design note when it's scheduled.
   following, `http.NewRequestWithContext`, `https://` only, the status checked, and the
   body read through `io.LimitReader` (64 KiB). Values are encoded with
   `url.Values` / `json.Marshal`.
-- Delivery-report webhooks are **optional per provider** (owner note in
-  `docs/providers/README.md`). `sent`, meaning accepted by the provider, is a valid final
-  state. A webhook that adds `delivered`/`undelivered` is a later feature with signature
-  verification, designed once the provider doc is verified.
+- **Delivery status comes from the provider's webhook.** Our program's part ends when
+  the provider accepts the message (`sent`) or rejects it (`failed`). The real outcome
+  (`delivered` / `undelivered`) can only come from the provider's status webhook. When a
+  provider offers one, we use it: it updates the recipient's status and the message
+  roll-up (D07). When a provider has none, `sent` is the final state (owner note in
+  `docs/providers/README.md`). The webhook endpoint (signature check, replay protection,
+  new status values) is designed once the provider doc is verified.
 - Twilio specifics are not decided until the lead has verified
   `docs/providers/twilio.md` (currently a skeleton marked unverified).
 
@@ -376,10 +382,13 @@ Decided by the owner 2026-12-04.
   capped, one `INSERT ... SELECT unnest($2::uuid[])`); pagination on list endpoints (S12).
 - DEFERRED until a second provider: gateway routing (D10).
 - DEFERRED: a readiness endpoint (D14).
+- DEFERRED, good idea for later (owner, 2026-12-04): tests that run the migrations
+  themselves against a test database of their own (not the shared dev DB). It needs a
+  `CLAUDE.md` change, since agents may not migrate the shared DB, and probably
+  golang-migrate as a Go dependency.
 - REJECTED: renaming `/groups/{id}/contacts` or `/contacts/{id}/groups` (both are normal
   REST sub-resources); renaming `addContact` to `addMember` (churn, no behavior change); a
-  validation library (D05); a router dependency (D14); running migrations
-  programmatically from tests (D18).
+  validation library (D05); a router dependency (D14).
 
 ## D18: Testing and migrations workflow (ACCEPTED)
 
@@ -395,7 +404,7 @@ Decided by the owner 2026-12-04.
   A migration must stay compatible with `main`'s code (e.g. new columns have defaults), so
   `main`'s tests keep passing on the migrated DB. If the branch is dropped or changed, the
   owner rolls it back with its down migration.
-- Running migrations from test code is rejected (D17): agents never migrate.
+- Running migrations from test code is deferred (D17). Until then, agents never migrate.
 - Migration numbers: golang-migrate can't apply a lower number after a higher one, so the
   lead assigns numbers **in the order the branches will merge**, at the time a brief is
   written, and never reserves a number for far-future work. Next free: `007`. Only one

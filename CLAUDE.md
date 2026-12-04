@@ -74,9 +74,12 @@ docs/providers/      per-provider API facts (send, webhook, auth, config), lead-
 - **Responses:** JSON only, set `Content-Type: application/json`, use the package's
   `ErrorResponse` for errors. Clients only ever see sentinel messages, never
   `err.Error()` of a wrapped error. 204 responses have no body.
-- **Input:** validate lengths and formats in the handler or service before the DB or
-  the gateway (limits match the migrations: name ≤255, number ≤30, message ≤1028). Parse
-  IDs with `uuid.Parse`.
+- **Input:** validation and sanitizing live in the service (D05). Each request type has a
+  `validate()` method that normalizes, then checks, and returns a wrapped
+  `ErrInvalidRequest`. Lengths count characters (`utf8.RuneCountInString`): name ≤255,
+  message ≤1028 (from the migrations). Phone numbers are normalized to E.164. Handlers only
+  decode the body and parse path IDs with `uuid.Parse`. Until the D05 fix branches land,
+  leave the existing handler checks alone unless your brief moves them.
 - **Logging:** use the injected `logging.Logger` with slog key/value pairs, never with
   user data concatenated into the message string. **Secrets (passwords, tokens, auth
   headers, connection strings) are never logged at any level, Debug included.** Phone
