@@ -122,6 +122,23 @@ What needs to be added:
 
 **SMS repository DTOs** — three types in `internal/sms/repository.go` have `// check consistent naming` markers: `ContactDTO`, `GroupContactDTO`, and `RecipientDTO`. The core question is whether the repo layer should return full row structs (like it does for `Message` and `Group`) or stripped-down DTOs. Currently it does both inconsistently: `Message` and `Contact` are full rows, while `ContactDTO`/`GroupContactDTO`/`RecipientDTO` are partial. Decision needed: pick one style for all types coming out of the repo layer.
 
+**Owner approval (2026-12-04): DTO renames are allowed.** The lead may rename the `*DTO` types
+to the D03 naming convention (no `DTO` suffix; name types after what they hold). This covers the
+Swagger-visible ones too (`contact.GroupDTO`, `group.ContactDTO`), on one condition: Swagger must
+still work afterwards. That replaces D03's "keep the existing names because they are Swagger
+schema names" (D03 will be updated to match). JSON field names and routes don't change, only the
+Go type names and so the Swagger schema names. A rename brief's DONE WHEN must include:
+- every `@Success`/`@Failure`/`@Param` annotation that names a renamed type is updated
+  (`internal/contact/handlers.go:231`, `internal/group/handlers.go:301`), and
+  `grep -rn 'DTO' internal/` shows no stale references;
+- `swag init -g cmd/main.go -o /tmp/swag-<slug> --outputTypes json` runs without errors
+  (`~/go/bin/swag`; verified working on `origin/main` 2026-12-04), and the generated
+  `swagger.json` has a definition for each renamed type and none left for the old names. The
+  output goes to `/tmp`, not `docs/`: the generated files aren't tracked (S07).
+Lane: the full pipeline, not the trivial lane (more than 2 files; touches Swagger output).
+Scheduling: do the contact/group renames in the D01 branches for those packages, or right after
+them (same files, so not in parallel with them). The sms types are renamed in the D07 rewrite.
+
 **`ContactID` parameter casing** — in `internal/group/service.go`, the method implementations `addContact` and `removeContact` use `ContactID` (capital C) as the parameter name, but the interface declaration uses `contactID` (lowercase). This compiles fine since parameter names in interface declarations are optional, but the impl is inconsistent with Go convention for unexported identifiers. Should be `contactID`.
 
 **`internal/json` package** — the package is named `json`, which shadows `encoding/json` for any file that imports both. The `JSONResponse` struct is noted as poorly named and the package is marked as "USELESS ABS BASICALLY". `WriteJSONResponse` is a useful helper but the package and struct name are worth revisiting. Consider moving `WriteJSONResponse` into a shared `internal/httputil` or just inlining it (it's three lines).
