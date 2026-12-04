@@ -35,10 +35,11 @@ refer to.
 | D13 | Process lifecycle and graceful shutdown | ACCEPTED |
 | D14 | HTTP server and router | ACCEPTED |
 | D15 | Database pool settings | ACCEPTED |
-| D16 | `POST /send_sms` request shape | OPEN |
+| D16 | Send endpoint and request shape | ACCEPTED |
 | D17 | Deferred and rejected scope | DEFERRED / REJECTED |
 | D18 | Testing and migrations workflow | ACCEPTED |
 | D19 | SMS encoding and segment counting | DEFERRED |
+| D20 | Recipients from an external system | DEFERRED |
 
 ---
 
@@ -164,7 +165,7 @@ Approved by the owner 2026-12-04, kept separate from D05.
 - Every request body is wrapped in `http.MaxBytesReader` at **64 KiB** by a middleware.
   Exceeding it returns **413** with the sentinel `request body too large`; each package's
   `handleError` gets an `ErrBodyTooLarge` case before `ErrInvalidJSON`.
-- `POST /send_sms`: at most **100** IDs in the request, and at most **1000** unique
+- Send endpoint (`POST /messages`, D16): at most **100** IDs in the request, and at most **1000** unique
   recipients after group expansion and dedup. Beyond that, 400 with
   `ErrTooManyRecipients` ("too many recipients"). Nothing is stored.
 - Destination allowlist: `SMS_ALLOWED_PREFIXES` (comma-separated, e.g. `+358`) checked
@@ -180,9 +181,14 @@ written and agreed before any D07 brief.
 
 - **Problem:** sends run in a fire-and-forget goroutine (`sms/service.go:208`), so they're
   lost on restart and `messages.status` is never updated.
-- **Outbox:** `POST /send_sms` validates, resolves and dedups recipients, writes the message
-  and its recipient rows in one transaction, and returns 202. Nothing is sent on the
-  request path.
+- **Outbox:** the send endpoint (`POST /messages`, D16) validates, resolves and dedups
+  recipients, writes the message and its recipient rows in one transaction, and returns
+  202. Nothing is sent on the request path.
+- **Split interfaces (maintainability):** the sms repository is split into a
+  `recipientResolver` (looks up contacts and groups, returns numbers) and an `outboxStore`
+  (message and recipient rows, claim, record). Today one interface does both. The split
+  costs almost nothing during the rewrite and keeps each part replaceable and testable on
+  its own (D20).
 - **Worker:** a background loop claims due rows atomically (`FOR UPDATE SKIP LOCKED`,
   which makes several instances safe), sends them with bounded concurrency, and records
   the result per recipient. It then rolls the result up into `messages.status`.
@@ -212,7 +218,7 @@ this is low priority; details go in a short design note when it's scheduled.
 - A middleware resolves the token to the sender. Every route except `GET /status` needs
   it; failures return a generic 401.
 - The sender comes from auth, not from the request body, and data is scoped per sender
-  (another sender's resource → 404). This changes the API, so it ships together with D16.
+  (another sender's resource → 404). This removes `sender_id` from the send body (D16).
 - JWT: allowed, low priority (owner, 2026-12-04). If added, it sits on top of the hashed
   sender secret as short-lived session tokens; the `JWTSecret` config stub stays until then.
 
@@ -324,13 +330,38 @@ Decided by the owner 2026-12-04.
 - `sslmode=disable` is for local and dev only. A `DB_SSLMODE` setting is required before
   any non-local deployment.
 
-## D16: `POST /send_sms` request shape (OPEN, public API)
+## D16: Send endpoint and request shape (ACCEPTED)
 
-Proposal: replace `"recipient": [{"type": "contacts"|"groups", "id": "..."}]` (note the
-singular JSON tag on a plural field) with
-`{"message": "...", "contact_ids": ["uuid", ...], "group_ids": ["uuid", ...]}`. At least
-one list must be non-empty. `SMSRecipient` and `RecipientType` are deleted. It ships
-together with D08 (which removes `sender_id`), so clients break once. Recommended: yes.
+Decided by the owner 2026-12-04.
+
+- **Body:** `{"sender_id": "...", "message": "...", "contact_ids": [...], "group_ids": [...]}`
+  replaces `"recipient": [{"type": "contacts"|"groups", "id": "..."}]`. At least one list
+  is non-empty. Duplicate IDs are removed before lookup. The D06 cap of 100 counts the raw
+  IDs. `SMSRecipient` and `RecipientType` are deleted. `sender_id` stays in the body until
+  D08 removes it.
+- **Route:** `POST /send_sms` becomes `POST /messages`, which pairs with
+  `GET /messages/{id}` (D07a). It returns 202 with a `Location: /messages/{id}` header.
+  `/send_sms` is dropped, with no alias (the owner is the only client).
+- **Optional, not pressing:** an `Idempotency-Key` header that stops one message from
+  going out twice when a client retries. Stored unique per (sender, key); a repeated key
+  returns the original 202. Not breaking, so it can come any time.
+- **Ships with** D07's request-path rewrite (same handler and service code, so the send
+  path is rewritten only once). The UI console changes in the same branch, which needs
+  `ui/` tracked first (S06).
+
+**Why arrays over the discriminator** (the reasoning that settled it):
+- The discriminator's only advantage was room for new recipient types. Adding an
+  optional field to an object (`numbers`, `external_refs`, `send_at`) is just as
+  backward-compatible: old clients never send it, so `DisallowUnknownFields` (D05)
+  doesn't break them. Arrays lose no flexibility.
+- The discriminator costs a stringly-typed `switch` in the service for exactly two fixed
+  types, a type string that clients can get wrong, and a vague Swagger schema with no
+  per-type rules. It also has the singular `recipient` tag on a plural field.
+- Typed arrays get validated by the decoder (`[]uuid.UUID`). "At least one list" and the
+  caps are simple checks. D07a's `not_found: {contact_ids, group_ids}` mirrors the request
+  shape exactly.
+- They make the D20 future cheap: non-UUID references from another system would be one
+  new field, not a loosely typed `id`.
 
 ## D17: Deferred and rejected scope
 
@@ -374,11 +405,23 @@ on `messages`; and checking the provider's own count once the provider doc is ve
 Open for the owner then: whether lookalike characters get replaced with GSM-7 ones
 automatically.
 
+## D20: Recipients from an external system (DEFERRED, not pressing)
+
+If the service becomes a relay whose people or numbers live in another API:
+- Prefer the simple relay first: an optional `numbers: ["+358…"]` field (D16). The caller
+  does the lookup; D05 number rules, the D06 allowlist and the caps still apply.
+- If a directory client is still needed, it lives in its own package and implements the
+  `recipientResolver` interface defined by `sms` (D07, D02). The outbox code doesn't change.
+- What it would force: reference IDs that may not be UUIDs (a new `external_refs` field;
+  `message_recipients` needs a text reference and a `source` column next to `contact_id`);
+  upstream errors and timeouts (502/503/504 sentinels; a decision on partial results);
+  and what `/contacts` and `/groups` mean when people live elsewhere.
+
 ---
 
 ## Planned order
 
-1. **Owner sign-off round:** D16.
+1. **Owner sign-off:** no decisions open (2026-12-04).
 2. **Can start now, in parallel (no shared files):**
    - `refactor/d01-contact` (contact `repository.go`, `service.go`, `error.go`)
    - `refactor/d01-group` (group `repository.go`, `service.go`, `error.go`)
@@ -387,5 +430,6 @@ automatically.
    - `fix/db-pool-timeouts` (D15: `internal/repository/repository.go`)
 3. **After D01 for that domain:** `fix/<domain>-validation` (D05; un-skips
    the whitespace tests).
-4. **SMS:** D11 config refactor → D10 gateway and dry-run → D07 design doc → D07 branches.
-5. **After sign-off:** D08 + D16 as one breaking-change track, then the D17 items.
+4. **SMS:** D11 config refactor → D10 gateway and dry-run → D07 design doc → D07 branches
+   (D16 included; S06 first, for the UI).
+5. **Later, low priority:** D08 (then JWT if wanted), the D17 items, D19, D20.

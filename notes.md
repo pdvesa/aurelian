@@ -68,6 +68,8 @@ Design decisions live in [`docs/decisions.md`](docs/decisions.md) (D01–D18, re
 
 ### SMS Request Shape
 
+**Decided 2026-12-04: D16** (arrays, and the route becomes `POST /messages`; the reasoning is recorded in D16). The text below is the original proposal.
+
 The `SendSMSRequest.Recipients []SMSRecipient` discriminator pattern (each entry carries `{"type": "contacts"|"groups", "id": "uuid"}`) adds a stringly-typed switch in the service for exactly two known, fixed types. A simpler alternative with two explicit UUID arrays:
 
 ```json
