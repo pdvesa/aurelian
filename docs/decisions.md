@@ -38,6 +38,7 @@ refer to.
 | D16 | `POST /send_sms` request shape | OPEN |
 | D17 | Deferred and rejected scope | DEFERRED / REJECTED |
 | D18 | Testing and migrations workflow | ACCEPTED |
+| D19 | SMS encoding and segment counting | DEFERRED |
 
 ---
 
@@ -142,8 +143,8 @@ caller (including non-HTTP ones), and it can be unit-tested without HTTP.
   must be E.164 (`+`, then 2–15 digits, first digit 1–9) and is stored normalized. Numbers
   in national format (`040…`) are rejected, since there's no default country.
 - `message`: not trimmed; not whitespace-only; ≤ 1028 characters; control characters
-  allowed only for `\n`, `\r` and `\t` (a NUL byte would otherwise reach Postgres and
-  fail with 500).
+  allowed only for `\n` and `\r` (a NUL byte would otherwise reach Postgres and fail with
+  500; a tab isn't in GSM-7 and would force UCS-2, see D19).
 - IDs: `uuid.Parse` for path params (as now); `uuid.Nil` in a body counts as invalid.
 - Existing rows aren't rewritten. A stored number that isn't E.164 fails at send time as a
   permanent per-recipient error (D07).
@@ -356,6 +357,20 @@ together with D08 (which removes `sender_id`), so clients break once. Recommende
   the migrated DB.
 - Reserved migration numbers: `007` = D07 outbox. The next free number is `008`. The lead
   assigns them in briefs.
+
+## D19: SMS encoding and segment counting (DEFERRED)
+
+The cost and length of an SMS depend on its encoding. GSM-7 fits 160 characters, or 153
+per part when split. A single character outside GSM-7 (an emoji, `š`, a typographic quote
+`’`) switches the whole message to UCS-2: 70, or 67 per part. Providers bill per part.
+The limits in D05 and D06 count characters and recipients, not parts. That's acceptable
+for now (low impact, owner 2026-12-04).
+
+Future direction, when it matters: a pure `segments(body)` function in `sms`; a
+per-message part limit and a per-request cap in parts; `encoding` and `segments` stored
+on `messages`; and checking the provider's own count once the provider doc is verified.
+Open for the owner then: whether lookalike characters get replaced with GSM-7 ones
+automatically.
 
 ---
 
