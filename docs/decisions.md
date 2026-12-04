@@ -165,7 +165,7 @@ Approved by the owner 2026-12-04, kept separate from D05.
 - Every request body is wrapped in `http.MaxBytesReader` at **64 KiB** by a middleware.
   Exceeding it returns **413** with the sentinel `request body too large`; each package's
   `handleError` gets an `ErrBodyTooLarge` case before `ErrInvalidJSON`.
-- Send endpoint (`POST /messages`, D16): at most **100** IDs in the request, and at most **1000** unique
+- Send endpoint (`POST /send_message`, D16): at most **100** IDs in the request, and at most **1000** unique
   recipients after group expansion and dedup. Beyond that, 400 with
   `ErrTooManyRecipients` ("too many recipients"). Nothing is stored.
 - Destination allowlist: `SMS_ALLOWED_PREFIXES` (comma-separated, e.g. `+358`) checked
@@ -181,7 +181,7 @@ written and agreed before any D07 brief.
 
 - **Problem:** sends run in a fire-and-forget goroutine (`sms/service.go:208`), so they're
   lost on restart and `messages.status` is never updated.
-- **Outbox:** the send endpoint (`POST /messages`, D16) validates, looks up the sender
+- **Outbox:** the send endpoint (`POST /send_message`, D16) validates, looks up the sender
   first (404 if missing; today the FK fails first and returns 500), resolves and dedups
   recipients, writes the message and its recipient rows in one transaction, and returns
   202. Nothing is sent on the request path.
@@ -351,9 +351,12 @@ Decided by the owner 2026-12-04.
   is non-empty. Duplicate IDs are removed before lookup. The D06 cap of 100 counts the raw
   IDs. `SMSRecipient` and `RecipientType` are deleted. `sender_id` stays in the body until
   D08 removes it.
-- **Route:** `POST /send_sms` becomes `POST /messages`, which pairs with
-  `GET /messages/{id}` (D07a). It returns 202 with a `Location: /messages/{id}` header.
+- **Route:** `POST /send_sms` becomes `POST /send_message` (owner: an action name is
+  clearer than a bare `POST /messages`). Status is read from `GET /messages/{id}` (D07a).
   `/send_sms` is dropped, with no alias (the owner is the only client).
+- **No `Location` header.** RFC 9110 defines `Location` only for 201 and 3xx (§10.2.2). For
+  202, it asks that the body "describe the request's current status and point to (or
+  embed) a status monitor" (§15.3.3). The D07a body does that through `message_id`.
 - **Optional, not pressing:** an `Idempotency-Key` header that stops one message from
   going out twice when a client retries. Stored unique per (sender, key); a repeated key
   returns the original 202. Not breaking, so it can come any time.

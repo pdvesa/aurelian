@@ -71,7 +71,7 @@ Design decisions live in [`docs/decisions.md`](docs/decisions.md) (D01–D18, re
 
 ### SMS Request Shape
 
-**Decided 2026-12-04: D16** (arrays, and the route becomes `POST /messages`; the reasoning is recorded in D16). The text below is the original proposal.
+**Decided 2026-12-04: D16** (arrays, and the route becomes `POST /send_message`; the reasoning is recorded in D16). The text below is the original proposal.
 
 The `SendSMSRequest.Recipients []SMSRecipient` discriminator pattern (each entry carries `{"type": "contacts"|"groups", "id": "uuid"}`) adds a stringly-typed switch in the service for exactly two known, fixed types. A simpler alternative with two explicit UUID arrays:
 
@@ -142,7 +142,7 @@ What needs to be added:
 
 All handlers that return data already use `Content-Type: application/json` + `json.Encode`. The 204 responses (delete contact, delete group, add/remove membership) correctly have no body — that's per spec. Two cases are inconsistent:
 
-- **`POST /send_sms` (202)** — returns status code only, no body and no `Content-Type` header. ~~Should return a JSON body, e.g. `{"status": 202, "message": "accepted"}` using `ErrorResponse` or a dedicated `AcceptedResponse` struct.~~ → **D07a**: 202 with a JSON body (message ID, recipient count, IDs not found) on `POST /messages` (D16).
+- **`POST /send_sms` (202)** — returns status code only, no body and no `Content-Type` header. ~~Should return a JSON body, e.g. `{"status": 202, "message": "accepted"}` using `ErrorResponse` or a dedicated `AcceptedResponse` struct.~~ → **D07a**: 202 with a JSON body (message ID, recipient count, IDs not found) on `POST /send_message` (D16).
 - **`GET /status` (200)** — returns status code only. Less critical (health checks often do this), but for full consistency could return `{"status": "ok"}`. → **D14**: stays 200 with no body (liveness).
 
 The original comment in `sms/handlers.go` flagged exactly this: `REMEMBER: make responses consistent (json etc, no mixed text and json)`.
