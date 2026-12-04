@@ -227,6 +227,13 @@ design doc.
 The owner approved the direction (2026-12-04). It started as the owner's local tool, so
 this is low priority; details go in a short design note when it's scheduled.
 
+- **No auth is intentional for now** (owner's local tool). That holds only while the API is
+  reachable from localhost only: compose binds `127.0.0.1` and `make run` binds `localhost`.
+  Exposing it anywhere else requires D08 first.
+- **No way to create senders is intentional for now.** Senders exist only through the
+  migration seed or SQL. Sender management (at least create) is to be added; the D08
+  design note covers it together with token issuance.
+
 - Per-sender API token, sent as `Authorization: Bearer <token>`. The token is random
   (`crypto/rand`). Only its SHA-256 hash is stored, in `senders.secret_hash`, so the
   secret itself is never stored. Tokens are issued from the CLI, not over HTTP.
