@@ -181,7 +181,8 @@ written and agreed before any D07 brief.
 
 - **Problem:** sends run in a fire-and-forget goroutine (`sms/service.go:208`), so they're
   lost on restart and `messages.status` is never updated.
-- **Outbox:** the send endpoint (`POST /messages`, D16) validates, resolves and dedups
+- **Outbox:** the send endpoint (`POST /messages`, D16) validates, looks up the sender
+  first (404 if missing; today the FK fails first and returns 500), resolves and dedups
   recipients, writes the message and its recipient rows in one transaction, and returns
   202. Nothing is sent on the request path.
 - **Split interfaces (maintainability):** the sms repository is split into a
@@ -199,8 +200,9 @@ written and agreed before any D07 brief.
   no sleeps in tests.
 - **Lifecycle:** the worker stops claiming new rows on shutdown and lets in-flight sends
   finish (D13).
-- **Schema:** migration `007` is reserved (a `sending` status, attempt/claim columns,
-  indexes).
+- **Schema:** one migration (number assigned when scheduled, D18): a `sending` status,
+  attempt and claim columns, a due-rows index and an index on
+  `message_recipients(message_id)`.
 
 **D07a (ACCEPTED by the owner 2026-12-04, public API):** the 202 response gets a JSON body
 (message ID, recipient count, IDs that weren't found), and `GET /messages/{id}` returns
@@ -215,6 +217,9 @@ this is low priority; details go in a short design note when it's scheduled.
 - Per-sender API token, sent as `Authorization: Bearer <token>`. The token is random
   (`crypto/rand`). Only its SHA-256 hash is stored, in `senders.secret_hash`, so the
   secret itself is never stored. Tokens are issued from the CLI, not over HTTP.
+  Lookup is `WHERE secret_hash = $1` on the hash of the presented token. That is the
+  intended pattern for high-entropy tokens, so no `ConstantTimeCompare` is needed (this
+  answers the reviewer checklist item).
 - A middleware resolves the token to the sender. Every route except `GET /status` needs
   it; failures return a generic 401.
 - The sender comes from auth, not from the request body, and data is scoped per sender
@@ -281,6 +286,7 @@ this is low priority; details go in a short design note when it's scheduled.
 - `DB_USER`, `DB_NAME`, `DB_PASS`: required and not empty. `DB_NAME` isn't checked today.
 - `SMS_PROVIDER`: one of the known names (D10). Unknown → startup fails. Only the
   selected provider's credentials are required; its base URL must parse and use `https`.
+- `SMS_ALLOWED_PREFIXES` (D06): if set, each comma-separated entry is `+` and 1–6 digits.
 - Worker numbers (D07): > 0 with sane upper bounds (concurrency ≤ 100, batch ≤ 1000).
   Durations > 0. Claim TTL > gateway timeout.
 
@@ -386,10 +392,14 @@ Decided by the owner 2026-12-04.
 - Agents never run migrations. A branch with a new migration therefore goes like this:
   the implementer writes and pushes it, the lead asks the owner to apply it to the dev DB
   from that branch, and only then do integration tests that depend on it run.
-  Migrations are additive (new columns have defaults), so `main`'s tests keep passing on
-  the migrated DB.
-- Reserved migration numbers: `007` = D07 outbox. The next free number is `008`. The lead
-  assigns them in briefs.
+  A migration must stay compatible with `main`'s code (e.g. new columns have defaults), so
+  `main`'s tests keep passing on the migrated DB. If the branch is dropped or changed, the
+  owner rolls it back with its down migration.
+- Running migrations from test code is rejected (D17): agents never migrate.
+- Migration numbers: golang-migrate can't apply a lower number after a higher one, so the
+  lead assigns numbers **in the order the branches will merge**, at the time a brief is
+  written, and never reserves a number for far-future work. Next free: `007`. Only one
+  open migration branch at a time unless they are stacked.
 
 ## D19: SMS encoding and segment counting (DEFERRED)
 
@@ -422,14 +432,19 @@ If the service becomes a relay whose people or numbers live in another API:
 ## Planned order
 
 1. **Owner sign-off:** no decisions open (2026-12-04).
-2. **Can start now, in parallel (no shared files):**
+2. **Can start now, independent of each other (no shared files; run about 3 at a time):**
+   - `chore/remove-dead-code` (D04: delete `internal/error/`, `internal/json/` and the
+     `middleware.Error` prototype; the unused sentinels go in the D01 branches)
    - `refactor/d01-contact` (contact `repository.go`, `service.go`, `error.go`)
    - `refactor/d01-group` (group `repository.go`, `service.go`, `error.go`)
    - `fix/graceful-shutdown` (D13 HTTP part and D14 server settings: `cmd/main.go`,
      `cmd/api.go`)
    - `fix/db-pool-timeouts` (D15: `internal/repository/repository.go`)
 3. **After D01 for that domain:** `fix/<domain>-validation` (D05; un-skips
-   the whitespace tests).
+   the whitespace tests). **After those and `fix/graceful-shutdown`:** `feat/body-limit`
+   (D06 body limit: middleware, `cmd/api.go` and every `error.go`). The D06 recipient caps
+   ship with D07.
+   **Any time, as the next migration:** `fix/sender-delete-restrict` (D12).
 4. **SMS:** D11 config refactor → D10 gateway and dry-run → D07 design doc → D07 branches
    (D16 included; S06 first, for the UI).
 5. **Later, low priority:** D08 (then JWT if wanted), the D17 items, D19, D20.
