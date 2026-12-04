@@ -40,6 +40,7 @@ refer to.
 | D18 | Testing and migrations workflow | ACCEPTED |
 | D19 | SMS encoding and segment counting | DEFERRED |
 | D20 | Recipients from an external system | DEFERRED |
+| D21 | HTTP protocol conformance | ACCEPTED |
 
 ---
 
@@ -121,8 +122,8 @@ rewrite. Lint enforcement (depguard) is suggestion S04 and needs the owner.
 - Remove sentinels that are never returned: `ErrDatabaseTimeout` (contact, group) and
   `ErrContactNotUnique` / `ErrGroupNotUnique`, until a UNIQUE constraint exists. Nothing
   returns them today, so no client-visible behavior changes.
-- Context timeout or cancel maps to `ErrRequestTimeout` → 408 (status quo; see S11 for the
-  status-code question).
+- Context timeout or cancel maps to `ErrServiceUnavailable` → 503 (D21; was
+  `ErrRequestTimeout` → 408).
 
 ## D05: Input validation and sanitizing (ACCEPTED)
 
@@ -182,7 +183,7 @@ written and agreed before any D07 brief.
 - **Problem:** sends run in a fire-and-forget goroutine (`sms/service.go:208`), so they're
   lost on restart and `messages.status` is never updated.
 - **Outbox:** the send endpoint (`POST /send_message`, D16) validates, looks up the sender
-  first (404 if missing; today the FK fails first and returns 500), resolves and dedups
+  first (400 `sender not found` if missing, D21; today the FK fails first and returns 500), resolves and dedups
   recipients, writes the message and its recipient rows in one transaction, and returns
   202. Nothing is sent on the request path.
 - **Split interfaces (maintainability):** the sms repository is split into a
@@ -208,7 +209,8 @@ written and agreed before any D07 brief.
   `message_recipients(message_id)`.
 
 **D07a (ACCEPTED by the owner 2026-12-04, public API):** the 202 response gets a JSON body
-(message ID, `status_url` = `/messages/{id}`, recipient count, IDs that weren't found), and
+(`status: "pending"`, message ID, `status_url` = `/messages/{id}`, recipient count, IDs that
+weren't found; D21), and
 `GET /messages/{id}` returns status. Until D08, that endpoint isn't scoped per sender. The exact shapes go in the D07
 design doc.
 
@@ -224,7 +226,7 @@ this is low priority; details go in a short design note when it's scheduled.
   intended pattern for high-entropy tokens, so no `ConstantTimeCompare` is needed (this
   answers the reviewer checklist item).
 - A middleware resolves the token to the sender. Every route except `GET /status` needs
-  it; failures return a generic 401.
+  it; failures return a generic 401 with `WWW-Authenticate: Bearer` (D21).
 - The sender comes from auth, not from the request body, and data is scoped per sender
   (another sender's resource → 404). This removes `sender_id` from the send body (D16).
 - JWT: allowed, low priority (owner, 2026-12-04). If added, it sits on top of the hashed
@@ -440,6 +442,37 @@ If the service becomes a relay whose people or numbers live in another API:
   upstream errors and timeouts (502/503/504 sentinels; a decision on partial results);
   and what `/contacts` and `/groups` mean when people live elsewhere.
 
+## D21: HTTP protocol conformance (ACCEPTED)
+
+Decided by the owner 2026-12-04, after checking the API against RFC 9110.
+
+1. **201 has a `Location` header.** `POST /contacts` and `POST /groups` set
+   `Location: /contacts/{id}` / `/groups/{id}`. Without it, the created resource is "the
+   target URI" (§15.3.2). The body (the bare UUID string) is unchanged.
+2. **Our own timeouts are 503, not 408.** 408 means "the server did not receive a complete
+   request message" in time, and clients "MAY repeat that request" (§15.5.9). For the send
+   endpoint, that risks a double send. `context.DeadlineExceeded` / `Canceled` map to a
+   new `ErrServiceUnavailable` ("service temporarily unavailable") → 503 (§15.6.4), which
+   replaces `ErrRequestTimeout`. `Retry-After` is optional.
+3. **404 only for the target URL.** An ID in the path that doesn't exist → 404. An ID in
+   the *body* that doesn't exist (`sender_id` on `POST /groups` and the send endpoint) →
+   400 with its own sentinel message (e.g. `sender not found`), because 404 is about the
+   target resource (§15.5.5). The Swagger comments are fixed to match.
+4. **401 carries a challenge.** With D08, every 401 sends
+   `WWW-Authenticate: Bearer realm="aurelian"` (MUST, §15.5.2).
+5. **The router's own errors are JSON.** Unknown paths (404) and wrong methods (405) go
+   through a small wrapper in `cmd/api.go` and return the same `{status, message}` body.
+   405 keeps its `Allow` header. Today Go's `ServeMux` answers both in `text/plain`
+   (verified). This finishes the old "no mixed text and json" note.
+6. **nginx errors are JSON too.** `error_page` for 429, 502, 503 and 504 returns the same
+   body shape, and 429 adds `Retry-After`. Infra change, its own branch.
+7. **The 202 body states the status:** `"status": "pending"` next to `message_id` and
+   `status_url` (D07a), as §15.3.3 asks ("describe the request's current status").
+
+Already conformant, no change: 202 for async send (D07a), 204 without a body, 404 instead
+of 403 for other senders' resources (§15.5.4, D08), `Allow` on 405, `application/json`
+without a charset, 413 (D06), RFC 3339 timestamps.
+
 ---
 
 ## Planned order
@@ -457,6 +490,10 @@ If the service becomes a relay whose people or numbers live in another API:
    the whitespace tests). **After those and `fix/graceful-shutdown`:** `feat/body-limit`
    (D06 body limit: middleware, `cmd/api.go` and every `error.go`). The D06 recipient caps
    ship with D07.
+   **After the D01 and D05 branches:** `fix/http-conformance` (D21 items 1–3: contact and
+   group `handlers.go` and `error.go`; the sms side ships with D07). The router JSON wrapper
+   (D21 item 5) goes in after `feat/body-limit`, because both touch `cmd/api.go`.
+   **Any time:** `chore/nginx-json-errors` (D21 item 6, nginx only).
    **Any time, as the next migration:** `fix/sender-delete-restrict` (D12).
 4. **SMS:** D11 config refactor → D10 gateway and dry-run → D07 design doc → D07 branches
    (D16 included; S06 first, for the UI).

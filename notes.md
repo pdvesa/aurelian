@@ -26,10 +26,11 @@ Design decisions live in [`docs/decisions.md`](docs/decisions.md) (D01–D18, re
   (`t.Skip("BUG: whitespace-only ...")`) in `TestContactTrimmingAndBoundaries` and
   `TestGroupTrimmingAndBoundaries`; un-skip them with the fix.
 
-- **`POST /send_sms` with an unknown `sender_id` returns 500, not 404** (`internal/sms/service.go:181`
+- **`POST /send_sms` with an unknown `sender_id` returns 500, not the documented 404** (`internal/sms/service.go:181`
   vs `:199`): `createMessage` runs before `getSenderNumber`, so the FK on `messages.sender_id`
   fails first (pg 23503). `handleRepoError` passes it through and the result is a 500. The
-  documented 404 is unreachable. Fixed by D07 (sender lookup first).
+  documented 404 is unreachable. Fixed by D07 (sender lookup first), and per D21 the
+  status becomes 400 (an ID in the body, not the target URL).
 
 - **Gateway ignores timeout and response status** (`internal/sms/gateway.go:63,71,77-79`):
   `http.NewRequest` without the context, so the 30 s `gatewayCtx` is never applied, and
@@ -48,8 +49,8 @@ Design decisions live in [`docs/decisions.md`](docs/decisions.md) (D01–D18, re
   empty groups go unnoticed. Low impact (log only). Goes away with the D07 rewrite.
 
 - **`CreateGroup` Swagger says 404 for an unknown sender, code returns 400**
-  (`internal/group/handlers.go:44` vs `internal/group/service.go:64`). Doc nit. Fix the
-  comment with D01-group.
+  (`internal/group/handlers.go:44` vs `internal/group/service.go:64`). Doc nit. The code is
+  right per D21 (400 for an ID in the body); fix the comment in `fix/http-conformance`.
 
 ---
 
@@ -139,6 +140,8 @@ What needs to be added:
 **Join table operation naming** — `// join table operations + naming` comment on the service interface in `internal/group/service.go` signals that `addContact` / `removeContact` / `listContact` living on the group service is a naming/ownership question. These could arguably live on a dedicated membership service or be named `AddMember` / `RemoveMember` to make the group ownership more explicit. → **D17**: rename rejected (churn, no behavior change).
 
 ### Response Consistency
+
+**Decided: D07a + D21.** The 202 gets a JSON body; the router's own 404/405 and nginx's error pages become JSON too (D21 items 5 and 6). The text below is the original analysis.
 
 All handlers that return data already use `Content-Type: application/json` + `json.Encode`. The 204 responses (delete contact, delete group, add/remove membership) correctly have no body — that's per spec. Two cases are inconsistent:
 
@@ -269,6 +272,7 @@ The send flow is: parse request → split into contactIDs/groupIDs → fetch pho
 - [S11] 408 for server-side timeouts (API; impact: low; effort: S)
   Why: `ErrRequestTimeout` → 408 (`internal/*/error.go`) is also returned when the *DB* is slow; 408 means "the client was too slow to send the request" and some clients retry it automatically.
   Proposal: 503 (or 504) for `context.DeadlineExceeded` from the DB; keep `context.Canceled` (client gone) as is. Public API change → owner.
+  Status: adopted into D21 (2026-12-04): both map to 503 `ErrServiceUnavailable`.
 - [S12] List endpoints are unbounded (performance/DoS; impact: med; effort: M)
   Why: `GET /contacts` and `GET /groups` return every row (`internal/contact/repository.go:78`, `internal/group/repository.go:87`).
   Proposal: `?limit=&offset=` (or cursor) with a hard max of 500; schedule after D08 so lists are per sender (D17).
