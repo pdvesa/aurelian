@@ -94,9 +94,11 @@ docs/providers/      per-provider API facts (send, webhook, auth, config), lead-
   `fmt.Sprintf` or string concatenation from variables.** Values always go in as
   placeholders. Lists use `= ANY($1)` with a slice. Identifiers (sort column, direction)
   come from a hard-coded switch. Use pgx batch for bulk work (see `sms/repository.go`).
-- **Migrations:** never edit an existing migration. Add a new up/down pair with the
-  number given in your brief (parallel branches must not collide), and make the down
-  migration reverse the up migration exactly.
+- **Migrations:** never edit an existing migration. Add a new up/down pair with the number
+  given in your brief, and make the down migration reverse the up migration exactly.
+  Numbers follow merge order (D18), because golang-migrate can't apply a lower number
+  after a higher one. Never pick or change a number yourself; if `main` already has a
+  migration with your number, stop and ask the lead.
 - **Swagger:** every handler has a godoc/swag comment block (`@Summary`, `@Param`,
   `@Success`, `@Failure`, `@Router`). New or changed handlers must have it up to date.
 - **Tests:** new tests for a feature are written by `test-engineer` after the
