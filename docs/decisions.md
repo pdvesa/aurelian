@@ -85,8 +85,11 @@ rewrite. Lint enforcement (depguard) is suggestion S04 and needs the owner.
 ## D03: Layering, interfaces and repository types (ACCEPTED)
 
 - handler → service → repository inside one package. Interfaces are unexported and
-  defined on the consumer side. Constructors panic on nil dependencies. (`sms.NewService`
-  checks only the logger today; this is fixed in the D07 rewrite.)
+  defined on the consumer side. Constructors panic on nil dependencies at wiring time, so
+  nothing nil reaches request time or a goroutine. Missing today: `sms.NewService` (checks
+  only the logger), `NewGenericGateway`/`NewRouterGateway`, `middleware.Log` and
+  `repository.NewPGXPool` (a nil logger panics only when the DB is down). Fixed in the
+  D07/D10 rewrite and the next branch that touches each file.
 - Handlers decode the body, parse path IDs with `uuid.Parse`, call the service and encode
   the result. Business rules (trimming, validation, dedup, fan-out caps) live in the service.
 - Repository interfaces that take the service's request types (`CreateContactRequest`,
@@ -203,7 +206,12 @@ written and agreed before any D07 brief.
 - **Testability:** a single-pass `processBatch(ctx) (int, error)` and an injected clock;
   no sleeps in tests.
 - **Lifecycle:** the worker stops claiming new rows on shutdown and lets in-flight sends
-  finish (D13).
+  finish (D13). Every background goroutine has a `recover` that logs the panic and marks
+  that recipient failed, because a panic outside the request goroutine kills the whole
+  process (Known Bug).
+- **Cutover:** rows left `pending` by the old goroutine (crash, restart, failed status
+  update) must not be sent when the worker starts. The D07 migration marks them `failed`
+  with `legacy: not sent by worker`.
 - **Schema:** one migration (number assigned when scheduled, D18): a `sending` status,
   attempt and claim columns, a due-rows index and an index on
   `message_recipients(message_id)`.

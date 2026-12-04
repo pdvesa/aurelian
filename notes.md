@@ -8,6 +8,15 @@ Design decisions live in [`docs/decisions.md`](docs/decisions.md) (D01–D18, re
 
 ## Known Bugs
 
+- **A panic in the send goroutine kills the whole server** (`internal/sms/service.go:208-251`):
+  `net/http` recovers panics only in the request goroutine, not in goroutines it starts.
+  Verified 2026-12-04 in a scratch test: `sms.NewService(nil, repo, log)` is accepted (only the
+  logger is checked), `sendSMS` returns nil (the client gets 202), and the goroutine then
+  dereferences the nil gateway, so the process exits. Any panic there does the same:
+  `NewGenericGateway(cfg, nil)` has no nil check and calls `s.log.Debug`. Today's wiring passes
+  real values, so it's latent, but one bad edit takes the API down. Fixed by D03 (nil checks
+  everywhere) and D07 (supervised worker with `recover`).
+
 - **DB pool has no query timeout** (`internal/repository/repository.go:33`):
   `pgxpool.New` is called with `context.Background()` and no timeout. If the DB becomes slow,
   client connections will eventually be killed by the HTTP server timeout but the DB queries keep running.
