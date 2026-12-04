@@ -24,10 +24,10 @@ refer to.
 | D02 | Domain packages are independent | ACCEPTED (in effect) |
 | D03 | Layering, interfaces and repository types | ACCEPTED |
 | D04 | Error handling and error responses | ACCEPTED |
-| D05 | Input validation | ACCEPTED, D05a OPEN |
+| D05 | Input validation and sanitizing | ACCEPTED |
 | D06 | Request size and fan-out limits | OPEN |
-| D07 | Persistent SMS outbox and worker | ACCEPTED, D07a OPEN |
-| D08 | Authentication and resource ownership | OPEN |
+| D07 | Persistent SMS outbox and worker | ACCEPTED (summary; design doc pending), D07a OPEN |
+| D08 | Authentication and resource ownership | ACCEPTED (direction) |
 | D09 | Test console UI | ACCEPTED (in effect) |
 | D10 | SMS gateway interface and providers | ACCEPTED |
 | D11 | Configuration | ACCEPTED |
@@ -122,44 +122,39 @@ rewrite. Lint enforcement (depguard) is suggestion S04 and needs the owner.
 - Context timeout or cancel maps to `ErrRequestTimeout` → 408 (status quo; see S11 for the
   status-code question).
 
-## D05: Input validation (ACCEPTED; D05a OPEN)
+## D05: Input validation and sanitizing (ACCEPTED)
 
-**Context.** Handlers check `== ""` before the service trims, so whitespace-only values
-are stored as empty strings (Known Bug; 6 skipped tests). Lengths are counted in bytes,
-while `VARCHAR(n)` counts characters (S05). `message` isn't validated at all, so an empty
-message is "sent" and an oversized one hits a DB error, which returns 500.
+The owner delegated input rules to the lead (2026-12-04).
 
-**Decision.**
-- Each request type gets a `validate() error` method in `service.go`. It trims the
-  string fields in place, then checks them and returns a wrapped `ErrInvalidRequest`. The
-  service calls it first. The handler's ad-hoc checks move into it.
-- Lengths are counted with `utf8.RuneCountInString`: name ≤ 255, number ≤ 30,
-  message ≤ 1028 (from the migrations). Empty after trimming means invalid.
-- `message` is **not** trimmed (whitespace may be intentional). It is rejected only when
-  `strings.TrimSpace(message) == ""`.
-- `CreateGroupRequest.SenderID == uuid.Nil` → invalid (moved from the handler; it goes
-  away with D08).
-- No validation library (REJECTED: stdlib checks are enough here).
+**Where.** Each request type gets a `validate() error` method in `service.go`. It normalizes
+the fields in place, checks them, and returns a wrapped `ErrInvalidRequest` (400). The
+service calls it first; the handler only decodes the body and parses path IDs. The
+whitespace bug came from splitting this work: handlers check, the service trims, in the
+wrong order. Keeping both in the service makes it one step, in the right order, for every
+caller (including non-HTTP ones), and it can be unit-tested without HTTP.
 
-**Why the service, not the handler.** Trimming has been in the service since #1, and the
-checks have been in the handler since #1. The bug is the split, not either layer:
-trimming and checking must happen in one place, trimming first. We pick the service
-because (1) "a name is never empty" is a business rule (D03), so every caller gets it,
-including future non-HTTP callers (the D08 token CLI, the D07 worker); (2) it can be
-unit-tested with a stub repository without HTTP; (3) it's the smaller move, since only
-the checks change layers. A DB `CHECK (btrim(name) <> '')` backstop was considered and
-not adopted for now: it would need a 23514 mapping (D01) for a case the service already
-rejects.
+**Rules.**
+- JSON: `DisallowUnknownFields`, and trailing data after the object is rejected (400
+  `ErrInvalidJSON`).
+- Names (contact, group): trim; not empty; ≤ 255 characters (`utf8.RuneCountInString`); no
+  control characters (`unicode.IsControl`).
+- Phone numbers: remove spaces, `-`, `.`, `(`, `)`; a leading `00` becomes `+`. The result
+  must be E.164 (`+`, then 2–15 digits, first digit 1–9) and is stored normalized. Numbers
+  in national format (`040…`) are rejected, since there's no default country.
+- `message`: not trimmed; not whitespace-only; ≤ 1028 characters; control characters
+  allowed only for `\n`, `\r` and `\t` (a NUL byte would otherwise reach Postgres and
+  fail with 500).
+- IDs: `uuid.Parse` for path params (as now); `uuid.Nil` in a body counts as invalid.
+- Existing rows aren't rewritten. A stored number that isn't E.164 fails at send time as a
+  permanent per-recipient error (D07).
+- No validation library: stdlib is enough.
 
-Fix-branch test cases besides un-skipping the 6 existing ones: a value padded with spaces
-that is exactly at the limit after trimming → 201 (today 400, because the length is
-checked before trimming); 255 multi-byte characters → 201 (S05); tab/newline-only → 400.
-
-**D05a (OPEN, changes accepted input):** phone numbers must be E.164: `+`, then 1–15
-digits, first digit 1–9. Twilio needs E.164, and D06 country allowlists depend on it.
-Today any string of up to 30 characters is accepted, and existing rows may not match.
-Owner to decide: (1) yes or no; (2) normalize input such as `+358 40 123 4567` by
-stripping spaces and dashes, or reject it.
+Tests in the fix branch, besides un-skipping the 6 existing ones: padded value that fits
+after trimming → 201; 255 multi-byte characters → 201; tab/newline-only → 400; number
+normalization (`+358 40-123 4567` → `+358401234567`, `00358…` → `+358…`); NUL in a
+message → 400. The existing test "name and number at
+exactly max length return 201" sends 30 digits without `+`, which becomes invalid. The fix
+branch changes it to the E.164 limit (`+` and 15 digits → 201; 16 digits → 400).
 
 ## D06: Request size and fan-out limits (OPEN, security and new status code)
 
@@ -170,109 +165,51 @@ Proposal:
 - `POST /send_sms`: at most **100** IDs in the request, and at most **1000** unique
   recipients after group expansion and dedup. Beyond that, 400 with
   `ErrTooManyRecipients` ("too many recipients"). Nothing is stored.
-- JSON decoding uses `DisallowUnknownFields` (an unknown field returns 400). This breaks
-  clients that send extra fields, which is acceptable pre-production.
 - Destination allowlist: `SMS_ALLOWED_PREFIXES` (comma-separated, e.g. `+358`) checked
-  before anything is stored. This needs D05a.
+  before anything is stored. It relies on the E.164 numbers from D05.
 
 Owner to confirm the numbers, and whether the allowlist is wanted now.
 
-## D07: Persistent SMS outbox and worker (ACCEPTED; D07a OPEN)
+## D07: Persistent SMS outbox and worker (ACCEPTED as direction; D07a OPEN)
 
-**Context.** `sms/service.go:208` sends from a fire-and-forget goroutine: sends are lost
-on restart, `messages.status` is never updated, and shutdown can't wait. The gateway
-ignores the context and status code (`gateway.go:63,71,77`). The sender is looked up
-*after* the message insert (`service.go:181` vs `:199`), so an unknown `sender_id` hits the
-FK and returns 500 instead of 404.
+Summary only. A separate implementation design (`docs/design/d07-sms-outbox.md`) is
+written and agreed before any D07 brief.
 
-**Delivery semantics.** At-most-once per recipient when the outcome is ambiguous. A paid
-SMS is resent only when the gateway reports that the provider definitely did not accept it.
+- **Problem:** sends run in a fire-and-forget goroutine (`sms/service.go:208`), so they're
+  lost on restart and `messages.status` is never updated.
+- **Outbox:** `POST /send_sms` validates, resolves and dedups recipients, writes the message
+  and its recipient rows in one transaction, and returns 202. Nothing is sent on the
+  request path.
+- **Worker:** a background loop claims due rows atomically (`FOR UPDATE SKIP LOCKED`,
+  which makes several instances safe), sends them with bounded concurrency, and records
+  the result per recipient. It then rolls the result up into `messages.status`.
+- **Delivery semantics:** at-most-once when the outcome is ambiguous. Retries with backoff
+  only when the gateway says the provider definitely didn't accept the message (D10).
+  Stale claims are marked failed, not resent.
+- **Testability:** a single-pass `processBatch(ctx) (int, error)` and an injected clock;
+  no sleeps in tests.
+- **Lifecycle:** the worker stops claiming new rows on shutdown and lets in-flight sends
+  finish (D13).
+- **Schema:** migration `007` is reserved (a `sending` status, attempt/claim columns,
+  indexes).
 
-**Request path (`POST /send_sms`).** validate (D05) → look up sender (404 if missing) →
-resolve contacts and groups → `deduplicateByPhone` → insert the message row and all
-recipient rows in **one transaction** → 202. No goroutine.
+**D07a (OPEN, public API):** a JSON body for the 202 response (message ID, recipient count,
+IDs that weren't found) and `GET /messages/{id}` for status. Until the owner signs off, 202
+stays body-less.
 
-**Migration `007_sms_outbox`** (number reserved):
-- `ALTER TYPE recipient_status_enum ADD VALUE 'sending'` (the new value isn't used in the
-  same file).
-- `message_recipients`: `attempts INT NOT NULL DEFAULT 0`,
-  `next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `claimed_at TIMESTAMPTZ NULL`.
-- Indexes: partial index on `(next_attempt_at) WHERE status = 'pending'`; index on
-  `(message_id)`.
-- The down migration must reverse this exactly. Postgres can't drop an enum value, so the
-  down migration sets `sending` rows back to `pending`, recreates the enum without
-  `sending` and swaps the column type. The brief will contain the exact SQL.
+## D08: Authentication and resource ownership (ACCEPTED as direction)
 
-**Worker (`internal/sms/worker.go`).**
-- Test seams, required: `processBatch(ctx) (int, error)` does one pass (claim, send,
-  record) and returns the number of rows processed. `recoverStale(ctx) (int, error)` is a
-  single pass. The clock is injected as `now func() time.Time` and passed into SQL as a
-  parameter. SQL `NOW()` isn't used in worker queries.
-- `run(ctx)` loops over `processBatch`. When a pass processes 0 rows it waits the poll
-  interval (`select` on a timer and `ctx.Done()`). It calls `recoverStale` at start and
-  every 30 polls.
-- Claim is one atomic statement: `UPDATE ... SET status='sending', claimed_at=$now,
-  attempts=attempts+1 WHERE id IN (SELECT id ... WHERE status='pending' AND
-  next_attempt_at <= $now ORDER BY next_attempt_at LIMIT $n FOR UPDATE SKIP LOCKED)
-  RETURNING ...`. It also returns the message body and the sender's number (join or CTE).
-  `SKIP LOCKED` makes several API instances safe.
-- Outcomes:
-  - success → `sent`, `sent_at`, `provider_name`, `provider_message_id`.
-  - `errGatewayRetryable` (D10) and `attempts < max` → back to `pending`,
-    `next_attempt_at = now + 30s·2^(attempts-1)` capped at 15 min, `claimed_at = NULL`.
-  - `errGatewayPermanent`, `errGatewayUnknown`, or attempts exhausted → `failed`.
-  - `error_message` holds a short reason (sentinel text and HTTP status), never the
-    phone number or the provider's response body.
-- Stale claims (`sending` with `claimed_at < now - claimTTL`) → `failed` with
-  `outcome unknown: claim expired`. They are not retried (at-most-once).
-- Message aggregate: once no recipient of a message is `pending` or `sending`, set
-  `messages.status` to `failed` if all recipients failed, else `sent`. One UPDATE per
-  affected message. No enum change.
-- Concurrency: a semaphore with `SMS_WORKER_CONCURRENCY` in-flight sends.
-- Timeouts: each DB call gets its own `context.WithTimeout` (5 s), and each gateway call is
-  bounded by the HTTP client timeout (D10). An in-flight send runs on
-  `context.WithoutCancel(ctx)` plus that timeout, so shutdown never abandons a claimed
-  row mid-call (D13).
-- Config (D11): `SMS_WORKER_CONCURRENCY=10`, `SMS_WORKER_BATCH=50`,
-  `SMS_WORKER_POLL=1s`, `SMS_MAX_ATTEMPTS=5`, `SMS_CLAIM_TTL=2m`.
+The owner approved the direction (2026-12-04). It started as the owner's local tool, so
+this is low priority; details go in a short design note when it's scheduled.
 
-**Slices** (sequential, all go to `reviewer`): (1) D10 gateway interface and dry-run
-gateway; (2) migration 007; (3) repository: transactional create, claim, record,
-aggregate and stale SQL; (4) worker and wiring in `main` with shutdown (needs D13);
-(5) switch the send path over and delete the goroutine.
-
-**D07a (OPEN, public API).** The 202 response gets a JSON body:
-`{"message_id": "<uuid>", "recipients": <n>, "not_found": {"contact_ids": [...],
-"group_ids": [...]}}`. A new endpoint `GET /messages/{id}` returns the message status and
-per-recipient `contact_id`, `status`, `sent_at` and `error_message` (no phone numbers).
-Until the owner signs off, 202 stays body-less and there is no status endpoint.
-
-## D08: Authentication and resource ownership (OPEN, security and breaking API)
-
-Proposal:
-- Opaque per-sender API tokens: `Authorization: Bearer <token>`. 32 bytes from
-  `crypto/rand`, base64url without padding, shown once. `senders.secret_hash` stores the
-  SHA-256 hex, with a new unique index. Lookup is `WHERE secret_hash = $1` on the hash of
-  the presented token; for high-entropy tokens this is the standard and timing-safe pattern.
-- `middleware.Auth` puts the sender ID in the request context. Every route except
-  `GET /status` sits behind it. Any failure returns a generic 401 `unauthorized`.
-- `sender_id` is **removed from request bodies** (`POST /send_sms`, `POST /groups`) and
-  taken from the auth context. This is breaking; ship it together with D16 so clients break
-  only once.
-- Ownership: `contacts` gets `sender_id UUID NOT NULL` with an FK (new migration;
-  existing rows are backfilled to the seed sender `1111…`). Every query filters by
-  `sender_id`. Another sender's resource returns 404. A group and a contact can be linked
-  only if they belong to the same sender.
-- Token issuance: a CLI flag `-issue-token <sender-uuid>` on the API binary stores a new
-  hash, prints the token once to stdout and exits. No admin HTTP endpoint for now. The
-  seed sender's placeholder hash never matches anything.
-- JWT: REJECTED. A revocable token needs a DB lookup anyway, and expiry and rotation add
-  complexity for no gain. The `JWTSecret` / `AuthConfig` stubs in `config.go` are deleted.
-- The `from` number always comes from `senders.phonenumber` (already true).
-- The UI console (D09) gets a token field.
-
-Owner to approve: the token scheme, removing `sender_id` from bodies, the
-`contacts.sender_id` backfill, and token issuance by CLI flag.
+- Per-sender API token, sent as `Authorization: Bearer <token>`. The token is random
+  (`crypto/rand`). Only its SHA-256 hash is stored, in `senders.secret_hash`, so the
+  secret itself is never stored. Tokens are issued from the CLI, not over HTTP.
+- A middleware resolves the token to the sender. Every route except `GET /status` needs
+  it; failures return a generic 401.
+- The sender comes from auth, not from the request body, and data is scoped per sender
+  (another sender's resource → 404). This changes the API, so it ships together with D16.
+- JWT: rejected (revocation needs a DB lookup anyway). The config stubs get deleted.
 
 ## D09: Test console UI (ACCEPTED, in effect)
 
@@ -315,17 +252,26 @@ Owner to approve: the token scheme, removing `sender_id` from bodies, the
 
 ## D11: Configuration (ACCEPTED)
 
-- `getEnvInt` returns `(int, error)`. `NewConfig` collects every problem with
-  `errors.Join` and reports them all at once.
-- Existing keys keep their format (`HTTP_TIMEOUT` stays an integer number of seconds).
-  New duration keys use Go duration strings (`1s`, `2m`), parsed with `time.ParseDuration`.
-- **Secrets have no defaults.** `DB_PASS` is required. Provider credentials (`TWILIO_*`)
-  are required only when that provider is selected. The `GATEWAY_*` keys and
-  `GatewayConfig` go away with the generic gateway (D10), and `.env_example` is updated in
-  the same branch.
-- Structure: `HTTPConfig`, `DBConfig`, `SMSConfig` (provider and worker settings, D07),
-  and one struct per provider. Secrets use `config.Secret`.
-- Defaults are logged at Info only for non-secret keys (as now).
+**Loading.**
+- `getEnvInt` / `getEnvDuration` return `(value, error)`. `NewConfig` collects every
+  problem with `errors.Join` and reports them all at startup, each with its key name.
+- Existing keys keep their format (`HTTP_TIMEOUT` is in seconds). New duration keys use Go
+  duration strings (`1s`, `2m`).
+- Defaults exist only for non-secret keys and are logged at Info. Secrets have no defaults
+  and are never logged, not even in parse errors. They use `config.Secret`.
+- Structs: `HTTPConfig`, `DBConfig`, `SMSConfig` (provider and worker settings), and one
+  struct per provider. `GATEWAY_*` and `GatewayConfig` go away with the generic gateway
+  (D10). `.env_example` is updated in the same branch.
+
+**Validation** (`validate()` is a pure function, unit-tested table-driven):
+- Ports (`HTTP_PORT`, `DB_PORT`): 1–65535. Today 0 is accepted.
+- `HTTP_ADDRESS`, `DB_HOST`: not empty and a bare host or IP (no scheme, no port).
+- `HTTP_TIMEOUT` > 0. Over 5 min only gets a warning (as now).
+- `DB_USER`, `DB_NAME`, `DB_PASS`: required and not empty. `DB_NAME` isn't checked today.
+- `SMS_PROVIDER`: one of the known names (D10). Unknown → startup fails. Only the
+  selected provider's credentials are required; its base URL must parse and use `https`.
+- Worker numbers (D07): > 0 with sane upper bounds (concurrency ≤ 100, batch ≤ 1000).
+  Durations > 0. Claim TTL > gateway timeout.
 
 ## D12: Data retention and delete semantics (OPEN, data retention)
 
@@ -345,7 +291,7 @@ Proposal:
   in-flight requests) → cancel the worker context and wait for `worker.run` to return
   (at most 20 s) → `db.Close()`. `http.ErrServerClosed` is the normal exit (code 0).
 - The HTTP part can ship before D07. The current goroutine sends will still be lost on
-  shutdown until D07 slice 5; that is accepted.
+  shutdown until the D07 worker replaces them; that is accepted.
 - docker-compose `stop_grace_period: 40s` for `api` (separate infra change, needs the
   brief to allow it).
 
@@ -412,14 +358,14 @@ together with D08 (which removes `sender_id`), so clients break once. Recommende
 
 ## Planned order
 
-1. **Owner sign-off round:** D05a, D06, D07a, D08, D12, D16.
+1. **Owner sign-off round:** D06, D07a, D12, D16.
 2. **Can start now, in parallel (no shared files):**
    - `refactor/d01-contact` (contact `repository.go`, `service.go`, `error.go`)
    - `refactor/d01-group` (group `repository.go`, `service.go`, `error.go`)
    - `fix/graceful-shutdown` (D13 HTTP part and D14 server settings: `cmd/main.go`,
      `cmd/api.go`)
    - `fix/db-pool-timeouts` (D15: `internal/repository/repository.go`)
-3. **After D01 for that domain:** `fix/<domain>-validation` (D05 without D05a; un-skips
+3. **After D01 for that domain:** `fix/<domain>-validation` (D05; un-skips
    the whitespace tests).
-4. **SMS:** D11 config refactor → D10 gateway and dry-run → D07 slices 2–5.
+4. **SMS:** D11 config refactor → D10 gateway and dry-run → D07 design doc → D07 branches.
 5. **After sign-off:** D08 + D16 as one breaking-change track, then the D17 items.
