@@ -229,6 +229,8 @@ this is low priority; details go in a short design note when it's scheduled.
   it; failures return a generic 401 with `WWW-Authenticate: Bearer` (D21).
 - The sender comes from auth, not from the request body, and data is scoped per sender
   (another sender's resource → 404). This removes `sender_id` from the send body (D16).
+  Gap to close first: `contacts` has no `sender_id` today (`contact_groups` does), so
+  contacts belong to nobody, and a group can hold any contact.
 - JWT: allowed, low priority (owner, 2026-12-04). If added, it sits on top of the hashed
   sender secret as short-lived session tokens; the `JWTSecret` config stub stays until then.
 
@@ -285,7 +287,8 @@ this is low priority; details go in a short design note when it's scheduled.
   and are never logged, not even in parse errors. They use `config.Secret`.
 - Structs: `HTTPConfig`, `DBConfig`, `SMSConfig` (provider and worker settings), and one
   struct per provider. `GATEWAY_*` and `GatewayConfig` go away with the generic gateway
-  (D10). `.env_example` is updated in the same branch.
+  (D10). `.env_example` and the `api` environment in `docker-compose.yml` (today only
+  `DB_*`, `HTTP_ADDRESS`, `HTTP_PORT`) are updated in the same branch.
 
 **Validation** (`validate()` is a pure function, unit-tested table-driven):
 - Ports (`HTTP_PORT`, `DB_PORT`): 1–65535. Today 0 is accepted.

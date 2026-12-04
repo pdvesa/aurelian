@@ -48,6 +48,11 @@ Design decisions live in [`docs/decisions.md`](docs/decisions.md) (D01–D18, re
   checks group IDs against a set of *contact* IDs, so every group is logged as not found and
   empty groups go unnoticed. Low impact (log only). Goes away with the D07 rewrite.
 
+- **`message_recipients.group_id` stores the zero UUID, not NULL** (`internal/sms/repository.go:218`):
+  `createRecipients` passes `uuid.Nil`, which pgx writes as `00000000-…`. Every row looks as
+  if it came from a group with the all-zero ID. Low impact (nothing reads it). The D07
+  rewrite stores NULL, or drops the column if group tracking stays unused.
+
 - **`CreateGroup` Swagger says 404 for an unknown sender, code returns 400**
   (`internal/group/handlers.go:44` vs `internal/group/service.go:64`). Doc nit. The code is
   right per D21 (400 for an ID in the body); fix the comment in `fix/http-conformance`.
@@ -285,3 +290,18 @@ The send flow is: parse request → split into contactIDs/groupIDs → fetch pho
 - [S15] `query :=` instead of `const query` (style; impact: low; effort: S)
   Why: `internal/contact/repository.go:183`, `internal/group/repository.go:191,213,234` deviate from the house rule.
   Proposal: make them `const`; fold into the D01 branches for those files rather than a separate change.
+- [S16] `make full-up` drops the whole database (dev workflow; impact: med; effort: S)
+  Why: `Makefile` `full-up` runs `migrate ... down` and then `up`. migrate asks for confirmation, but answering `y` drops every table and all local data each time the full stack starts.
+  Proposal: drop the `down` line (migrations are idempotent with `up`). Keep destructive resets in `db-reset`/`nuke` only. Owner's call.
+- [S17] Request log has no status code or request ID (observability; impact: med; effort: S)
+  Why: `middleware.Log` (`internal/middleware/middleware.go:21-25`) logs method, path and duration only; the `// catch http status` comment (`:33`) shows the intent. Failed requests can't be found or correlated in logs.
+  Proposal: wrap the `ResponseWriter` to capture the status, add an `X-Request-ID` (generated with `uuid.New` if absent) to the log line and the response. Pairs with D21 item 5 (same wrapper idea).
+- [S18] Seed sender lives in a schema migration (DB; impact: low; effort: S)
+  Why: `migrations/001_create_sender.up.sql:9-17` inserts the `1111…` "Default" sender with a placeholder hash and a fixed phone number, so every environment gets it, and tests depend on it (`defaultSenderID`).
+  Proposal: fine for the local tool. Before any shared or production use, move it to a dev/test seed step and keep migrations schema-only.
+- [S19] `.gitignore` only ignores `.env` (repo hygiene; impact: med; effort: S)
+  Why: untracked in the working copy: `.claude/` (including agent `worktrees/`, which are nested checkouts), `docs/docs.go` + swagger output, `aurelian-agent-setup.zip`, backup files. One `git add -A` would commit them.
+  Proposal: ignore `.claude/worktrees/`, `.claude/settings.local.json`, `*.zip`, coverage files, and the swagger output (pending S07). Decide whether `.claude/agents/` should be tracked. Owner's call.
+- [S20] Small consistency nits (schema/docs; impact: low; effort: S)
+  Why: `contact_group_members.created_at` is `TIMESTAMP` (no time zone), unlike every other table (`migrations/004_...up.sql:4`). Swagger has `@host localhost:8080` and `@BasePath /` (`cmd/main.go:7-8`), but behind nginx the API lives under `/api`.
+  Proposal: fix the column in a later migration (with D12 or S08); set `@BasePath` when the swagger tooling is settled (S07).
