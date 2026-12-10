@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 )
@@ -37,6 +39,39 @@ type UpdateGroupRequest struct {
 	Name string `json:"name"`
 }
 
+// validateName trims the name in place, then checks it.
+func validateName(name *string) error {
+	*name = strings.TrimSpace(*name)
+	if *name == "" {
+		return fmt.Errorf("%w: name: empty", ErrInvalidRequest)
+	}
+	if utf8.RuneCountInString(*name) > MaxUsernameLength {
+		return fmt.Errorf("%w: name: too long", ErrInvalidRequest)
+	}
+	for _, c := range *name {
+		if unicode.IsControl(c) {
+			return fmt.Errorf("%w: name: control character", ErrInvalidRequest)
+		}
+	}
+	return nil
+}
+
+// validate normalizes the request, then checks it.
+func (r *CreateGroupRequest) validate() error {
+	if err := validateName(&r.Name); err != nil {
+		return err
+	}
+	if r.SenderID == uuid.Nil {
+		return fmt.Errorf("%w: sender_id: missing", ErrInvalidRequest)
+	}
+	return nil
+}
+
+// validate normalizes the request, then checks it.
+func (r *UpdateGroupRequest) validate() error {
+	return validateName(&r.Name)
+}
+
 func NewService(r repository, l logging.Logger) service {
 	if r == nil || l == nil {
 		panic("no nils please")
@@ -50,11 +85,11 @@ func NewService(r repository, l logging.Logger) service {
 func (s *svc) createGroup(ctx context.Context, req CreateGroupRequest) (Group, error) {
 	s.log.Debug("create group request", "req", req)
 
-	// other input checks like mojis etc?
-	// could blacklist names but EH
-	req.Name = strings.TrimSpace(req.Name)
+	err := req.validate()
+	if err != nil {
+		return Group{}, err
+	}
 
-	// uuid gets checked at decoding
 	group, err := s.repo.createGroup(ctx, req)
 	if err != nil {
 		// sender key check
@@ -133,7 +168,10 @@ func (s *svc) deleteGroup(ctx context.Context, id uuid.UUID) error {
 func (s *svc) updateGroup(ctx context.Context, id uuid.UUID, req UpdateGroupRequest) (Group, error) {
 	s.log.Debug("update group request", "req", req)
 
-	req.Name = strings.TrimSpace(req.Name)
+	err := req.validate()
+	if err != nil {
+		return Group{}, err
+	}
 
 	group, err := s.repo.updateGroup(ctx, id, req)
 	if err != nil {

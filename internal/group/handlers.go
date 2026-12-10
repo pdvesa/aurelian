@@ -5,6 +5,7 @@ import (
 	"aurelian/internal/logging"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 
 	"github.com/google/uuid"
@@ -13,6 +14,21 @@ import (
 const (
 	MaxUsernameLength = 255 // from migrations
 )
+
+// decodeJSON decodes a single JSON value, rejecting unknown fields and trailing data.
+func decodeJSON(r *http.Request, v any) error {
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	err := dec.Decode(v)
+	if err != nil {
+		return err //nolint:wrapcheck // caller wraps with ErrInvalidJSON
+	}
+	err = dec.Decode(&struct{}{})
+	if !errors.Is(err, io.EOF) {
+		return errors.New("unexpected trailing data after JSON body")
+	}
+	return nil
+}
 
 type handler struct {
 	svc service
@@ -33,7 +49,7 @@ func NewHandler(s service, l logging.Logger) *handler {
 // CreateGroup godoc
 //
 //	@Summary		Create a group
-//	@Description	Creates a contact group owned by the given sender UUID. Returns the new group's UUID.
+//	@Description	Creates a contact group owned by the given sender UUID. Returns the new group's UUID. Names are trimmed.
 //	@Tags			groups
 //	@Accept			json
 //	@Produce		json
@@ -47,18 +63,9 @@ func (h *handler) CreateGroup(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
 	var req CreateGroupRequest
-	err := json.NewDecoder(r.Body).Decode(&req)
+	err := decodeJSON(r, &req)
 	if err != nil {
 		h.handleError(w, errors.Join(ErrInvalidJSON, err))
-		return
-	}
-
-	// very basic input checks, expand and move (or use lib)
-	// uuid package validates the sender_id field at decode time
-	if req.SenderID == uuid.Nil ||
-		req.Name == "" ||
-		len(req.Name) > MaxUsernameLength {
-		h.handleError(w, ErrInvalidRequest)
 		return
 	}
 
@@ -171,7 +178,7 @@ func (h *handler) DeleteGroup(w http.ResponseWriter, r *http.Request) {
 // UpdateGroup godoc
 //
 //	@Summary		Update a group
-//	@Description	Full replacement of the group name for the given group UUID.
+//	@Description	Full replacement of the group name for the given group UUID. Names are trimmed.
 //	@Tags			groups
 //	@Accept			json
 //	@Produce		json
@@ -192,15 +199,9 @@ func (h *handler) UpdateGroup(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req UpdateGroupRequest
-	err = json.NewDecoder(r.Body).Decode(&req)
+	err = decodeJSON(r, &req)
 	if err != nil {
 		h.handleError(w, errors.Join(ErrInvalidJSON, err))
-		return
-	}
-
-	if req.Name == "" ||
-		len(req.Name) > MaxUsernameLength {
-		h.handleError(w, ErrInvalidRequest)
 		return
 	}
 
