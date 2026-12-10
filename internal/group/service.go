@@ -39,39 +39,53 @@ type UpdateGroupRequest struct {
 	Name string `json:"name"`
 }
 
-// validateName trims the name in place, then checks it.
-func validateName(name *string) error {
-	*name = strings.TrimSpace(*name)
-	if *name == "" {
-		return fmt.Errorf("%w: name: empty", ErrInvalidRequest)
+// validate normalizes the request in place, then checks it (D05).
+func (r *CreateGroupRequest) validate() error {
+	name, err := validateName(r.Name)
+	if err != nil {
+		return err
 	}
-	if utf8.RuneCountInString(*name) > MaxUsernameLength {
-		return fmt.Errorf("%w: name: too long", ErrInvalidRequest)
+	if r.SenderID == uuid.Nil {
+		return fmt.Errorf("%w: sender_id: missing", ErrInvalidRequest)
 	}
-	visible := false
-	for _, c := range *name {
-		if unicode.IsControl(c) {
-			return fmt.Errorf("%w: name: control character", ErrInvalidRequest)
-		}
-		if isForbiddenNameRune(c) {
-			return fmt.Errorf("%w: name: forbidden character", ErrInvalidRequest)
-		}
-		if !unicode.IsSpace(c) && !unicode.Is(unicode.Cf, c) {
-			visible = true
-		}
-	}
-	if !visible {
-		return fmt.Errorf("%w: name: nothing visible", ErrInvalidRequest)
-	}
+	r.Name = name
 	return nil
 }
 
-// isForbiddenNameRune reports whether r is a control or invisible character
-// that is not allowed in a name.
+// validate normalizes the request in place, then checks it (D05).
+func (r *UpdateGroupRequest) validate() error {
+	name, err := validateName(r.Name)
+	if err != nil {
+		return err
+	}
+	r.Name = name
+	return nil
+}
+
+// validateName trims name, then checks it (D05). It returns the trimmed name.
+func validateName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	switch {
+	case name == "":
+		return "", fmt.Errorf("%w: name: empty", ErrInvalidRequest)
+	case utf8.RuneCountInString(name) > MaxUsernameLength:
+		return "", fmt.Errorf("%w: name: too long", ErrInvalidRequest)
+	case strings.ContainsFunc(name, unicode.IsControl):
+		return "", fmt.Errorf("%w: name: control character", ErrInvalidRequest)
+	case strings.ContainsFunc(name, isForbiddenNameRune):
+		return "", fmt.Errorf("%w: name: forbidden character", ErrInvalidRequest)
+	case !strings.ContainsFunc(name, isVisibleRune):
+		return "", fmt.Errorf("%w: name: nothing visible", ErrInvalidRequest)
+	}
+	return name, nil
+}
+
+// isForbiddenNameRune reports whether r is a line or paragraph separator, a bidi
+// override, embedding or isolate, or an invisible-spacing character. Control
+// characters are rejected separately. ZWNJ, ZWJ, LRM and RLM are allowed because
+// real names and emoji use them.
 func isForbiddenNameRune(r rune) bool {
 	switch {
-	case unicode.IsControl(r):
-		return true
 	case unicode.In(r, unicode.Zl, unicode.Zp):
 		return true
 	case r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069:
@@ -82,20 +96,9 @@ func isForbiddenNameRune(r rune) bool {
 	return false
 }
 
-// validate normalizes the request, then checks it.
-func (r *CreateGroupRequest) validate() error {
-	if err := validateName(&r.Name); err != nil {
-		return err
-	}
-	if r.SenderID == uuid.Nil {
-		return fmt.Errorf("%w: sender_id: missing", ErrInvalidRequest)
-	}
-	return nil
-}
-
-// validate normalizes the request, then checks it.
-func (r *UpdateGroupRequest) validate() error {
-	return validateName(&r.Name)
+// isVisibleRune reports whether r is neither whitespace nor a format (Cf) character.
+func isVisibleRune(r rune) bool {
+	return !unicode.IsSpace(r) && !unicode.Is(unicode.Cf, r)
 }
 
 func NewService(r repository, l logging.Logger) service {
