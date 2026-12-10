@@ -512,6 +512,8 @@ without a charset, 413 (D06), RFC 3339 timestamps.
    group `handlers.go` and `error.go`; the sms side ships with D07). The router JSON wrapper
    (D21 item 5) goes in after `feat/body-limit`, because both touch `cmd/api.go`.
    **Any time:** `chore/nginx-json-errors` (D21 item 6, nginx only).
+   **After `chore/remove-dead-code`:** `feat/log-status` (S17: request log records the
+   response status; `internal/middleware`).
    **Any time, as the next migration:** `fix/sender-delete-restrict` (D12).
 4. **SMS:** D11 config refactor → D10 gateway and dry-run → D07 design doc → D07 branches
    (D16 included; S06 first, for the UI).
