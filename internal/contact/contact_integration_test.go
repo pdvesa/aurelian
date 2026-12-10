@@ -885,6 +885,39 @@ func TestContactTrimmingAndBoundaries(t *testing.T) {
 		assertJSONContentType(t, response)
 	})
 
+	t.Run("create normalizes the number before storing it", func(t *testing.T) {
+		truncate(t)
+
+		response := sendJSON(t, http.MethodPost, testServer.URL+"/contacts", `{"name":"Norm","number":"+358 40-123 4567"}`)
+		defer response.Body.Close()
+
+		assertStatus(t, response, http.StatusCreated)
+		assertJSONContentType(t, response)
+
+		var createdID uuid.UUID
+		err := json.NewDecoder(response.Body).Decode(&createdID)
+		if err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+
+		got, err := http.Get(fmt.Sprintf("%s/contacts/%s", testServer.URL, createdID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer got.Body.Close()
+
+		assertStatus(t, got, http.StatusOK)
+
+		var stored contact.Contact
+		err = json.NewDecoder(got.Body).Decode(&stored)
+		if err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if stored.Number != "+358401234567" {
+			t.Errorf("stored number: got %q, want +358401234567", stored.Number)
+		}
+	})
+
 	whitespaceCases := []struct {
 		name string
 		body string
@@ -895,8 +928,6 @@ func TestContactTrimmingAndBoundaries(t *testing.T) {
 
 	for _, tc := range whitespaceCases {
 		t.Run("create with "+tc.name+" returns 400", func(t *testing.T) {
-			t.Skip("BUG: whitespace-only name/number passes validation and is stored empty")
-
 			response := sendJSON(t, http.MethodPost, testServer.URL+"/contacts", tc.body)
 			defer response.Body.Close()
 
@@ -904,8 +935,6 @@ func TestContactTrimmingAndBoundaries(t *testing.T) {
 		})
 
 		t.Run("update with "+tc.name+" returns 400", func(t *testing.T) {
-			t.Skip("BUG: whitespace-only name/number passes validation and is stored empty")
-
 			id := mustCreateContact(t, "Keisari", "+123456789")
 
 			response := sendJSON(t, http.MethodPut, fmt.Sprintf("%s/contacts/%s", testServer.URL, id), tc.body)
