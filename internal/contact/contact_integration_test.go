@@ -22,7 +22,7 @@ import (
 
 /*
 	random notes:
-	- input validation (D05) is unit tested in validate_test.go; this file checks it over HTTP
+	- input validation (D05) is unit tested in service_test.go and decodeJSON in handlers_test.go; this file checks it over HTTP
 	- likely should have used some testing library :)
 	- add test for half updates
 */
