@@ -72,8 +72,9 @@ Design decisions live in [`docs/decisions.md`](docs/decisions.md) (D01–D22, re
   `http://localhost/api/...`. The body-less membership `POST` is open the same way, and DNS
   rebinding (a hostile domain pointed at 127.0.0.1) can also read the responses. "Localhost
   only" (D08) doesn't help, since the request comes from the owner's own browser.
-  **Decided: D22** (host allowlist 421, `http.CrossOriginProtection` 403, JSON-only 415,
-  body limit 413; nginx passes `Host`). Branch `feat/body-limit`, not started yet.
+  **Decided: D22** (host allowlist 421, `http.CrossOriginProtection` 403, JSON-only 415;
+  nginx passes `Host`). Branch `feat/request-guards`, not started yet. The 64 KiB body
+  limit is nginx-only (D06, `chore/nginx-json-errors`).
 
 - **`CreateGroup` Swagger says 404 for an unknown sender, code returns 400**
   (`internal/group/handlers.go:44` vs `internal/group/service.go:64`). Doc nit. The code is

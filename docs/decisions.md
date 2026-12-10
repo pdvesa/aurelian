@@ -176,11 +176,11 @@ branch changes it to the E.164 limit (`+` and 15 digits → 201; 16 digits → 4
 
 Approved by the owner 2026-12-04, kept separate from D05.
 
-- Every request body is limited to **64 KiB** by a middleware. Exceeding it returns **413**
-  `request body too large`. Amended 2026-12-10 (D22): the middleware reads the body through
-  `http.MaxBytesReader` into memory and answers the 413 itself, so no package gets an
-  `ErrBodyTooLarge` sentinel and `handleError` is unchanged. One place covers all three
-  domains, including sms before its D07 rewrite.
+- Every request body is limited to **64 KiB** by nginx: `client_max_body_size 64k;`.
+  Exceeding it returns **413** with the JSON body `request body too large` (D21 item 6).
+  Amended 2026-12-10 (owner): the limit lives only in nginx, not in the Go program. Prod
+  always goes through nginx; the debug build and `make run` are localhost-only with the
+  owner as the only client and need no limit. No package gets an `ErrBodyTooLarge` sentinel.
 - Send endpoint (`POST /send_message`, D16): at most **100** IDs in the request, and at most **1000** unique
   recipients after group expansion and dedup. Beyond that, 400 with
   `ErrTooManyRecipients` ("too many recipients"). Nothing is stored.
@@ -520,8 +520,9 @@ Decided by the owner 2026-12-04, after checking the API against RFC 9110.
    through a small wrapper in `cmd/api.go` and return the same `{status, message}` body.
    405 keeps its `Allow` header. Today Go's `ServeMux` answers both in `text/plain`
    (verified). This finishes the old "no mixed text and json" note.
-6. **nginx errors are JSON too.** `error_page` for 429, 502, 503 and 504 returns the same
-   body shape, and 429 adds `Retry-After`. Infra change, its own branch.
+6. **nginx errors are JSON too.** `error_page` for 413, 429, 502, 503 and 504 returns the
+   same body shape, and 429 adds `Retry-After`. Infra change, its own branch, which also
+   sets the D06 body limit.
 7. **The 202 body states the status:** `"status": "pending"` next to `message_id` and
    `status_url` (D07a), as §15.3.3 asks ("describe the request's current status").
 8. **415 for a body that isn't JSON** (§15.5.16, added 2026-12-10): a request with a body
@@ -552,17 +553,18 @@ read the response, but the side effect happens. The body-less
 further: the attacker points their own domain at 127.0.0.1, the browser then treats the
 API as same-origin, and the page can read the responses too (every contact).
 
-**Decision.** Four small middlewares in `internal/middleware`, composed in `cmd/api.go`
-(D14). Each answers with the usual `{"status", "message"}` JSON body:
+**Decision.** Three small middlewares in `internal/middleware`, composed in `cmd/api.go`
+(D14). Each answers with the usual `{"status", "message"}` JSON body. They are app logic
+(per-route rules, unit-tested) and must also hold on the debug build, which skips nginx, so
+they live in Go. The body size limit is nginx's job (D06).
 
 | Check | Rejects | Status and message |
 |---|---|---|
 | Host allowlist | `Host` (port ignored, case-insensitive) other than `localhost`, `127.0.0.1`, `::1` | 421 `unknown host` (§15.5.20) |
 | Cross-origin | an unsafe method (anything but GET, HEAD, OPTIONS) from another origin, by `Sec-Fetch-Site`, or `Origin` vs `Host`. Uses stdlib `http.CrossOriginProtection` (Go 1.25+) with a JSON deny handler | 403 `cross-origin request rejected` |
 | Content type | a request with a body whose media type isn't `application/json` (parameters such as `charset` allowed) | 415 `content type must be application/json` |
-| Body size | a body over 64 KiB (D06) | 413 `request body too large` |
 
-- Order: the request log outermost (so rejections are logged), then the four checks in the
+- Order: the request log outermost (so rejections are logged), then the three checks in the
   table's order, then the mux.
 - The cross-origin check is what closes cross-site requests in current browsers, including
   the body-less POST. The 415 check is protocol hygiene (D21 item 8) and a second line of
@@ -608,14 +610,15 @@ notes (#21), `refactor/d01-contact` (#22), `refactor/d01-group` (#23), lead note
    - `fix/http-conformance` after the D05 branches (D21 items 1–3 and the D21 mapping
      tests: contact and group `handlers.go`, `error.go` and a unit test file each; the sms
      side ships with D07)
-   - `feat/body-limit` (D06 body limit and D22: a new `internal/middleware` file and its
-     test, the wrapping in `cmd/api.go` `setup()`, one line in `nginx/nginx.conf`, README;
-     the recipient caps ship with D07). **First after the waiting PRs, before D11** (owner,
-     2026-12-10). It no longer waits for `fix/http-conformance` (no `error.go` changes).
-     `fix/graceful-shutdown` doesn't touch `setup()`; confirm with a trial merge.
+   - `feat/request-guards` (D22: a new `internal/middleware` file and its test, the
+     wrapping in `cmd/api.go` `setup()`, the `Host` line in `nginx/nginx.conf`, README).
+     **First after the waiting PRs, before D11** (owner, 2026-12-10). No `error.go`
+     changes, so it doesn't wait for `fix/http-conformance`. `fix/graceful-shutdown`
+     doesn't touch `setup()`; confirm with a trial merge. The D06 body limit goes in
+     `chore/nginx-json-errors`; the recipient caps ship with D07.
    - `feat/request-deadline` after `fix/graceful-shutdown` and `feat/log-status` (D15
      request deadline: `internal/middleware`, `cmd/api.go`)
-   - the router JSON wrapper (D21 item 5) after `feat/body-limit` (`cmd/api.go`)
+   - the router JSON wrapper (D21 item 5) after `feat/request-guards` (`cmd/api.go`)
 4. **SMS:** D11 config refactor (including the `NewConfig` debug log) → D10 gateway and
    dry-run → D07 design doc → D07 branches (D16 included; needs `chore/ui-track` merged).
 5. **Later, low priority:** D08 (then JWT if wanted), the D17 items, D19, D20.
