@@ -5,6 +5,7 @@ import (
 	"aurelian/internal/logging"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 
@@ -21,7 +22,7 @@ func decodeJSON(r *http.Request, v any) error {
 	dec.DisallowUnknownFields()
 	err := dec.Decode(v)
 	if err != nil {
-		return err //nolint:wrapcheck // caller wraps with ErrInvalidJSON
+		return fmt.Errorf("decodeJSON: %w", err)
 	}
 	err = dec.Decode(&struct{}{})
 	if !errors.Is(err, io.EOF) {
