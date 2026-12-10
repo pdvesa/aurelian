@@ -42,8 +42,9 @@ test-debug:
 test-unit:
 	go test -race ./...
 
+# skips hidden folders (.git, .claude/worktrees); fails on unformatted or unparsable files
 fmt-check:
-	@out=$$(gofmt -l .); if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
+	@out=$$(gofmt -l $$(find . -path './.*' -prune -o -name '*.go' -print)) || exit 1; if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
 
 vet:
 	go vet ./...
