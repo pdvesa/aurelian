@@ -97,11 +97,29 @@ rewrite. Lint enforcement (depguard) is suggestion S04 and needs the owner.
   ...) are accepted as they are. We won't refactor to `types.go`; the churn isn't worth
   it inside one package. **New** repository methods take explicit arguments (IDs,
   strings, or a small parameter struct declared in `repository.go`), not request types.
+  With D08, `sender_id` leaves the request bodies (it comes from the token), so the
+  request type and the repository input really differ. The affected methods then switch
+  to explicit arguments (`createGroup(ctx, senderID, name)`) as part of the D08 work, not
+  as a refactor of their own (owner, 2026-12-10).
+- Request types keep the `<Verb><Noun>Request` names (`CreateGroupRequest`). The stutter
+  inside the package (`group.CreateGroupRequest` rather than `group.CreateRequest`) is
+  accepted: renaming would only change the Swagger schema names and fixes nothing (owner,
+  2026-12-10).
+- **Rows and responses** (owner, 2026-12-10). Today the handlers encode repository rows
+  directly (`group.Group`, `contact.Contact` carry `json` tags), so every new column
+  becomes part of the API. That's acceptable only while the row and the response are the
+  same. A row struct with any internal or secret column gets its own response type,
+  built from the row in the service or handler. A row that holds a secret never gets
+  `json` tags. First cases: D07 (`attempts`, `claimed_at`, `next_attempt_at` stay out of
+  `GET /messages/{id}`) and D08 (`senders.secret_hash`).
 - Naming: types don't get a `DTO` suffix. Name them after what they hold
   (`recipientRow`, `contactNumber`). The owner approved (2026-12-04) renaming the existing
   `*DTO` types to this convention, including the ones that appear in Swagger
   (`contact.GroupDTO`, `group.ContactDTO`), as long as Swagger still works afterwards.
   Only Go type names, and so Swagger schema names, change; JSON fields and routes don't.
+  Names (lead, 2026-12-10): `group.ContactDTO` → `group.Member` (a contact as a member of
+  the group) and `contact.GroupDTO` → `contact.GroupRef` (a reference to a group the
+  contact is in: ID and name).
   A rename brief's DONE WHEN includes:
   - every swag annotation that names a renamed type is updated
     (`internal/contact/handlers.go:231`, `internal/group/handlers.go:301`), and
@@ -110,8 +128,10 @@ rewrite. Lint enforcement (depguard) is suggestion S04 and needs the owner.
     generated `swagger.json` defines the new names and none of the old ones. Output goes
     to `/tmp`, because the generated files aren't tracked (S07).
 
-  Full pipeline, not the trivial lane. Contact and group renames go in, or right after,
-  their D01 branches (same files). The sms types are renamed during the D07 rewrite.
+  Full pipeline, not the trivial lane. The contact and group renames didn't make it into
+  the D01 branches; they get their own branch, `refactor/dto-rename`, after the D05
+  branches merge (same `handlers.go` Swagger blocks). The sms types are renamed during the
+  D07 rewrite.
 
 ## D04: Error handling and error responses (ACCEPTED)
 
@@ -528,8 +548,10 @@ without a charset, 413 (D06), RFC 3339 timestamps.
 ## Planned order
 
 Updated 2026-12-10. **Done:** decisions (#19), `chore/remove-dead-code` (#20), S17/S01
-notes (#21), `refactor/d01-contact` (#22), `refactor/d01-group` (#23). **Waiting for a
-PR:** `chore/ui-track`.
+notes (#21), `refactor/d01-contact` (#22), `refactor/d01-group` (#23), lead notes (#24),
+`chore/ui-track` (#25), `chore/makefile` (#26). **Waiting for a PR:**
+`fix/contact-validation`, `fix/group-validation`, `fix/graceful-shutdown`,
+`docs/d07-design`, `docs/d03-types`.
 
 1. **Open decisions:** none.
 2. **Can start now, no shared code files (about 3 at a time):**
@@ -541,6 +563,10 @@ PR:** `chore/ui-track`.
    - `chore/nginx-json-errors` (D21 item 6, nginx only)
    - `fix/sender-delete-restrict` (D12, as the next migration)
 3. **Then, one after another where they share files:**
+   - `refactor/dto-rename` after the D05 branches (D03 names: `group.Member`,
+     `contact.GroupRef`; contact and group `handlers.go`, `service.go`, `repository.go`
+     and the integration tests). Not at the same time as `fix/http-conformance` (same
+     `handlers.go`); either order.
    - `fix/http-conformance` after the D05 branches (D21 items 1–3 and the D21 mapping
      tests: contact and group `handlers.go`, `error.go` and a unit test file each; the sms
      side ships with D07)
