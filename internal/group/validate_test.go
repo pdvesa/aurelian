@@ -28,6 +28,20 @@ func TestValidateName(t *testing.T) {
 		{name: "tab inside", in: "a\tb", invalid: true},
 		{name: "newline inside", in: "a\nb", invalid: true},
 		{name: "distinctive value with control char", in: distinctive + "\x01" + distinctive, invalid: true},
+		{name: "tab and newline only", in: "\t\n", invalid: true},
+		{name: "only zero width space", in: "\u200b", invalid: true},
+		{name: "bidi override inside", in: "a\u202eb", invalid: true},
+		{name: "bidi isolate inside", in: "a\u2066b", invalid: true},
+		{name: "line separator inside", in: "a\u2028b", invalid: true},
+		{name: "BOM inside", in: "a\ufeffb", invalid: true},
+		{name: "only zero width joiner", in: "\u200d", invalid: true},
+		{name: "leading zero width joiner", in: "\u200dTeam", want: "\u200dTeam"},
+		{name: "persian zero width non-joiner", in: "می\u200cخواهم", want: "می\u200cخواهم"},
+		{name: "distinctive too long", in: distinctive + strings.Repeat("a", 256), invalid: true},
+		{name: "distinctive with bidi override", in: distinctive + "\u202e" + distinctive, invalid: true},
+		{name: "distinctive with zero width space", in: distinctive + "\u200b" + distinctive, invalid: true},
+		{name: "distinctive with BOM", in: distinctive + "\ufeff" + distinctive, invalid: true},
+		{name: "distinctive with line separator", in: distinctive + "\u2028" + distinctive, invalid: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -98,6 +112,7 @@ func TestDecodeJSON(t *testing.T) {
 		wantErr bool
 	}{
 		{name: "valid", body: `{"name":"Team"}`},
+		{name: "valid with trailing newline", body: "{\"name\":\"Team\"}\n"},
 		{name: "unknown field", body: `{"name":"Team","id":"x"}`, wantErr: true},
 		{name: "trailing object", body: `{"name":"Team"}{}`, wantErr: true},
 		{name: "trailing garbage", body: `{"name":"Team"}x`, wantErr: true},

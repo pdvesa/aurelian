@@ -1018,6 +1018,77 @@ func TestGroupTrimmingAndBoundaries(t *testing.T) {
 		assertJSONContentType(t, response)
 	})
 
+	t.Run("255 multibyte characters returns 201 and is stored intact", func(t *testing.T) {
+		name := strings.Repeat("ä", 255)
+		body := fmt.Sprintf(`{"sender_id":"%s","name":%q}`, defaultSenderID, name)
+
+		response := sendJSON(t, http.MethodPost, createURL, body)
+		defer response.Body.Close()
+
+		assertStatus(t, response, http.StatusCreated)
+		assertJSONContentType(t, response)
+
+		var id uuid.UUID
+		if err := json.NewDecoder(response.Body).Decode(&id); err != nil {
+			t.Fatalf("decode id: %v", err)
+		}
+		if got := groupName(t, id); got != name {
+			t.Errorf("stored name: got %q, want %q", got, name)
+		}
+	})
+
+	t.Run("padding is trimmed before the length check", func(t *testing.T) {
+		name := strings.Repeat("a", 255)
+		body := fmt.Sprintf(`{"sender_id":"%s","name":%q}`, defaultSenderID, "  "+name+"  ")
+
+		response := sendJSON(t, http.MethodPost, createURL, body)
+		defer response.Body.Close()
+
+		assertStatus(t, response, http.StatusCreated)
+		assertJSONContentType(t, response)
+
+		var id uuid.UUID
+		if err := json.NewDecoder(response.Body).Decode(&id); err != nil {
+			t.Fatalf("decode id: %v", err)
+		}
+		if got := groupName(t, id); got != name {
+			t.Errorf("stored name: got %q, want %q", got, name)
+		}
+	})
+
+	t.Run("tab and newline only name returns 400", func(t *testing.T) {
+		body := fmt.Sprintf(`{"sender_id":"%s","name":"\t\n"}`, defaultSenderID)
+		response := sendJSON(t, http.MethodPost, createURL, body)
+		defer response.Body.Close()
+
+		assertErrorBody(t, response, http.StatusBadRequest, group.ErrInvalidRequest.Error())
+	})
+
+	t.Run("create with unknown field returns 400 and creates nothing", func(t *testing.T) {
+		before := countRows(t, `SELECT count(*) FROM contact_groups`)
+		body := fmt.Sprintf(`{"sender_id":"%s","name":"x","id":"%s"}`, defaultSenderID, uuid.New())
+
+		response := sendJSON(t, http.MethodPost, createURL, body)
+		defer response.Body.Close()
+
+		assertErrorBody(t, response, http.StatusBadRequest, group.ErrInvalidJSON.Error())
+		if after := countRows(t, `SELECT count(*) FROM contact_groups`); after != before {
+			t.Errorf("group count: got %d, want %d", after, before)
+		}
+	})
+
+	t.Run("update with trailing data returns 400 and keeps the name", func(t *testing.T) {
+		id := mustCreateGroup(t, "Keep")
+
+		response := sendJSON(t, http.MethodPut, fmt.Sprintf("%s/groups/%s", testServer.URL, id), `{"name":"y"}{}`)
+		defer response.Body.Close()
+
+		assertErrorBody(t, response, http.StatusBadRequest, group.ErrInvalidJSON.Error())
+		if got := groupName(t, id); got != "Keep" {
+			t.Errorf("stored name: got %q, want Keep", got)
+		}
+	})
+
 	t.Run("create with whitespace-only name returns 400", func(t *testing.T) {
 		body := fmt.Sprintf(`{"sender_id":"%s","name":"   "}`, defaultSenderID)
 		response := sendJSON(t, http.MethodPost, createURL, body)
