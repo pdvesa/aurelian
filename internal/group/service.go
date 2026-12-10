@@ -48,12 +48,38 @@ func validateName(name *string) error {
 	if utf8.RuneCountInString(*name) > MaxUsernameLength {
 		return fmt.Errorf("%w: name: too long", ErrInvalidRequest)
 	}
+	visible := false
 	for _, c := range *name {
 		if unicode.IsControl(c) {
 			return fmt.Errorf("%w: name: control character", ErrInvalidRequest)
 		}
+		if isForbiddenNameRune(c) {
+			return fmt.Errorf("%w: name: forbidden character", ErrInvalidRequest)
+		}
+		if !unicode.IsSpace(c) && !unicode.Is(unicode.Cf, c) {
+			visible = true
+		}
+	}
+	if !visible {
+		return fmt.Errorf("%w: name: nothing visible", ErrInvalidRequest)
 	}
 	return nil
+}
+
+// isForbiddenNameRune reports whether r is a control or invisible character
+// that is not allowed in a name.
+func isForbiddenNameRune(r rune) bool {
+	switch {
+	case unicode.IsControl(r):
+		return true
+	case unicode.In(r, unicode.Zl, unicode.Zp):
+		return true
+	case r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069:
+		return true
+	case r == 0x200B, r == 0x2060, r == 0xFEFF:
+		return true
+	}
+	return false
 }
 
 // validate normalizes the request, then checks it.
@@ -83,12 +109,12 @@ func NewService(r repository, l logging.Logger) service {
 }
 
 func (s *svc) createGroup(ctx context.Context, req CreateGroupRequest) (Group, error) {
-	s.log.Debug("create group request", "req", req)
-
 	err := req.validate()
 	if err != nil {
 		return Group{}, err
 	}
+
+	s.log.Debug("create group request", "req", req)
 
 	group, err := s.repo.createGroup(ctx, req)
 	if err != nil {
@@ -166,12 +192,12 @@ func (s *svc) deleteGroup(ctx context.Context, id uuid.UUID) error {
 }
 
 func (s *svc) updateGroup(ctx context.Context, id uuid.UUID, req UpdateGroupRequest) (Group, error) {
-	s.log.Debug("update group request", "req", req)
-
 	err := req.validate()
 	if err != nil {
 		return Group{}, err
 	}
+
+	s.log.Debug("update group request", "req", req)
 
 	group, err := s.repo.updateGroup(ctx, id, req)
 	if err != nil {

@@ -25,10 +25,13 @@ func decodeJSON(r *http.Request, v any) error {
 		return fmt.Errorf("decodeJSON: %w", err)
 	}
 	err = dec.Decode(&struct{}{})
-	if !errors.Is(err, io.EOF) {
-		return errors.New("unexpected trailing data after JSON body")
+	if errors.Is(err, io.EOF) {
+		return nil
 	}
-	return nil
+	if err == nil {
+		return errors.New("decodeJSON: unexpected trailing data")
+	}
+	return fmt.Errorf("decodeJSON: unexpected trailing data: %w", err)
 }
 
 type handler struct {
@@ -56,7 +59,7 @@ func NewHandler(s service, l logging.Logger) *handler {
 //	@Produce		json
 //	@Param			request	body		CreateGroupRequest	true	"Group details"
 //	@Success		201		{string}	string				"Group UUID"
-//	@Failure		400		{object}	ErrorResponse		"Invalid request body or missing/oversized fields"
+//	@Failure		400		{object}	ErrorResponse		"Invalid JSON (unknown fields or trailing data rejected), or an invalid name or sender_id"
 //	@Failure		404		{object}	ErrorResponse		"Sender UUID does not exist"
 //	@Failure		500		{object}	ErrorResponse		"Internal server error"
 //	@Router			/groups [post]
@@ -186,7 +189,7 @@ func (h *handler) DeleteGroup(w http.ResponseWriter, r *http.Request) {
 //	@Param			id		path		string				true	"Group UUID"
 //	@Param			request	body		UpdateGroupRequest	true	"Updated group fields"
 //	@Success		200		{object}	Group				"Updated group"
-//	@Failure		400		{object}	ErrorResponse		"Invalid UUID, body, or field values"
+//	@Failure		400		{object}	ErrorResponse		"Invalid UUID, invalid JSON (unknown fields or trailing data rejected), or an invalid name"
 //	@Failure		404		{object}	ErrorResponse		"Group not found"
 //	@Failure		500		{object}	ErrorResponse		"Internal server error"
 //	@Router			/groups/{id} [put]
