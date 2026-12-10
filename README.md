@@ -22,12 +22,15 @@ cp .env_example .env        # then fill in values
 make db-up                  # start Postgres and apply migrations
 make run                    # API on HTTP_ADDRESS:HTTP_PORT (default localhost:8080)
 make debug                  # same, with debug logging
+make check                  # fmt, vet, lint and unit tests (no database needed)
 ```
 
 `curl localhost:8080/status` returns 200 when the API is up.
 
-To run everything in Docker (Postgres, API, nginx), use `make full-up`. nginx listens on
+To run everything in Docker (Postgres, API, nginx), use `make ui-up`: the test console is at http://localhost/ (the API behind nginx, not :8080). nginx listens on
 `127.0.0.1:80`, serves the test console from `ui/` and proxies `/api/` to the API.
+
+`make db-down` keeps data; `make db-migrate-down`, `make db-reset` and `make nuke` delete data.
 
 ## Tests
 
