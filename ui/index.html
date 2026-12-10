@@ -169,7 +169,7 @@
 
 <header>
   <h1>Aurelian API Tester</h1>
-  <input type="text" id="base-url" value="http://localhost/api/" />
+  <input type="text" id="base-url" value="/api" />
   <div id="status-dot" title="API status"></div>
   <div class="header-actions">
     <button class="btn-sm" onclick="refreshLists()">Refresh lists</button>
@@ -452,7 +452,12 @@
   async function api(method, path, body) {
     const opts = { method, headers: { 'Content-Type': 'application/json' } };
     if (body !== undefined) opts.body = JSON.stringify(body);
-    const res = await fetch(base() + path, opts);
+    let res;
+    try {
+      res = await fetch(base() + path, opts);
+    } catch (e) {
+      return { ok: false, status: 0, body: 'Network error: ' + e.message };
+    }
     let text = await res.text();
     let parsed;
     try { parsed = JSON.parse(text); text = JSON.stringify(parsed, null, 2); } catch {}
@@ -585,11 +590,13 @@
 
   async function getContact() {
     const id = document.getElementById('get-contact-id').value;
+    if (!id) return showInfo('resp-get-contact', 'Select a contact first.');
     show('resp-get-contact', await api('GET', `/contacts/${id}`));
   }
 
   async function updateContact() {
     const id     = document.getElementById('update-contact-id').value;
+    if (!id) return showInfo('resp-update-contact', 'Select a contact first.');
     const name   = document.getElementById('update-contact-name').value;
     const number = document.getElementById('update-contact-number').value;
     const r = await api('PUT', `/contacts/${id}`, { name, number });
@@ -599,6 +606,7 @@
 
   async function deleteContact() {
     const id = document.getElementById('delete-contact-id').value;
+    if (!id) return showInfo('resp-delete-contact', 'Select a contact first.');
     const r = await api('DELETE', `/contacts/${id}`);
     if (r.ok) await refreshLists();
     show('resp-delete-contact', r);
@@ -606,6 +614,7 @@
 
   async function getContactGroups() {
     const id = document.getElementById('contact-groups-id').value;
+    if (!id) return showInfo('resp-contact-groups', 'Select a contact first.');
     show('resp-contact-groups', await api('GET', `/contacts/${id}/groups`));
   }
 
@@ -626,11 +635,13 @@
 
   async function getGroup() {
     const id = document.getElementById('get-group-id').value;
+    if (!id) return showInfo('resp-get-group', 'Select a group first.');
     show('resp-get-group', await api('GET', `/groups/${id}`));
   }
 
   async function updateGroup() {
     const id   = document.getElementById('update-group-id').value;
+    if (!id) return showInfo('resp-update-group', 'Select a group first.');
     const name = document.getElementById('update-group-name').value;
     const r = await api('PUT', `/groups/${id}`, { name });
     if (r.ok) await refreshLists();
@@ -639,6 +650,7 @@
 
   async function deleteGroup() {
     const id = document.getElementById('delete-group-id').value;
+    if (!id) return showInfo('resp-delete-group', 'Select a group first.');
     const r = await api('DELETE', `/groups/${id}`);
     if (r.ok) await refreshLists();
     show('resp-delete-group', r);
@@ -646,18 +658,21 @@
 
   async function getGroupContacts() {
     const id = document.getElementById('group-contacts-id').value;
+    if (!id) return showInfo('resp-group-contacts', 'Select a group first.');
     show('resp-group-contacts', await api('GET', `/groups/${id}/contacts`));
   }
 
   async function addContactToGroup() {
     const groupId   = document.getElementById('add-contact-group-id').value;
     const contactId = document.getElementById('add-contact-contact-id').value;
+    if (!groupId || !contactId) return showInfo('resp-add-contact-to-group', 'Select a group and a contact first.');
     show('resp-add-contact-to-group', await api('POST', `/groups/${groupId}/contacts/${contactId}`));
   }
 
   async function removeContactFromGroup() {
     const groupId   = document.getElementById('remove-contact-group-id').value;
     const contactId = document.getElementById('remove-contact-contact-id').value;
+    if (!groupId || !contactId) return showInfo('resp-remove-contact-from-group', 'Select a group and a contact first.');
     show('resp-remove-contact-from-group', await api('DELETE', `/groups/${groupId}/contacts/${contactId}`));
   }
 
@@ -720,6 +735,10 @@
       const type = row.querySelector('select').value;
       const id   = row.querySelectorAll('select')[1].value;
       recipient.push({ type, id });
+    }
+
+    if (recipient.some(r => !r.id)) {
+      return showInfo('resp-send-sms', 'Select a recipient in every row, or remove the empty row.');
     }
 
     show('resp-send-sms', await api('POST', '/send_sms', { sender_id, message, recipient }));
