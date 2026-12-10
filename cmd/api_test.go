@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -123,8 +124,11 @@ func TestServe_InFlightRequestCompletes(t *testing.T) {
 			return
 		}
 	})
-	log := newChanLogger()
-	done := startServe(ctx, h, ln, log)
+	srv := &http.Server{Handler: h, ReadHeaderTimeout: guard}
+	shutdownStarted := make(chan struct{})
+	srv.RegisterOnShutdown(func() { close(shutdownStarted) })
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, srv, ln, newChanLogger(), testShutdownTimeout) }()
 
 	type result struct {
 		status int
@@ -151,9 +155,30 @@ func TestServe_InFlightRequestCompletes(t *testing.T) {
 
 	cancel()
 	select {
-	case <-log.shutdownLogged:
+	case <-shutdownStarted:
 	case <-time.After(guard):
-		t.Fatal("shutdown not logged")
+		t.Fatal("srv.Shutdown was not called")
+	}
+
+	select {
+	case err := <-done:
+		t.Fatalf("serve returned (%v) while request still in flight", err)
+	default:
+	}
+
+	// Shutdown closes listeners right after running OnShutdown hooks, so poll
+	// (no sleep) until a new dial fails; the request is still in flight.
+	dialDeadline := time.Now().Add(guard)
+	for {
+		c, err := net.DialTimeout("tcp", addr, guard)
+		if err != nil {
+			break
+		}
+		_ = c.Close()
+		if time.Now().After(dialDeadline) {
+			t.Fatal("new connections still accepted after shutdown started")
+		}
+		runtime.Gosched()
 	}
 
 	select {
@@ -227,5 +252,94 @@ func TestNewServer(t *testing.T) {
 	}
 	if srv.Handler == nil {
 		t.Error("Handler is nil")
+	}
+}
+
+func TestServe_ShutdownTimeoutForcesClose(t *testing.T) {
+	ln := listen(t)
+	addr := ln.Addr().String()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	started := make(chan struct{})
+	ctxDone := make(chan struct{})
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		select {
+		case <-r.Context().Done():
+			close(ctxDone)
+		case <-time.After(guard):
+		}
+	})
+	done := make(chan error, 1)
+	go func() {
+		done <- serve(ctx, &http.Server{Handler: h, ReadHeaderTimeout: guard}, ln, newChanLogger(), 50*time.Millisecond)
+	}()
+
+	clientDone := make(chan struct{})
+	go func() {
+		defer close(clientDone)
+		resp, err := newTestClient().Get("http://" + addr + "/")
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(guard):
+		t.Fatal("handler did not start")
+	}
+	cancel()
+
+	err := waitResult(t, done)
+	if err == nil || !strings.Contains(err.Error(), "server shutdown:") {
+		t.Fatalf("error = %v, want it to contain \"server shutdown:\"", err)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("error = %v, want it to wrap context.DeadlineExceeded", err)
+	}
+	if strings.Contains(err.Error(), "serve:") {
+		t.Fatalf("error = %v, should not contain a serve error", err)
+	}
+
+	select {
+	case <-ctxDone:
+	case <-time.After(guard):
+		t.Fatal("handler context was not cancelled after forced close")
+	}
+	select {
+	case <-clientDone:
+	case <-time.After(guard):
+		t.Fatal("client request hung")
+	}
+}
+
+func TestServe_AlreadyCancelledContext(t *testing.T) {
+	ln := listen(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	done := startServe(ctx, http.NotFoundHandler(), ln, newChanLogger())
+	if err := waitResult(t, done); err != nil {
+		t.Fatalf("serve returned %v, want nil", err)
+	}
+}
+
+func TestRun_PortInUse(t *testing.T) {
+	ln := listen(t)
+	defer func() { _ = ln.Close() }()
+	tcpAddr, ok := ln.Addr().(*net.TCPAddr)
+	if !ok {
+		t.Fatalf("listener addr is %T, want *net.TCPAddr", ln.Addr())
+	}
+
+	a := &api{
+		config: config.Config{HTTP: config.HTTPConfig{Address: "127.0.0.1", Port: tcpAddr.Port, Timeout: time.Second}},
+		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	err := a.run(context.Background(), http.NotFoundHandler())
+	if err == nil || !strings.Contains(err.Error(), "listen:") {
+		t.Fatalf("error = %v, want it to contain \"listen:\"", err)
 	}
 }
