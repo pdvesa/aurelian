@@ -14,9 +14,12 @@ import (
 	"aurelian/config"
 	"aurelian/internal/logging"
 	"aurelian/internal/repository"
+	"context"
 	"flag"
 	"log/slog"
 	"os"
+	"os/signal"
+	"syscall"
 )
 
 var debug = flag.Bool("debug", false, "enable debug info")
@@ -40,10 +43,15 @@ func main() {
 	}
 	defer db.Close()
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	api := api{config: cfg, database: db, logger: log}
-	err = api.run(api.setup())
-	if err != nil {
+	if err = api.run(ctx, api.setup()); err != nil {
 		log.Error("server stopped", "error", err)
+		stop()
+		db.Close()
 		os.Exit(1)
 	}
+	log.Info("server stopped")
 }

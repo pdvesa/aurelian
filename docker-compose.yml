@@ -24,6 +24,7 @@ services:
             dockerfile: Dockerfile
         container_name: aurelian_api
         restart: unless-stopped
+        stop_grace_period: 40s
         environment:
             DB_HOST: db
             DB_PORT: 5432

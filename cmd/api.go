@@ -7,10 +7,21 @@ import (
 	"aurelian/internal/logging"
 	"aurelian/internal/middleware"
 	"aurelian/internal/sms"
+	"context"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const (
+	readHeaderTimeout = 5 * time.Second
+	idleTimeout       = 120 * time.Second
+	maxHeaderBytes    = 16 << 10
+	shutdownTimeout   = 15 * time.Second
 )
 
 type api struct {
@@ -73,15 +84,57 @@ func (a *api) setup() http.Handler {
 	return handler
 }
 
-func (a *api) run(h http.Handler) error {
-	server := http.Server{
-		Addr:         fmt.Sprintf("%s:%d", a.config.HTTP.Address, a.config.HTTP.Port),
-		Handler:      h,
-		ReadTimeout:  a.config.HTTP.Timeout,
-		WriteTimeout: a.config.HTTP.Timeout,
-		IdleTimeout:  a.config.HTTP.Timeout,
+func (a *api) newServer(h http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              fmt.Sprintf("%s:%d", a.config.HTTP.Address, a.config.HTTP.Port),
+		Handler:           h,
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       a.config.HTTP.Timeout,
+		WriteTimeout:      a.config.HTTP.Timeout,
+		IdleTimeout:       idleTimeout,
+		MaxHeaderBytes:    maxHeaderBytes,
+	}
+}
+
+// serve runs srv on ln until ctx is done, then shuts it down gracefully.
+// It returns nil after a clean shutdown, a wrapped error if in-flight requests
+// did not finish within shutdownTimeout or if Serve failed on its own.
+// http.ErrServerClosed is never returned.
+func serve(ctx context.Context, srv *http.Server, ln net.Listener, log logging.Logger) error {
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- srv.Serve(ln)
+	}()
+
+	select {
+	case err := <-errCh:
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			return fmt.Errorf("serve: %w", err)
+		}
+		return nil
+	case <-ctx.Done():
 	}
 
-	a.logger.Info("server listening", "address", server.Addr)
-	return fmt.Errorf("ListenAndServe: %w", server.ListenAndServe())
+	log.Info("shutting down")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+
+	shutdownErr := srv.Shutdown(shutdownCtx)
+	<-errCh // Serve returns as soon as Shutdown is called
+	if shutdownErr != nil {
+		return fmt.Errorf("server shutdown: %w", shutdownErr)
+	}
+	return nil
+}
+
+func (a *api) run(ctx context.Context, h http.Handler) error {
+	srv := a.newServer(h)
+
+	ln, err := net.Listen("tcp", srv.Addr)
+	if err != nil {
+		return fmt.Errorf("listen: %w", err)
+	}
+
+	a.logger.Info("server listening", "address", srv.Addr)
+	return serve(ctx, srv, ln, a.logger)
 }
