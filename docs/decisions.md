@@ -179,10 +179,10 @@ Approved by the owner 2026-12-04, kept separate from D05.
 When `SMS_ALLOWED_PREFIXES` is unset, every valid E.164 destination is allowed and a startup
 warning is logged.
 
-## D07: Persistent SMS outbox and worker (ACCEPTED as direction)
+## D07: Persistent SMS outbox and worker (ACCEPTED)
 
-Summary only. The implementation design is `docs/design/d07-sms-outbox.md` (draft 2026-12-10); it must be
-agreed with the owner before any D07 brief is written.
+Summary only. The implementation design is `docs/design/d07-sms-outbox.md`, agreed with
+the owner 2026-12-10; briefs are written from it.
 
 - **Problem:** sends run in a fire-and-forget goroutine (`sms/service.go:208`), so they're
   lost on restart and `messages.status` is never updated.
@@ -213,15 +213,17 @@ agreed with the owner before any D07 brief is written.
 - **Cutover:** rows left `pending` by the old goroutine (crash, restart, failed status
   update) must not be sent when the worker starts. The D07 migration marks them `failed`
   with `legacy: not sent by worker`.
-- **Schema:** one migration (number assigned when scheduled, D18): a `sending` status,
-  attempt and claim columns, a due-rows index and an index on
-  `message_recipients(message_id)`.
+- **Schema:** one migration (number assigned when scheduled, D18): a `sending` recipient
+  status, a `partial` message status, attempt and claim columns, a due-rows index and an
+  index on `message_recipients(message_id)`.
+- **Mixed outcomes and the allowlist** (owner, 2026-12-10): recipients outside
+  `SMS_ALLOWED_PREFIXES` are stored as `failed` and the rest is sent; a message ends
+  `sent` (all sent), `failed` (none) or `partial` (some).
 
 **D07a (ACCEPTED by the owner 2026-12-04, public API):** the 202 response gets a JSON body
-(`status: "pending"`, message ID, `status_url` = `/messages/{id}`, recipient count, IDs that
-weren't found; D21), and
-`GET /messages/{id}` returns status. Until D08, that endpoint isn't scoped per sender. The exact shapes go in the D07
-design doc.
+(`status: "pending"`, message ID, `status_url` = `/messages/{id}`, recipient count, rejected
+count, IDs that weren't found; D21), and `GET /messages/{id}` returns status. Until D08,
+that endpoint isn't scoped per sender. The exact shapes are in the D07 design doc.
 
 ## D08: Authentication and resource ownership (ACCEPTED as direction)
 

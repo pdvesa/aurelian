@@ -1,7 +1,7 @@
 # D07 design: persistent SMS outbox and worker
 
-Status: **draft for owner review** (2026-12-10). Written by the lead; briefs for D07 are
-written from this file once it's agreed. Decisions it implements: D07, D07a, D16, D10,
+Status: **agreed with the owner** (2026-12-10; open questions decided in §14). Written by
+the lead; briefs for D07 are written from this file. Decisions it implements: D07, D07a, D16, D10,
 D06 (caps), D05 (message rules), D13 (worker shutdown), D21 (status codes), D03 (split
 interfaces), D11 (config).
 
@@ -40,7 +40,7 @@ Request:
      contact package's function, since D02 forbids importing it); not E.164 → recipient is
      stored as `failed`, `error_message = "invalid number"`, never sent;
    - if `SMS_ALLOWED_PREFIXES` is set and the number matches none → stored as `failed`,
-     `"destination not allowed"`, never sent (D06; see open question 1).
+     `"destination not allowed"`, never sent; the rest of the message goes out (D06; §14.1).
 5. `deduplicateByPhone` on the sendable recipients (kept from today's code).
 6. Sendable recipients > 1000 → `ErrTooManyRecipients` (400), nothing stored. Zero
    sendable recipients → `ErrNoValidRecipients` (400, "no valid recipients"), nothing stored.
@@ -51,9 +51,13 @@ Request:
 8. Response **202**, `Content-Type: application/json` (D07a, D21):
    ```json
    {"message_id": "uuid", "status": "pending", "status_url": "/messages/uuid",
-    "recipients": 12, "not_found": {"contact_ids": [], "group_ids": []}}
+    "recipients": 12, "rejected": 1, "not_found": {"contact_ids": [], "group_ids": []}}
    ```
-   `recipients` counts the sendable ones.
+   `recipients` counts the sendable ones; `rejected` counts those stored as `failed` in
+   step 4 (invalid number, destination not allowed). The reasons are per recipient behind
+   `status_url`. RFC 9110 §15.3.3 asks a 202 body to describe the request's current
+   status; there is no current standard header for "accepted, with a caveat" (`Warning` is
+   obsoleted by RFC 9111), so the count lives in the body.
 
 No goroutine is started; nothing is sent on the request path. `/send_sms` is removed (D16).
 
@@ -61,7 +65,7 @@ No goroutine is started; nothing is sent on the request path. `/send_sms` is rem
 
 200:
 ```json
-{"id": "uuid", "sender_id": "uuid", "status": "pending|sent|failed", "created_at": "...",
+{"id": "uuid", "sender_id": "uuid", "status": "pending|sent|partial|failed", "created_at": "...",
  "recipients": [{"contact_id": "uuid", "status": "pending|sending|sent|failed",
                  "attempts": 1, "sent_at": "...", "error_message": "..."}]}
 ```
@@ -73,6 +77,7 @@ Not scoped per sender until D08. At most 1000 recipients per message (D06), so n
 
 Up:
 - `ALTER TYPE recipient_status_enum ADD VALUE 'sending' AFTER 'pending';`
+- `ALTER TYPE message_status_enum ADD VALUE 'partial' AFTER 'sent';` (§14.2)
 - `message_recipients`: `attempts INT NOT NULL DEFAULT 0`,
   `next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `claimed_at TIMESTAMPTZ NULL`.
 - Indexes:
@@ -87,12 +92,14 @@ Up:
 
 Postgres can't *use* an enum value in the same transaction that added it, and
 golang-migrate runs a file as one statement batch. So nothing in this file may reference
-`'sending'`: that's why the stale-claim index uses `claimed_at IS NOT NULL` instead of
-`status = 'sending'`.
+`'sending'` or `'partial'`: that's why the stale-claim index uses `claimed_at IS NOT NULL`
+instead of `status = 'sending'`, and why the cutover roll-up only writes `failed` (legacy
+recipients all become `failed`).
 
-Down: drop the three indexes and three columns; set any `sending` rows back to `pending`;
-recreate `recipient_status_enum` without `sending` (rename old type, create new, `ALTER
-COLUMN ... TYPE ... USING status::text::recipient_status_enum`, drop old). The two data
+Down: drop the three indexes and three columns; set any `sending` rows back to `pending`
+and any `partial` messages to `sent`; recreate `recipient_status_enum` without `sending`
+and `message_status_enum` without `partial` (rename old type, create new, `ALTER COLUMN ...
+TYPE ... USING status::text::<enum>`, drop old). The two data
 updates (zero UUID, legacy cutover) are **not** reversed; the PR must say so (D18 exception).
 
 Not in this migration: webhook fields (`delivery_status`, `delivery_updated_at`, unique
@@ -183,8 +190,10 @@ workers without claiming the same row. All worker SQL takes `now` as a parameter
 ## 8. Roll-up and stale claims
 
 `rollUp(messageIDs)`: for each message still `pending` with no recipient in
-`pending`/`sending`, set `status = 'sent'` if at least one recipient is `sent`, else
-`'failed'` (see open question 2). Webhooks refine this later (D10).
+`pending`/`sending`: all recipients `sent` → `'sent'`; none `sent` → `'failed'`; otherwise
+`'partial'` (§14.2). Recipients stored as `failed` at creation (§2 step 4) count as failed,
+so a message with rejected recipients and the rest sent ends `partial`. Webhooks refine
+this later (D10).
 
 `recoverStale(ctx) (int, error)`: `failStale(now − SMS_CLAIM_TTL)` sets `sending` rows
 with an older `claimed_at` to `failed`, `"outcome unknown: claim expired"`, clears
@@ -260,11 +269,12 @@ and a `done` channel. Shutdown order: `server.Shutdown` (15 s) → wait for `don
 5. **API switch** (`feat/send-message`): §2, §3, D16 route and body, remove the goroutine
    and `/send_sms`, update the UI console and README.
 
-## 14. Open questions for the owner
+## 14. Decisions (owner, 2026-12-10)
 
-1. **Disallowed destinations (D06 allowlist).** Proposed: those recipients are stored as
-   `failed`, "destination not allowed", and the rest of the message is sent. Alternative:
-   reject the whole request with 400.
-2. **Mixed outcome.** Proposed: a message is `sent` if at least one recipient was sent, and
-   per-recipient status tells the rest. Alternative: add a `partial` status to
-   `message_status_enum`.
+1. **Disallowed destinations (D06 allowlist):** those recipients are stored as `failed`,
+   "destination not allowed", never sent; the rest of the message is sent. The 202 body
+   reports them as `"rejected": n` (§2 step 8). Rejected alternative: 400 for the whole
+   request (one foreign number would block a whole group).
+2. **Mixed outcome:** `message_status_enum` gets `partial`: all sent → `sent`, none sent →
+   `failed`, some → `partial` (§4, §8). Rejected alternative: `sent` when at least one was
+   sent (hides failures).
