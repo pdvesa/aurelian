@@ -144,10 +144,18 @@ caller (including non-HTTP ones), and it can be unit-tested without HTTP.
 - JSON: `DisallowUnknownFields`, and trailing data after the object is rejected (400
   `ErrInvalidJSON`).
 - Names (contact, group): trim; not empty; ≤ 255 characters (`utf8.RuneCountInString`); no
-  control characters (`unicode.IsControl`).
-- Phone numbers: remove spaces, `-`, `.`, `(`, `)`; a leading `00` becomes `+`. The result
-  must be E.164 (`+`, then 2–15 digits, first digit 1–9) and is stored normalized. Numbers
-  in national format (`040…`) are rejected, since there's no default country.
+  control characters (`unicode.IsControl`). Also forbidden (amended 2026-12-10, after
+  review): line/paragraph separators (U+2028, U+2029), bidi embeddings, overrides and
+  isolates (U+202A–U+202E, U+2066–U+2069), and U+200B, U+2060, U+FEFF. They render as
+  nothing, or reorder what's shown next to the name. A name must also contain at least
+  one visible character (not whitespace, not a format character). ZWJ/ZWNJ (U+200D,
+  U+200C) and LRM/RLM (U+200E, U+200F) stay allowed: real names and emoji use them, which
+  is why the whole format category isn't banned.
+- Phone numbers: trim surrounding whitespace; remove every `(0)` (the trunk-prefix
+  notation, `+44 (0)20 …` → `+4420…`; amended 2026-12-10, after review); then remove
+  spaces, `-`, `.`, `(`, `)`; a leading `00` becomes `+`. The result must be E.164 (`+`,
+  then 2–15 digits, first digit 1–9) and is stored normalized. Numbers in national format
+  (`040…`) are rejected, since there's no default country.
 - `message`: not trimmed; not whitespace-only; ≤ 1028 characters; control characters
   allowed only for `\n` and `\r` (a NUL byte would otherwise reach Postgres and fail with
   500; a tab isn't in GSM-7 and would force UCS-2, see D19).
