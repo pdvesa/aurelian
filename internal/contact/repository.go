@@ -3,6 +3,7 @@ package contact
 import (
 	"aurelian/internal/logging"
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -127,6 +128,9 @@ func (repo *PGXRepository) findContact(ctx context.Context, id uuid.UUID) (Conta
 		&contact.CreatedAt,
 	)
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Contact{}, fmt.Errorf("findContact: %w", errNotFound)
+		}
 		return Contact{}, fmt.Errorf("findContact: %w", err)
 	}
 
@@ -146,7 +150,7 @@ func (repo *PGXRepository) deleteContact(ctx context.Context, id uuid.UUID) erro
 	}
 
 	if ct.RowsAffected() == 0 {
-		return fmt.Errorf("deleteContact: %w", pgx.ErrNoRows)
+		return fmt.Errorf("deleteContact: %w", errNotFound)
 	}
 
 	return nil
@@ -173,6 +177,9 @@ func (repo *PGXRepository) updateContact(ctx context.Context, id uuid.UUID, req 
 		&contact.CreatedAt,
 	)
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Contact{}, fmt.Errorf("updateContact: %w", errNotFound)
+		}
 		return Contact{}, fmt.Errorf("updateContact: %w", err)
 	}
 
@@ -180,7 +187,7 @@ func (repo *PGXRepository) updateContact(ctx context.Context, id uuid.UUID, req 
 }
 
 func (repo *PGXRepository) listGroup(ctx context.Context, id uuid.UUID) ([]GroupDTO, error) {
-	query := `
+	const query = `
 		SELECT g.id, g.sender_id, g.name
 		FROM contact_groups g
 		JOIN contact_group_members cgm ON g.id = cgm.group_id

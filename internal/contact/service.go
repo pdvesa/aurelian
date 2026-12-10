@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 type service interface {
@@ -92,7 +91,7 @@ func (s *svc) listContact(ctx context.Context) ([]Contact, error) {
 func (s *svc) findContact(ctx context.Context, id uuid.UUID) (Contact, error) {
 	contact, err := s.repo.findContact(ctx, id)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, errNotFound) {
 			return Contact{}, fmt.Errorf("%w: %v", ErrContactNotFound, err)
 		}
 		if errors.Is(err, context.DeadlineExceeded) {
@@ -112,7 +111,7 @@ func (s *svc) findContact(ctx context.Context, id uuid.UUID) (Contact, error) {
 func (s *svc) deleteContact(ctx context.Context, id uuid.UUID) error {
 	err := s.repo.deleteContact(ctx, id)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, errNotFound) {
 			return fmt.Errorf("%w: %v", ErrContactNotFound, err)
 		}
 		if errors.Is(err, context.DeadlineExceeded) {
@@ -135,7 +134,7 @@ func (s *svc) updateContact(ctx context.Context, id uuid.UUID, req UpdateContact
 
 	contact, err := s.repo.updateContact(ctx, id, req)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, errNotFound) {
 			return Contact{}, fmt.Errorf("%w: %v", ErrContactNotFound, err)
 		}
 		if errors.Is(err, context.DeadlineExceeded) {
@@ -155,7 +154,7 @@ func (s *svc) updateContact(ctx context.Context, id uuid.UUID, req UpdateContact
 func (s *svc) listGroup(ctx context.Context, id uuid.UUID) ([]GroupDTO, error) {
 	_, err := s.repo.findContact(ctx, id)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, errNotFound) {
 			return nil, fmt.Errorf("%w: %v", ErrContactNotFound, err)
 		}
 		if errors.Is(err, context.DeadlineExceeded) {

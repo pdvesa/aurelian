@@ -6,13 +6,16 @@ import (
 	"net/http"
 )
 
+// Repository sentinel, used only between repository and service (D01).
+var (
+	errNotFound = errors.New("not found")
+)
+
 var (
 	ErrContactNotFound  = errors.New("contact not found")
-	ErrContactNotUnique = errors.New("contact already exists")
 	ErrInvalidJSON      = errors.New("invalid json body")
 	ErrInvalidRequest   = errors.New("invalid request parameter(s)")
 	ErrInvalidContactID = errors.New("invalid contact_id")
-	ErrDatabaseTimeout  = errors.New("database timeout")
 	ErrRequestTimeout   = errors.New("request timeout")
 )
 
@@ -29,10 +32,6 @@ func (h *handler) handleError(w http.ResponseWriter, err error) {
 		status = http.StatusNotFound
 		message = ErrContactNotFound.Error()
 
-	case errors.Is(err, ErrContactNotUnique):
-		status = http.StatusConflict
-		message = ErrContactNotUnique.Error()
-
 	case errors.Is(err, ErrInvalidJSON):
 		status = http.StatusBadRequest
 		message = ErrInvalidJSON.Error()
@@ -44,10 +43,6 @@ func (h *handler) handleError(w http.ResponseWriter, err error) {
 	case errors.Is(err, ErrInvalidContactID):
 		status = http.StatusBadRequest
 		message = ErrInvalidContactID.Error()
-
-	case errors.Is(err, ErrDatabaseTimeout):
-		status = http.StatusGatewayTimeout
-		message = ErrDatabaseTimeout.Error()
 
 	case errors.Is(err, ErrRequestTimeout):
 		status = http.StatusRequestTimeout
