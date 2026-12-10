@@ -873,9 +873,9 @@ func TestContactTrimmingAndBoundaries(t *testing.T) {
 		}
 	})
 
-	t.Run("name and number at exactly max length return 201", func(t *testing.T) {
+	t.Run("name at max length and number at E.164 max length return 201", func(t *testing.T) {
 		name := strings.Repeat("a", contact.MaxUsernameLength)
-		number := strings.Repeat("1", contact.MaxPhonenumberLength)
+		number := "+" + strings.Repeat("1", 15)
 		body := fmt.Sprintf(`{"name":%q,"number":%q}`, name, number)
 
 		response := sendJSON(t, http.MethodPost, testServer.URL+"/contacts", body)

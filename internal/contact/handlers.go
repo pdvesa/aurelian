@@ -5,6 +5,8 @@ import (
 	"aurelian/internal/logging"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 
 	"github.com/google/uuid"
@@ -14,6 +16,22 @@ const (
 	MaxPhonenumberLength = 30  // from migrations
 	MaxUsernameLength    = 255 // from migrations
 )
+
+// decodeJSON decodes a single JSON value, rejecting unknown fields and trailing data.
+func decodeJSON(r *http.Request, v any) error {
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	err := dec.Decode(v)
+	if err != nil {
+		return fmt.Errorf("decodeJSON: %w", err)
+	}
+	err = dec.Decode(&struct{}{})
+	if !errors.Is(err, io.EOF) {
+		return errors.New("decodeJSON: unexpected trailing data")
+	}
+
+	return nil
+}
 
 type handler struct {
 	svc service
@@ -34,7 +52,7 @@ func NewHandler(s service, l logging.Logger) *handler {
 // CreateContact godoc
 //
 //	@Summary		Create a contact
-//	@Description	Creates a new contact with a name and phone number. Returns the new contact's UUID.
+//	@Description	Creates a new contact with a name and phone number. Returns the new contact's UUID. The number is normalized to E.164 (spaces, dashes, dots and brackets removed, a leading 00 becomes +); names are trimmed.
 //	@Tags			contacts
 //	@Accept			json
 //	@Produce		json
@@ -47,18 +65,9 @@ func (h *handler) CreateContact(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
 	var req CreateContactRequest
-	err := json.NewDecoder(r.Body).Decode(&req)
+	err := decodeJSON(r, &req)
 	if err != nil {
 		h.handleError(w, errors.Join(ErrInvalidJSON, err))
-		return
-	}
-
-	// very basic input check, expand and move (or use lib)
-	if req.Name == "" ||
-		req.Number == "" ||
-		len(req.Name) > MaxUsernameLength ||
-		len(req.Number) > MaxPhonenumberLength {
-		h.handleError(w, ErrInvalidRequest)
 		return
 	}
 
@@ -170,7 +179,7 @@ func (h *handler) DeleteContact(w http.ResponseWriter, r *http.Request) {
 // UpdateContact godoc
 //
 //	@Summary		Update a contact
-//	@Description	Full replacement of name and phone number for the given contact UUID.
+//	@Description	Full replacement of name and phone number for the given contact UUID. The number is normalized to E.164 (spaces, dashes, dots and brackets removed, a leading 00 becomes +); names are trimmed.
 //	@Tags			contacts
 //	@Accept			json
 //	@Produce		json
@@ -191,18 +200,9 @@ func (h *handler) UpdateContact(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req UpdateContactRequest
-	err = json.NewDecoder(r.Body).Decode(&req)
+	err = decodeJSON(r, &req)
 	if err != nil {
 		h.handleError(w, errors.Join(ErrInvalidJSON, err))
-		return
-	}
-
-	// full update; partial updates (PATCH) not yet supported
-	if req.Name == "" ||
-		req.Number == "" ||
-		len(req.Name) > MaxUsernameLength ||
-		len(req.Number) > MaxPhonenumberLength {
-		h.handleError(w, ErrInvalidRequest)
 		return
 	}
 
