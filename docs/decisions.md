@@ -255,8 +255,9 @@ this is low priority; details go in a short design note when it's scheduled.
   serves it at `/` and proxies `/api/` to the API with the prefix stripped
   (`nginx/nginx.conf`).
 - It is a developer and test tool, not a product surface. It gets no special access.
-- Gap: `ui/` is **not tracked in git**, yet `docker-compose.yml` mounts it and
-  `CLAUDE.md` lists it. It needs to be committed (S06).
+- Tracked in git since `chore/ui-track` (S06), with a relative API base (`/api`), guards
+  for empty selections and visible network errors. No automated tests (no JS test setup);
+  check changes by hand in the browser.
 
 ## D10: SMS gateway interface and providers (ACCEPTED)
 
