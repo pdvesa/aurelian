@@ -26,11 +26,14 @@ func decodeJSON(r *http.Request, v any) error {
 		return fmt.Errorf("decodeJSON: %w", err)
 	}
 	err = dec.Decode(&struct{}{})
-	if !errors.Is(err, io.EOF) {
+	if errors.Is(err, io.EOF) {
+		return nil
+	}
+	if err == nil {
 		return errors.New("decodeJSON: unexpected trailing data")
 	}
 
-	return nil
+	return fmt.Errorf("decodeJSON: unexpected trailing data: %w", err)
 }
 
 type handler struct {
@@ -52,13 +55,13 @@ func NewHandler(s service, l logging.Logger) *handler {
 // CreateContact godoc
 //
 //	@Summary		Create a contact
-//	@Description	Creates a new contact with a name and phone number. Returns the new contact's UUID. The number is normalized to E.164 (spaces, dashes, dots and brackets removed, a leading 00 becomes +); names are trimmed.
+//	@Description	Creates a new contact with a name and phone number. Returns the new contact's UUID. The number is normalized to E.164 (spaces, dashes, dots and parentheses removed, a "(0)" after the country code is removed, a leading 00 becomes +); names are trimmed.
 //	@Tags			contacts
 //	@Accept			json
 //	@Produce		json
 //	@Param			request	body		CreateContactRequest	true	"Contact details"
 //	@Success		201		{string}	string					"Contact UUID"
-//	@Failure		400		{object}	ErrorResponse			"Invalid request body or missing/oversized fields"
+//	@Failure		400		{object}	ErrorResponse			"Invalid JSON (unknown fields or trailing data rejected), or an invalid name or number"
 //	@Failure		500		{object}	ErrorResponse			"Internal server error"
 //	@Router			/contacts [post]
 func (h *handler) CreateContact(w http.ResponseWriter, r *http.Request) {
@@ -179,14 +182,14 @@ func (h *handler) DeleteContact(w http.ResponseWriter, r *http.Request) {
 // UpdateContact godoc
 //
 //	@Summary		Update a contact
-//	@Description	Full replacement of name and phone number for the given contact UUID. The number is normalized to E.164 (spaces, dashes, dots and brackets removed, a leading 00 becomes +); names are trimmed.
+//	@Description	Full replacement of name and phone number for the given contact UUID. The number is normalized to E.164 (spaces, dashes, dots and parentheses removed, a "(0)" after the country code is removed, a leading 00 becomes +); names are trimmed.
 //	@Tags			contacts
 //	@Accept			json
 //	@Produce		json
 //	@Param			id		path		string				true	"Contact UUID"
 //	@Param			request	body		UpdateContactRequest	true	"Updated contact fields"
 //	@Success		200		{object}	Contact				"Updated contact"
-//	@Failure		400		{object}	ErrorResponse		"Invalid UUID, body, or field values"
+//	@Failure		400		{object}	ErrorResponse		"Invalid UUID, invalid JSON (unknown fields or trailing data rejected), or an invalid name or number"
 //	@Failure		404		{object}	ErrorResponse		"Contact not found"
 //	@Failure		500		{object}	ErrorResponse		"Internal server error"
 //	@Router			/contacts/{id} [put]

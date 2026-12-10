@@ -62,6 +62,12 @@ func validateContact(name, number *string) error {
 	if strings.ContainsFunc(*name, unicode.IsControl) {
 		return fmt.Errorf("%w: name: control character", ErrInvalidRequest)
 	}
+	if strings.ContainsFunc(*name, isForbiddenNameRune) {
+		return fmt.Errorf("%w: name: forbidden character", ErrInvalidRequest)
+	}
+	if !strings.ContainsFunc(*name, isVisibleRune) {
+		return fmt.Errorf("%w: name: nothing visible", ErrInvalidRequest)
+	}
 
 	n, err := normalizeNumber(*number)
 	if err != nil {
@@ -72,8 +78,30 @@ func validateContact(name, number *string) error {
 	return nil
 }
 
-// normalizeNumber strips formatting characters and requires E.164.
+// isForbiddenNameRune reports whether r is a control, line/paragraph separator,
+// bidi override/embedding/isolate or invisible-spacing character. ZWNJ, ZWJ, LRM
+// and RLM are allowed because real names and emoji use them.
+func isForbiddenNameRune(r rune) bool {
+	switch {
+	case unicode.IsControl(r), unicode.In(r, unicode.Zl, unicode.Zp):
+		return true
+	case r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069:
+		return true
+	case r == 0x200B, r == 0x2060, r == 0xFEFF:
+		return true
+	}
+
+	return false
+}
+
+func isVisibleRune(r rune) bool {
+	return !unicode.IsSpace(r) && !unicode.Is(unicode.Cf, r)
+}
+
+// normalizeNumber trims, drops the "(0)" trunk prefix, strips formatting characters and requires E.164.
 func normalizeNumber(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	s = strings.ReplaceAll(s, "(0)", "")
 	s = strings.NewReplacer(" ", "", "-", "", ".", "", "(", "", ")", "").Replace(s)
 	if strings.HasPrefix(s, "00") {
 		s = "+" + s[2:]
@@ -96,12 +124,12 @@ func NewService(r repository, l logging.Logger) service {
 }
 
 func (s *svc) createContact(ctx context.Context, req CreateContactRequest) (Contact, error) {
-	s.log.Debug("create contact request", "req", req)
-
 	err := req.validate()
 	if err != nil {
 		return Contact{}, err
 	}
+
+	s.log.Debug("create contact request", "req", req)
 
 	contact, err := s.repo.createContact(ctx, req)
 	if err != nil {
@@ -175,12 +203,12 @@ func (s *svc) deleteContact(ctx context.Context, id uuid.UUID) error {
 }
 
 func (s *svc) updateContact(ctx context.Context, id uuid.UUID, req UpdateContactRequest) (Contact, error) {
-	s.log.Debug("update contact request", "req", req)
-
 	err := req.validate()
 	if err != nil {
 		return Contact{}, err
 	}
+
+	s.log.Debug("update contact request", "req", req)
 
 	contact, err := s.repo.updateContact(ctx, id, req)
 	if err != nil {
