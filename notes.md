@@ -120,7 +120,6 @@ Benefits: no `type` string for callers to know or get wrong, no switch in servic
 ### Graceful Shutdown
 
 **Decided: D13** (shutdown order: HTTP, then worker, then DB). The text below is the original analysis.
-- contact: done (refactor/d01-contact).
 
 Currently there is **no graceful shutdown**. `run()` in `cmd/api.go` calls `server.ListenAndServe()` which blocks forever, and `main()` has no signal handling. A `SIGTERM` (docker stop, systemd, Ctrl+C) immediately kills the process.
 
@@ -168,6 +167,7 @@ The original comment in `sms/handlers.go` flagged exactly this: `REMEMBER: make 
 ### Driver Leaking Into Service Layer
 
 **Decided: D01** (sentinels `errNotFound` / `errForeignKey` / `errUnique` in each `error.go`). The text below is the original analysis.
+- contact: done (refactor/d01-contact).
 
 `internal/group/service.go` imports both `github.com/jackc/pgx/v5` and `github.com/jackc/pgx/v5/pgconn` directly. `internal/contact/service.go` imports `pgx/v5` as well. The service layer should not know about the database driver.
 
