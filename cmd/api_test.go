@@ -16,6 +16,8 @@ import (
 
 const guard = 5 * time.Second
 
+const testShutdownTimeout = 5 * time.Second
+
 // chanLogger closes shutdownLogged when "shutting down" is logged.
 type chanLogger struct {
 	once           sync.Once
@@ -58,7 +60,7 @@ func listen(t *testing.T) net.Listener {
 func startServe(ctx context.Context, h http.Handler, ln net.Listener, log *chanLogger) <-chan error {
 	done := make(chan error, 1)
 	go func() {
-		done <- serve(ctx, &http.Server{Handler: h, ReadHeaderTimeout: guard}, ln, log)
+		done <- serve(ctx, &http.Server{Handler: h, ReadHeaderTimeout: guard}, ln, log, testShutdownTimeout)
 	}()
 	return done
 }
