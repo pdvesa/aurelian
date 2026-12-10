@@ -1019,8 +1019,6 @@ func TestGroupTrimmingAndBoundaries(t *testing.T) {
 	})
 
 	t.Run("create with whitespace-only name returns 400", func(t *testing.T) {
-		t.Skip("BUG: whitespace-only name/number passes validation and is stored empty")
-
 		body := fmt.Sprintf(`{"sender_id":"%s","name":"   "}`, defaultSenderID)
 		response := sendJSON(t, http.MethodPost, createURL, body)
 		defer response.Body.Close()
@@ -1029,8 +1027,6 @@ func TestGroupTrimmingAndBoundaries(t *testing.T) {
 	})
 
 	t.Run("update with whitespace-only name returns 400", func(t *testing.T) {
-		t.Skip("BUG: whitespace-only name/number passes validation and is stored empty")
-
 		id := mustCreateGroup(t, "VIP")
 
 		response := sendJSON(t, http.MethodPut, fmt.Sprintf("%s/groups/%s", testServer.URL, id), `{"name":"   "}`)
