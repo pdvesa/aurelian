@@ -254,6 +254,7 @@ The send flow is: parse request → split into contactIDs/groupIDs → fetch pho
 - [S01] gccgo shadows the real Go toolchain (dev env; impact: high; effort: S)
   Why: `/usr/bin/go` is gccgo 1.18 and comes before `/usr/local/go/bin` (go1.26.2) on PATH, so `go` fails on `go.mod` ("invalid go version '1.26.1'"), and so does gopls in VS Code. Every agent brief currently has to `export PATH=/usr/local/go/bin:$PATH`.
   Proposal: reorder PATH in the shell profile (or remove the gccgo-go package). Until then, add one line about it under Commands in CLAUDE.md.
+  Status: **done** (2026-12-10): owner removed `gccgo-go` and prepends `/usr/local/go/bin` in `~/.bashrc`; `go` is go1.26.2 for shells, agents and gopls. Briefs no longer need the PATH export.
 - [S02] Delete dead code (simplification; impact: low; effort: S)
   Why: `internal/json` (`WriteJSONResponse`) is imported nowhere; `internal/error/error.go` is unused and not gofmt-clean on main; sentinels `ErrContactNotUnique`, `ErrGroupNotUnique`, `ErrDatabaseTimeout` are never returned (no UNIQUE constraints exist).
   Proposal: remove the two packages; drop the unused sentinels with D01 (or keep `*NotUnique` only if a UNIQUE constraint is planned).
@@ -305,6 +306,7 @@ The send flow is: parse request → split into contactIDs/groupIDs → fetch pho
 - [S17] Request log has no status code or request ID (observability; impact: med; effort: S)
   Why: `middleware.Log` (`internal/middleware/middleware.go:21-25`) logs method, path and duration only; the `// catch http status` comment (`:33`) shows the intent. Failed requests can't be found or correlated in logs.
   Proposal: wrap the `ResponseWriter` to capture the status, add an `X-Request-ID` (generated with `uuid.New` if absent) to the log line and the response. Pairs with D21 item 5 (same wrapper idea).
+  Status: **approved by the owner 2026-12-10** (capture the response status in the request log; request ID optional, decided in the brief). Branch `feat/log-status` after `chore/remove-dead-code` merges (same file).
 - [S18] Seed sender lives in a schema migration (DB; impact: low; effort: S)
   Why: `migrations/001_create_sender.up.sql:9-17` inserts the `1111…` "Default" sender with a placeholder hash and a fixed phone number, so every environment gets it, and tests depend on it (`defaultSenderID`).
   Proposal: fine for the local tool. Before any shared or production use, move it to a dev/test seed step and keep migrations schema-only.
