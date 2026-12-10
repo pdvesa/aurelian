@@ -135,6 +135,7 @@ What needs to be added:
 - Add unit and integration test branches, consider running migrations programmatically in tests. Integration test location away from package level. (`cmd/main.go`) → Programmatic migrations: **deferred, good idea for later (D17)**. They must use a test database of their own, not the shared dev DB that agents may not migrate.
 - [x] Integration test files renamed to `<domain>_integration_test.go`; contact/group integration tests assert error JSON bodies and Content-Type (test/integration-coverage).
 - [ ] Unit tests (stub repo) for contact/group timeout + 500 paths and every `handleError` mapping, and for `middleware.Log` (test/unit-error-paths). **Not on main** (checked 2026-12-04): `origin/main` has no contact/group/middleware unit test files and there is no `test/unit-error-paths` branch on origin. The earlier tick and the coverage figures (contact 93%, group 94%, middleware 100%) are unverified. Redo after D01/D05, since those change the code under test.
+  → Owner 2026-12-10: a stub-repo suite was written on the D01 branches and removed again (it duplicated the integration suite and started a test server). The timeout and 500-no-leak mapping tests come with D21 (`fix/http-conformance`), in-process; `middleware.Log` tests come with S17 (`feat/log-status`).
 - Not covered on purpose: `config/` and `internal/sms/` (both about to be rewritten). `config/secret_test.go` exists but isn't a proper suite. The rewrites (D11, D07) come with real tests.
 
 ---
@@ -317,3 +318,6 @@ The send flow is: parse request → split into contactIDs/groupIDs → fetch pho
 - [S20] Small consistency nits (schema/docs; impact: low; effort: S)
   Why: `contact_group_members.created_at` is `TIMESTAMP` (no time zone), unlike every other table (`migrations/004_...up.sql:4`). Swagger has `@host localhost:8080` and `@BasePath /` (`cmd/main.go:7-8`), but behind nginx the API lives under `/api`.
   Proposal: fix the column in a later migration (with D12 or S08); set `@BasePath` when the swagger tooling is settled (S07).
+- [S21] Test briefs led to suites that duplicate integration coverage (agent setup; impact: med; effort: S)
+  Why: on the D01 branches the stub-repo handler suites (312 and 389 lines) repeated cases the integration suite already covers and started an `httptest` server; they were removed by owner decision 2026-12-10. The lead's briefs caused it (every route listed, the integration `TestMain` given as the pattern).
+  Proposal: add to `.claude/agents/test-engineer.md` › "What to write": "Unit tests cover only what the integration suite can't reach (timeouts, unexpected errors, pure logic). Test handlers in-process with `httptest.NewRecorder` or by calling the handler with `req.SetPathValue`; never start a server in a unit test." Lead briefs follow this from now on. Owner-only change.

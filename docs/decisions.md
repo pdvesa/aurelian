@@ -487,6 +487,12 @@ Decided by the owner 2026-12-04, after checking the API against RFC 9110.
 7. **The 202 body states the status:** `"status": "pending"` next to `message_id` and
    `status_url` (D07a), as §15.3.3 asks ("describe the request's current status").
 
+**Tests** (owner, 2026-12-10): `fix/http-conformance` adds two small in-process unit tables
+per package: the service mapping (a stub repository returns timeout, cancel or an unexpected
+error → the right sentinel) and `handleError` (each sentinel and an unknown error → status
+and body, with no leaked error text). They use `httptest.NewRecorder`, start no server, and
+repeat nothing the integration suite already covers.
+
 Already conformant, no change: 202 for async send (D07a), 204 without a body, 404 instead
 of 403 for other senders' resources (§15.5.4, D08), `Allow` on 405, `application/json`
 without a charset, 413 (D06), RFC 3339 timestamps.
@@ -508,8 +514,9 @@ without a charset, 413 (D06), RFC 3339 timestamps.
    the whitespace tests). **After those and `fix/graceful-shutdown`:** `feat/body-limit`
    (D06 body limit: middleware, `cmd/api.go` and every `error.go`). The D06 recipient caps
    ship with D07.
-   **After the D01 and D05 branches:** `fix/http-conformance` (D21 items 1–3: contact and
-   group `handlers.go` and `error.go`; the sms side ships with D07). The router JSON wrapper
+   **After the D01 and D05 branches:** `fix/http-conformance` (D21 items 1–3 and the D21 mapping
+   tests: contact and group `handlers.go`, `error.go` and a unit test file each; the sms side
+   ships with D07). The router JSON wrapper
    (D21 item 5) goes in after `feat/body-limit`, because both touch `cmd/api.go`.
    **Any time:** `chore/nginx-json-errors` (D21 item 6, nginx only).
    **After `chore/remove-dead-code`:** `feat/log-status` (S17: request log records the
