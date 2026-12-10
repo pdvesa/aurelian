@@ -45,7 +45,7 @@ Request:
 6. Sendable recipients > 1000 → `ErrTooManyRecipients` (400), nothing stored. Zero
    sendable recipients → `ErrNoValidRecipients` (400, "no valid recipients"), nothing stored.
 7. `outbox.createMessage(ctx, newMessage)`: **one transaction** inserts the `messages` row
-   (`pending`) and all recipient rows (sendable ones `pending`, the rest `failed` as above)
+   and all recipient rows (sendable ones `pending`, the rest `failed` as above)
    with a pgx batch inside the transaction. `group_id` is NULL for direct contacts (today
    the zero UUID is written; Known Bug).
 8. Response **202**, `Content-Type: application/json` (D07a, D21):
@@ -69,6 +69,9 @@ No goroutine is started; nothing is sent on the request path. `/send_sms` is rem
  "recipients": [{"contact_id": "uuid", "status": "pending|sending|sent|failed",
                  "attempts": 1, "sent_at": "...", "error_message": "..."}]}
 ```
+The message `status` is **not stored**: it is derived from the recipients on every lookup
+(owner, 2026-12-10; §8), so it can't drift from them.
+
 No phone numbers or message body in the response (personal data stays out of status
 polling). Invalid UUID → 400 `invalid message_id`; unknown → 404 `message not found`.
 Not scoped per sender until D08. At most 1000 recipients per message (D06), so no paging.
@@ -77,7 +80,6 @@ Not scoped per sender until D08. At most 1000 recipients per message (D06), so n
 
 Up:
 - `ALTER TYPE recipient_status_enum ADD VALUE 'sending' AFTER 'pending';`
-- `ALTER TYPE message_status_enum ADD VALUE 'partial' AFTER 'sent';` (§14.2)
 - `message_recipients`: `attempts INT NOT NULL DEFAULT 0`,
   `next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `claimed_at TIMESTAMPTZ NULL`.
 - Indexes:
@@ -87,20 +89,23 @@ Up:
 - Data:
   - `UPDATE message_recipients SET group_id = NULL WHERE group_id = '00000000-0000-0000-0000-000000000000'`
   - cutover: every existing `pending` recipient → `failed`, `error_message =
-    'legacy: not sent by worker'`; then roll up `messages.status` for the affected messages
-    (same rule as §8).
+    'legacy: not sent by worker'`. (The message status is derived, §8, so nothing else to
+    update.)
 
 Postgres can't *use* an enum value in the same transaction that added it, and
 golang-migrate runs a file as one statement batch. So nothing in this file may reference
-`'sending'` or `'partial'`: that's why the stale-claim index uses `claimed_at IS NOT NULL`
-instead of `status = 'sending'`, and why the cutover roll-up only writes `failed` (legacy
-recipients all become `failed`).
+`'sending'`: that's why the stale-claim index uses `claimed_at IS NOT NULL` instead of
+`status = 'sending'`.
 
-Down: drop the three indexes and three columns; set any `sending` rows back to `pending`
-and any `partial` messages to `sent`; recreate `recipient_status_enum` without `sending`
-and `message_status_enum` without `partial` (rename old type, create new, `ALTER COLUMN ...
-TYPE ... USING status::text::<enum>`, drop old). The two data
+Down: drop the three indexes and three columns; set any `sending` rows back to `pending`;
+recreate `recipient_status_enum` without `sending` (rename old type, create new, `ALTER
+COLUMN ... TYPE ... USING status::text::recipient_status_enum`, drop old). The two data
 updates (zero UUID, legacy cutover) are **not** reversed; the PR must say so (D18 exception).
+
+`messages.status` and `message_status_enum` become unused. Today's send path still inserts
+`status = 'pending'`, so they're dropped by a **second, small migration in slice 5**, when
+that path is removed (§13). Its down migration re-adds the column with default `'pending'`
+(the old values can't be restored; the PR must say so).
 
 Not in this migration: webhook fields (`delivery_status`, `delivery_updated_at`, unique
 `(provider_name, provider_message_id)`). They come with the webhook design (D10).
@@ -133,8 +138,7 @@ type outboxStore interface {
     markSent(ctx context.Context, id uuid.UUID, now time.Time, provider, providerMsgID string) error
     markRetry(ctx context.Context, id uuid.UUID, next time.Time, reason string) error
     markFailed(ctx context.Context, id uuid.UUID, reason string) error
-    failStale(ctx context.Context, cutoff time.Time) ([]uuid.UUID, error) // message IDs touched
-    rollUp(ctx context.Context, messageIDs []uuid.UUID) error
+    failStale(ctx context.Context, cutoff time.Time) (int, error) // rows marked failed
 }
 ```
 `claimedRecipient{ID, MessageID, To, From, Body string/uuid…, Attempts int}`; the exact
@@ -184,21 +188,33 @@ workers without claiming the same row. All worker SQL takes `now` as a parameter
    `backoff(n) = min(30s · 2^(n−1), 15 min)`. `error_message` never contains the phone
    number, the body or the provider's response text (personal data, size); at most 1028
    characters.
-4. Wait for all goroutines, then `rollUp` the distinct message IDs.
+4. Wait for all goroutines.
 5. Return the number of claimed rows.
 
-## 8. Roll-up and stale claims
+## 8. Message status (derived) and stale claims
 
-`rollUp(messageIDs)`: for each message still `pending` with no recipient in
-`pending`/`sending`: all recipients `sent` → `'sent'`; none `sent` → `'failed'`; otherwise
-`'partial'` (§14.2). Recipients stored as `failed` at creation (§2 step 4) count as failed,
-so a message with rejected recipients and the rest sent ends `partial`. Webhooks refine
-this later (D10).
+**Message status is derived on lookup, never stored** (owner, 2026-12-10). The worker,
+retries, stale recovery and later the webhooks only ever write recipient rows; there is no
+second copy to keep in sync. `getMessage` computes it with the recipients:
+```sql
+SELECT CASE
+  WHEN count(*) FILTER (WHERE status IN ('pending','sending')) > 0 THEN 'pending'
+  WHEN count(*) FILTER (WHERE status = 'sent') = count(*)          THEN 'sent'
+  WHEN count(*) FILTER (WHERE status = 'sent') = 0                 THEN 'failed'
+  ELSE 'partial' END
+FROM message_recipients WHERE message_id = $1
+```
+Rule (§14.2): any recipient still `pending`/`sending` → `pending`; all `sent` → `sent`;
+none `sent` → `failed`; otherwise `partial`. Recipients stored as `failed` at creation
+(§2 step 4) count as failed, so "some rejected, the rest sent" is `partial`. Webhooks
+(D10) later extend this one rule (`delivered`/`undelivered`). Cost: at most 1000 rows per
+message (D06) through the `message_id` index. If filtering or listing messages by status
+is ever needed at scale, add a cached column or index then, not before.
 
 `recoverStale(ctx) (int, error)`: `failStale(now − SMS_CLAIM_TTL)` sets `sending` rows
 with an older `claimed_at` to `failed`, `"outcome unknown: claim expired"`, clears
-`claimed_at`, returns the message IDs; then `rollUp` them. A stale claim is never resent
-(the process may have died after the provider accepted it).
+`claimed_at`, and returns how many. A stale claim is never resent (the process may have
+died after the provider accepted it).
 
 ## 9. Run loop and lifecycle (D13)
 
@@ -247,9 +263,10 @@ and a `done` channel. Shutdown order: `server.Shutdown` (15 s) → wait for `don
 - **Integration (real DB, fake gateway, fixed clock):** `createMessage` is atomic (a
   failing batch leaves no message row); `claimDue` never hands the same row to two
   parallel `processBatch` calls; retry scheduling by advancing the clock; attempts
-  exhausted → failed; unknown outcome → failed, not retried; `recoverStale`; `rollUp`;
+  exhausted → failed; unknown outcome → failed, not retried; `recoverStale`;
   a panicking gateway marks the recipient failed and the process survives;
-  `GET /messages/{id}` shape; the 202 body.
+  `GET /messages/{id}` shape; the 202 body; the derived message status for each case
+  (some pending/sending, all sent, none sent, mixed, rejected-at-creation plus sent).
 - **Lifecycle:** `run` returns after cancel; an in-flight send (fake gateway blocks on a
   channel) completes and is recorded before `run` returns. Channels and `select` with a
   timeout, no `time.Sleep`.
@@ -267,7 +284,8 @@ and a `done` channel. Shutdown order: `server.Shutdown` (15 s) → wait for `don
    integration tests. Needs 2 applied.
 4. **Worker** (`feat/sms-worker`): §7–§9, wiring in `main`. Needs 3 and `fix/graceful-shutdown`.
 5. **API switch** (`feat/send-message`): §2, §3, D16 route and body, remove the goroutine
-   and `/send_sms`, update the UI console and README.
+   and `/send_sms`, update the UI console and README; plus the small migration that drops
+   `messages.status` and `message_status_enum` (§4; number assigned in the brief).
 
 ## 14. Decisions (owner, 2026-12-10)
 
@@ -275,6 +293,10 @@ and a `done` channel. Shutdown order: `server.Shutdown` (15 s) → wait for `don
    "destination not allowed", never sent; the rest of the message is sent. The 202 body
    reports them as `"rejected": n` (§2 step 8). Rejected alternative: 400 for the whole
    request (one foreign number would block a whole group).
-2. **Mixed outcome:** `message_status_enum` gets `partial`: all sent → `sent`, none sent →
-   `failed`, some → `partial` (§4, §8). Rejected alternative: `sent` when at least one was
-   sent (hides failures).
+2. **Mixed outcome:** all sent → `sent`, none sent → `failed`, some → `partial`. Rejected
+   alternative: `sent` when at least one was sent (hides failures).
+3. **Message status is derived, not stored** (§8): computed from the recipients on lookup,
+   so the worker, retries, stale recovery and webhooks only write recipient rows.
+   `messages.status` and `message_status_enum` are dropped in slice 5. Rejected
+   alternative: a stored aggregate kept in sync by a roll-up on every path (more code, can
+   drift; fast filtering by status isn't needed today).
