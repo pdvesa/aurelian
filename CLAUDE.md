@@ -48,7 +48,7 @@ internal/<domain>/   contact, group, sms. Each has:
 internal/sms/        also gateway.go (gateway interface + implementations)
 internal/repository  pgx pool setup
 internal/testutil    test pool + Truncate helper
-internal/middleware  logging middleware (error middleware is a commented-out prototype)
+internal/middleware  HTTP middleware (request logging)
 migrations/          golang-migrate, NNN_name.up.sql / .down.sql pairs
 ui/                  test console: static HTML/CSS/vanilla JS served by nginx (D09)
 nginx/, Dockerfile, docker-compose.yml, .github/workflows/   infra and CI
