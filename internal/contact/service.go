@@ -43,57 +43,72 @@ var e164Re = regexp.MustCompile(`^\+[1-9][0-9]{1,14}$`)
 
 // validate normalizes the request in place, then checks it (D05).
 func (r *CreateContactRequest) validate() error {
-	return validateContact(&r.Name, &r.Number)
+	name, number, err := validateContact(r.Name, r.Number)
+	if err != nil {
+		return err
+	}
+	r.Name, r.Number = name, number
+	return nil
 }
 
 // validate normalizes the request in place, then checks it (D05).
 func (r *UpdateContactRequest) validate() error {
-	return validateContact(&r.Name, &r.Number)
-}
-
-func validateContact(name, number *string) error {
-	*name = strings.TrimSpace(*name)
-	if *name == "" {
-		return fmt.Errorf("%w: name: empty", ErrInvalidRequest)
-	}
-	if utf8.RuneCountInString(*name) > MaxUsernameLength {
-		return fmt.Errorf("%w: name: too long", ErrInvalidRequest)
-	}
-	if strings.ContainsFunc(*name, unicode.IsControl) {
-		return fmt.Errorf("%w: name: control character", ErrInvalidRequest)
-	}
-	if strings.ContainsFunc(*name, isForbiddenNameRune) {
-		return fmt.Errorf("%w: name: forbidden character", ErrInvalidRequest)
-	}
-	if !strings.ContainsFunc(*name, isVisibleRune) {
-		return fmt.Errorf("%w: name: nothing visible", ErrInvalidRequest)
-	}
-
-	n, err := normalizeNumber(*number)
+	name, number, err := validateContact(r.Name, r.Number)
 	if err != nil {
 		return err
 	}
-	*number = n
-
+	r.Name, r.Number = name, number
 	return nil
 }
 
-// isForbiddenNameRune reports whether r is a control, line/paragraph separator,
-// bidi override/embedding/isolate or invisible-spacing character. ZWNJ, ZWJ, LRM
-// and RLM are allowed because real names and emoji use them.
+// validateContact returns the trimmed name and the E.164 number, or a wrapped ErrInvalidRequest (D05).
+func validateContact(name, number string) (string, string, error) {
+	name, err := validateName(name)
+	if err != nil {
+		return "", "", err
+	}
+	number, err = normalizeNumber(number)
+	if err != nil {
+		return "", "", err
+	}
+	return name, number, nil
+}
+
+// validateName trims name, then checks it (D05). It returns the trimmed name.
+func validateName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	switch {
+	case name == "":
+		return "", fmt.Errorf("%w: name: empty", ErrInvalidRequest)
+	case utf8.RuneCountInString(name) > MaxUsernameLength:
+		return "", fmt.Errorf("%w: name: too long", ErrInvalidRequest)
+	case strings.ContainsFunc(name, unicode.IsControl):
+		return "", fmt.Errorf("%w: name: control character", ErrInvalidRequest)
+	case strings.ContainsFunc(name, isForbiddenNameRune):
+		return "", fmt.Errorf("%w: name: forbidden character", ErrInvalidRequest)
+	case !strings.ContainsFunc(name, isVisibleRune):
+		return "", fmt.Errorf("%w: name: nothing visible", ErrInvalidRequest)
+	}
+	return name, nil
+}
+
+// isForbiddenNameRune reports whether r is a line or paragraph separator, a bidi
+// override, embedding or isolate, or an invisible-spacing character. Control
+// characters are rejected separately. ZWNJ, ZWJ, LRM and RLM are allowed because
+// real names and emoji use them.
 func isForbiddenNameRune(r rune) bool {
 	switch {
-	case unicode.IsControl(r), unicode.In(r, unicode.Zl, unicode.Zp):
+	case unicode.In(r, unicode.Zl, unicode.Zp):
 		return true
 	case r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069:
 		return true
 	case r == 0x200B, r == 0x2060, r == 0xFEFF:
 		return true
 	}
-
 	return false
 }
 
+// isVisibleRune reports whether r is neither whitespace nor a format (Cf) character.
 func isVisibleRune(r rune) bool {
 	return !unicode.IsSpace(r) && !unicode.Is(unicode.Cf, r)
 }

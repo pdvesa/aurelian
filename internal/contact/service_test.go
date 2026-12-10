@@ -58,8 +58,7 @@ func TestValidateContactName(t *testing.T) {
 	}
 	for _, tc := range valid {
 		t.Run("valid "+tc.name, func(t *testing.T) {
-			name, num := tc.in, number
-			err := validateContact(&name, &num)
+			name, num, err := validateContact(tc.in, number)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -92,8 +91,7 @@ func TestValidateContactName(t *testing.T) {
 	}
 	for _, tc := range invalid {
 		t.Run("invalid "+tc.name, func(t *testing.T) {
-			name, num := tc.in, number
-			err := validateContact(&name, &num)
+			_, _, err := validateContact(tc.in, number)
 			if !errors.Is(err, ErrInvalidRequest) {
 				t.Fatalf("got %v, want ErrInvalidRequest", err)
 			}
@@ -117,8 +115,7 @@ func TestValidateContactNameReasons(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.want+" "+tc.in, func(t *testing.T) {
-			name, num := tc.in, "+358401234567"
-			err := validateContact(&name, &num)
+			_, _, err := validateContact(tc.in, "+358401234567")
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("got %v, want reason %q", err, tc.want)
 			}
@@ -127,8 +124,7 @@ func TestValidateContactNameReasons(t *testing.T) {
 }
 
 func TestValidateContactNumberError(t *testing.T) {
-	name, num := "Bob", "040123456"
-	err := validateContact(&name, &num)
+	_, _, err := validateContact("Bob", "040123456")
 	if !errors.Is(err, ErrInvalidRequest) {
 		t.Fatalf("got %v, want ErrInvalidRequest", err)
 	}

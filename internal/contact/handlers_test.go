@@ -7,14 +7,9 @@ import (
 )
 
 func TestDecodeJSON(t *testing.T) {
-	type body struct {
-		Name string `json:"name"`
-	}
-
 	t.Run("valid body decodes", func(t *testing.T) {
 		r := httptest.NewRequest("POST", "/", strings.NewReader(`{"name":"Bob"}`))
-		var b body
-		err := decodeJSON(r, &b)
+		b, err := decodeJSON[CreateContactRequest](r)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -25,8 +20,7 @@ func TestDecodeJSON(t *testing.T) {
 
 	t.Run("valid body with trailing newline decodes", func(t *testing.T) {
 		r := httptest.NewRequest("POST", "/", strings.NewReader("{\"name\":\"Bob\"}\n"))
-		var b body
-		err := decodeJSON(r, &b)
+		b, err := decodeJSON[CreateContactRequest](r)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -45,8 +39,7 @@ func TestDecodeJSON(t *testing.T) {
 	for _, tc := range bad {
 		t.Run(tc.name, func(t *testing.T) {
 			r := httptest.NewRequest("POST", "/", strings.NewReader(tc.body))
-			var b body
-			err := decodeJSON(r, &b)
+			_, err := decodeJSON[CreateContactRequest](r)
 			if err == nil {
 				t.Fatal("expected error, got nil")
 			}

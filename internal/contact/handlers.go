@@ -17,23 +17,29 @@ const (
 	MaxUsernameLength    = 255 // from migrations
 )
 
-// decodeJSON decodes a single JSON value, rejecting unknown fields and trailing data.
-func decodeJSON(r *http.Request, v any) error {
+// requestBody lists the types a handler may decode from a request body.
+type requestBody interface {
+	CreateContactRequest | UpdateContactRequest
+}
+
+// decodeJSON decodes a single JSON value of type T, rejecting unknown fields and
+// trailing data. On error it returns the zero value of T.
+func decodeJSON[T requestBody](r *http.Request) (T, error) {
+	var zero T
+	var v T
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
-	err := dec.Decode(v)
-	if err != nil {
-		return fmt.Errorf("decodeJSON: %w", err)
+	if err := dec.Decode(&v); err != nil {
+		return zero, fmt.Errorf("decodeJSON: %w", err)
 	}
-	err = dec.Decode(&struct{}{})
+	err := dec.Decode(&struct{}{})
 	if errors.Is(err, io.EOF) {
-		return nil
+		return v, nil
 	}
 	if err == nil {
-		return errors.New("decodeJSON: unexpected trailing data")
+		return zero, errors.New("decodeJSON: unexpected trailing data")
 	}
-
-	return fmt.Errorf("decodeJSON: unexpected trailing data: %w", err)
+	return zero, fmt.Errorf("decodeJSON: unexpected trailing data: %w", err)
 }
 
 type handler struct {
@@ -67,8 +73,7 @@ func NewHandler(s service, l logging.Logger) *handler {
 func (h *handler) CreateContact(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
-	var req CreateContactRequest
-	err := decodeJSON(r, &req)
+	req, err := decodeJSON[CreateContactRequest](r)
 	if err != nil {
 		h.handleError(w, errors.Join(ErrInvalidJSON, err))
 		return
@@ -202,8 +207,7 @@ func (h *handler) UpdateContact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req UpdateContactRequest
-	err = decodeJSON(r, &req)
+	req, err := decodeJSON[UpdateContactRequest](r)
 	if err != nil {
 		h.handleError(w, errors.Join(ErrInvalidJSON, err))
 		return
