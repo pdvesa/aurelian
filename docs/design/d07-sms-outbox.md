@@ -1,0 +1,270 @@
+# D07 design: persistent SMS outbox and worker
+
+Status: **draft for owner review** (2026-12-10). Written by the lead; briefs for D07 are
+written from this file once it's agreed. Decisions it implements: D07, D07a, D16, D10,
+D06 (caps), D05 (message rules), D13 (worker shutdown), D21 (status codes), D03 (split
+interfaces), D11 (config).
+
+## 1. Goals and non-goals
+
+Goals:
+- No send is lost on restart or crash.
+- A paid SMS is never sent twice when the outcome is ambiguous (at-most-once on doubt).
+- Bounded work: a fixed number of concurrent gateway calls, timeouts on every call.
+- Status is visible per message and per recipient (`GET /messages/{id}`).
+- Testable without sleeps: single-pass functions and an injected clock.
+
+Non-goals (later, separate designs): provider status webhooks (`delivered`/`undelivered`,
+D10), multi-provider routing, scheduled sends, per-sender quotas over time, SMS segment
+counting (D19), auth scoping (D08).
+
+## 2. Request path: `POST /send_message` (D16)
+
+Request:
+```json
+{"sender_id": "uuid", "message": "Hello", "contact_ids": ["uuid"], "group_ids": ["uuid"]}
+```
+
+`service.sendMessage(ctx, req)` does, in order:
+1. `req.validate()` (D05, D06):
+   - `message`: not whitespace-only, ≤ 1028 characters, control characters only `\n`/`\r`.
+   - `sender_id` not `uuid.Nil`.
+   - at least one of `contact_ids` / `group_ids` non-empty; duplicate IDs removed;
+     `len(contact_ids) + len(group_ids)` ≤ 100, else `ErrTooManyRecipients` (400).
+2. `resolver.senderNumber(ctx, senderID)`: not found → `ErrSenderNotFound` (400, D21).
+3. `resolver.resolve(ctx, contactIDs, groupIDs)` → recipients `[{contact_id, group_id, number}]`
+   plus `notFound{contact_ids, group_ids}`. A group that exists but has no members is
+   *not* "not found"; it just contributes nothing.
+4. Per recipient, before anything is stored:
+   - the stored number goes through `normalizeNumber` (D05; sms gets its own copy of the
+     contact package's function, since D02 forbids importing it); not E.164 → recipient is
+     stored as `failed`, `error_message = "invalid number"`, never sent;
+   - if `SMS_ALLOWED_PREFIXES` is set and the number matches none → stored as `failed`,
+     `"destination not allowed"`, never sent (D06; see open question 1).
+5. `deduplicateByPhone` on the sendable recipients (kept from today's code).
+6. Sendable recipients > 1000 → `ErrTooManyRecipients` (400), nothing stored. Zero
+   sendable recipients → `ErrNoValidRecipients` (400, "no valid recipients"), nothing stored.
+7. `outbox.createMessage(ctx, newMessage)`: **one transaction** inserts the `messages` row
+   (`pending`) and all recipient rows (sendable ones `pending`, the rest `failed` as above)
+   with a pgx batch inside the transaction. `group_id` is NULL for direct contacts (today
+   the zero UUID is written; Known Bug).
+8. Response **202**, `Content-Type: application/json` (D07a, D21):
+   ```json
+   {"message_id": "uuid", "status": "pending", "status_url": "/messages/uuid",
+    "recipients": 12, "not_found": {"contact_ids": [], "group_ids": []}}
+   ```
+   `recipients` counts the sendable ones.
+
+No goroutine is started; nothing is sent on the request path. `/send_sms` is removed (D16).
+
+## 3. `GET /messages/{id}` (D07a)
+
+200:
+```json
+{"id": "uuid", "sender_id": "uuid", "status": "pending|sent|failed", "created_at": "...",
+ "recipients": [{"contact_id": "uuid", "status": "pending|sending|sent|failed",
+                 "attempts": 1, "sent_at": "...", "error_message": "..."}]}
+```
+No phone numbers or message body in the response (personal data stays out of status
+polling). Invalid UUID → 400 `invalid message_id`; unknown → 404 `message not found`.
+Not scoped per sender until D08. At most 1000 recipients per message (D06), so no paging.
+
+## 4. Schema: one migration (number assigned in the brief, D18)
+
+Up:
+- `ALTER TYPE recipient_status_enum ADD VALUE 'sending' AFTER 'pending';`
+- `message_recipients`: `attempts INT NOT NULL DEFAULT 0`,
+  `next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `claimed_at TIMESTAMPTZ NULL`.
+- Indexes:
+  - due rows: `ON message_recipients (next_attempt_at) WHERE status = 'pending'`
+  - stale claims: `ON message_recipients (claimed_at) WHERE claimed_at IS NOT NULL`
+  - `ON message_recipients (message_id)`
+- Data:
+  - `UPDATE message_recipients SET group_id = NULL WHERE group_id = '00000000-0000-0000-0000-000000000000'`
+  - cutover: every existing `pending` recipient → `failed`, `error_message =
+    'legacy: not sent by worker'`; then roll up `messages.status` for the affected messages
+    (same rule as §8).
+
+Postgres can't *use* an enum value in the same transaction that added it, and
+golang-migrate runs a file as one statement batch. So nothing in this file may reference
+`'sending'`: that's why the stale-claim index uses `claimed_at IS NOT NULL` instead of
+`status = 'sending'`.
+
+Down: drop the three indexes and three columns; set any `sending` rows back to `pending`;
+recreate `recipient_status_enum` without `sending` (rename old type, create new, `ALTER
+COLUMN ... TYPE ... USING status::text::recipient_status_enum`, drop old). The two data
+updates (zero UUID, legacy cutover) are **not** reversed; the PR must say so (D18 exception).
+
+Not in this migration: webhook fields (`delivery_status`, `delivery_updated_at`, unique
+`(provider_name, provider_message_id)`). They come with the webhook design (D10).
+
+## 5. Package layout (`internal/sms`)
+
+| File | Contents |
+|---|---|
+| `gateway.go` | `smsGateway` interface: `send(ctx, outboundSMS) (sendResult, error)`, `name() string`; `outboundSMS{From, To, Body}`, `sendResult{ProviderMessageID}` (D10) |
+| `gateway_dryrun.go` | `dryrunGateway`: no network; returns `dryrun-<uuid>`; logs message length at Debug |
+| `error.go` | gateway sentinels `errGatewayRetryable`, `errGatewayPermanent`, `errGatewayUnknown`; repo sentinels `errNotFound`, `errUnavailable` (D01, D21); API sentinels below |
+| `service.go` | `recipientResolver` and `outboxStore` interfaces (consumer side, D03); `sendMessage`, `getMessage`; request types and `validate()` |
+| `worker.go` | `worker`, `newWorker`, `processBatch`, `recoverStale`, `run` |
+| `repository.go` | `PGXRepository` implements both interfaces; all SQL |
+| `handlers.go` | `SendMessage` (`POST /send_message`), `GetMessage` (`GET /messages/{id}`) |
+
+`genericGateway` and `routerGateway` are deleted (D10). Constructors panic on nil (D03).
+
+Interfaces (unexported, in `service.go`):
+```go
+type recipientResolver interface {
+    senderNumber(ctx context.Context, senderID uuid.UUID) (string, error)
+    resolve(ctx context.Context, contactIDs, groupIDs []uuid.UUID) (resolved, error)
+}
+
+type outboxStore interface {
+    createMessage(ctx context.Context, m newMessage) (uuid.UUID, error)
+    getMessage(ctx context.Context, id uuid.UUID) (messageView, error)
+    claimDue(ctx context.Context, now time.Time, limit int) ([]claimedRecipient, error)
+    markSent(ctx context.Context, id uuid.UUID, now time.Time, provider, providerMsgID string) error
+    markRetry(ctx context.Context, id uuid.UUID, next time.Time, reason string) error
+    markFailed(ctx context.Context, id uuid.UUID, reason string) error
+    failStale(ctx context.Context, cutoff time.Time) ([]uuid.UUID, error) // message IDs touched
+    rollUp(ctx context.Context, messageIDs []uuid.UUID) error
+}
+```
+`claimedRecipient{ID, MessageID, To, From, Body string/uuid…, Attempts int}`; the exact
+field list goes in the repository brief.
+
+## 6. Claiming (one statement)
+
+```sql
+WITH due AS (
+    SELECT id
+    FROM message_recipients
+    WHERE status = 'pending' AND next_attempt_at <= $1
+    ORDER BY next_attempt_at
+    LIMIT $2
+    FOR UPDATE SKIP LOCKED
+)
+UPDATE message_recipients r
+SET status = 'sending', claimed_at = $1, attempts = r.attempts + 1
+FROM due, messages m, senders s
+WHERE r.id = due.id AND m.id = r.message_id AND s.id = m.sender_id
+RETURNING r.id, r.message_id, r.phone_number, r.attempts, m.body, s.phonenumber
+```
+`$1` = the worker's clock, `$2` = batch size. `SKIP LOCKED` lets several API instances run
+workers without claiming the same row. All worker SQL takes `now` as a parameter; no
+`NOW()` in worker queries (testable with a fixed clock).
+
+## 7. One worker pass: `processBatch(ctx) (int, error)`
+
+1. If `ctx` is done, return 0 (stop claiming on shutdown).
+2. `claimDue` with a 5 s DB timeout.
+3. For each claimed row, acquire the semaphore (`SMS_WORKER_CONCURRENCY`) and start a
+   goroutine that:
+   - has `defer recover()`: a panic logs Error with `recipient_id` and marks the
+     recipient `failed`, `"internal error"` (ambiguous → at-most-once);
+   - sends with `context.WithTimeout(context.WithoutCancel(ctx), SMS_GATEWAY_TIMEOUT)`, so
+     shutdown doesn't cut a send in half;
+   - records the outcome with its own `context.WithTimeout(context.WithoutCancel(ctx), 5s)`:
+
+| Gateway result | Record |
+|---|---|
+| success | `markSent(id, now, gw.name(), providerMsgID)` |
+| `errGatewayRetryable` and `attempts < SMS_MAX_ATTEMPTS` | `markRetry(id, now + backoff(attempts), "retryable: <short>")`, back to `pending` |
+| `errGatewayRetryable` and attempts exhausted | `markFailed(id, "gave up after N attempts")` |
+| `errGatewayPermanent` | `markFailed(id, "rejected by provider")` |
+| `errGatewayUnknown` or anything else | `markFailed(id, "outcome unknown")`, never retried |
+
+   `backoff(n) = min(30s · 2^(n−1), 15 min)`. `error_message` never contains the phone
+   number, the body or the provider's response text (personal data, size); at most 1028
+   characters.
+4. Wait for all goroutines, then `rollUp` the distinct message IDs.
+5. Return the number of claimed rows.
+
+## 8. Roll-up and stale claims
+
+`rollUp(messageIDs)`: for each message still `pending` with no recipient in
+`pending`/`sending`, set `status = 'sent'` if at least one recipient is `sent`, else
+`'failed'` (see open question 2). Webhooks refine this later (D10).
+
+`recoverStale(ctx) (int, error)`: `failStale(now − SMS_CLAIM_TTL)` sets `sending` rows
+with an older `claimed_at` to `failed`, `"outcome unknown: claim expired"`, clears
+`claimed_at`, returns the message IDs; then `rollUp` them. A stale claim is never resent
+(the process may have died after the provider accepted it).
+
+## 9. Run loop and lifecycle (D13)
+
+`run(ctx) error`: `recoverStale` once; then loop: stop when `ctx` is done; `n, err :=
+processBatch(ctx)`; on error log it and wait one poll interval; if `n == 0` wait one poll
+interval (`select` on `ctx.Done()` and a timer); every 30 iterations `recoverStale`.
+
+`main` (after `fix/graceful-shutdown`): start `go worker.run(ctx)` with the signal context
+and a `done` channel. Shutdown order: `server.Shutdown` (15 s) → wait for `done` (at most
+20 s; in-flight sends finish under their own timeouts) → `db.Close()`. compose's
+`stop_grace_period: 40s` covers both.
+
+## 10. Configuration (D11)
+
+| Key | Default | Rule |
+|---|---|---|
+| `SMS_PROVIDER` | `dryrun` | known provider name (D10) |
+| `SMS_WORKER_CONCURRENCY` | 10 | 1–100 |
+| `SMS_WORKER_BATCH` | 50 | 1–1000 |
+| `SMS_WORKER_POLL` | `1s` | > 0 |
+| `SMS_MAX_ATTEMPTS` | 5 | 1–20 |
+| `SMS_GATEWAY_TIMEOUT` | `10s` | > 0 |
+| `SMS_CLAIM_TTL` | `2m` | > gateway timeout + 5 s |
+| `SMS_ALLOWED_PREFIXES` | empty (all allowed, startup warning) | each `+` and 1–6 digits (D06) |
+
+## 11. Errors and status codes (D21)
+
+| Sentinel | Status | Message |
+|---|---|---|
+| `ErrInvalidJSON` | 400 | `invalid json body` |
+| `ErrInvalidRequest` | 400 | `invalid request parameter(s)` |
+| `ErrTooManyRecipients` | 400 | `too many recipients` |
+| `ErrNoValidRecipients` | 400 | `no valid recipients` |
+| `ErrSenderNotFound` | 400 | `sender not found` (ID in the body, D21) |
+| `ErrInvalidMessageID` | 400 | `invalid message_id` |
+| `ErrMessageNotFound` | 404 | `message not found` |
+| `ErrServiceUnavailable` | 503 | `service temporarily unavailable` (D21) |
+
+413 comes from `feat/body-limit` (D06).
+
+## 12. Testing
+
+- **Unit:** `validate` (message rules, caps, dedup of IDs), `normalizeNumber`,
+  `backoff`, outcome classification, `deduplicateByPhone`; handlers with a stub service
+  in-process (`httptest.NewRecorder`, no server; notes S21).
+- **Integration (real DB, fake gateway, fixed clock):** `createMessage` is atomic (a
+  failing batch leaves no message row); `claimDue` never hands the same row to two
+  parallel `processBatch` calls; retry scheduling by advancing the clock; attempts
+  exhausted → failed; unknown outcome → failed, not retried; `recoverStale`; `rollUp`;
+  a panicking gateway marks the recipient failed and the process survives;
+  `GET /messages/{id}` shape; the 202 body.
+- **Lifecycle:** `run` returns after cancel; an in-flight send (fake gateway blocks on a
+  channel) completes and is recorded before `run` returns. Channels and `select` with a
+  timeout, no `time.Sleep`.
+- **Fake gateway** (test files only): records calls behind a mutex; per-number behaviour:
+  ok, retryable, permanent, unknown, panic, block-until-released.
+
+## 13. Slices (branches, in order; all go through test-engineer and reviewer)
+
+0. **D11 config refactor** (`refactor/config`): `(value, error)` parsing, no secret
+   defaults, the SMS keys above, validation, the `NewConfig` debug log and its tests.
+1. **D10 gateway** (`feat/sms-gateway`): new interface, dry-run gateway, sentinels, delete
+   the old gateways; adapt today's send goroutine to the new interface so nothing breaks.
+2. **Migration** (`feat/sms-outbox-schema`): §4. The owner applies it from the branch (D18).
+3. **Repository** (`feat/sms-outbox-store`): both interfaces' SQL (§5, §6, §8), with
+   integration tests. Needs 2 applied.
+4. **Worker** (`feat/sms-worker`): §7–§9, wiring in `main`. Needs 3 and `fix/graceful-shutdown`.
+5. **API switch** (`feat/send-message`): §2, §3, D16 route and body, remove the goroutine
+   and `/send_sms`, update the UI console and README.
+
+## 14. Open questions for the owner
+
+1. **Disallowed destinations (D06 allowlist).** Proposed: those recipients are stored as
+   `failed`, "destination not allowed", and the rest of the message is sent. Alternative:
+   reject the whole request with 400.
+2. **Mixed outcome.** Proposed: a message is `sent` if at least one recipient was sent, and
+   per-recipient status tells the rest. Alternative: add a `partial` status to
+   `message_status_enum`.

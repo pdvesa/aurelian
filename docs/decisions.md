@@ -181,7 +181,7 @@ warning is logged.
 
 ## D07: Persistent SMS outbox and worker (ACCEPTED as direction)
 
-Summary only. A separate implementation design (`docs/design/d07-sms-outbox.md`) is
+Summary only. The implementation design is `docs/design/d07-sms-outbox.md` (draft 2026-12-10); it is
 written and agreed before any D07 brief.
 
 - **Problem:** sends run in a fire-and-forget goroutine (`sms/service.go:208`), so they're
