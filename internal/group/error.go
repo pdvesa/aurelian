@@ -15,15 +15,19 @@ import (
 // could also make ErrGroup... etc. functions to make error returns more pleasant to read
 // i think the error struct with status code/details/whatever set in service and/or handler would be easier to maintain than ghazillion diffirent domain errors
 
+// errNotFound and errForeignKey are used only between repository and service (D01).
+var (
+	errNotFound   = errors.New("not found")
+	errForeignKey = errors.New("foreign key violation")
+)
+
 var (
 	ErrGroupNotFound    = errors.New("group not found")
-	ErrGroupNotUnique   = errors.New("group already exists")
 	ErrNonExisting      = errors.New("resource does not exist") // for join tables, should differ which key is failing
 	ErrInvalidJSON      = errors.New("invalid json body")
 	ErrInvalidRequest   = errors.New("invalid request parameter(s)")
 	ErrInvalidGroupID   = errors.New("invalid group_id")
 	ErrInvalidContactID = errors.New("invalid contact_id")
-	ErrDatabaseTimeout  = errors.New("database timeout")
 	ErrRequestTimeout   = errors.New("request timeout")
 )
 
@@ -40,10 +44,6 @@ func (h *handler) handleError(w http.ResponseWriter, err error) {
 	case errors.Is(err, ErrGroupNotFound):
 		status = http.StatusNotFound
 		message = ErrGroupNotFound.Error()
-
-	case errors.Is(err, ErrGroupNotUnique):
-		status = http.StatusConflict
-		message = ErrGroupNotUnique.Error()
 
 	case errors.Is(err, ErrNonExisting):
 		status = http.StatusNotFound
@@ -64,10 +64,6 @@ func (h *handler) handleError(w http.ResponseWriter, err error) {
 	case errors.Is(err, ErrInvalidContactID):
 		status = http.StatusBadRequest
 		message = ErrInvalidContactID.Error()
-
-	case errors.Is(err, ErrDatabaseTimeout):
-		status = http.StatusGatewayTimeout
-		message = ErrDatabaseTimeout.Error()
 
 	case errors.Is(err, ErrRequestTimeout):
 		status = http.StatusRequestTimeout
