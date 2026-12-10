@@ -312,6 +312,7 @@ The send flow is: parse request → split into contactIDs/groupIDs → fetch pho
 - [S16] `make full-up` drops the whole database (dev workflow; impact: med; effort: S)
   Why: `Makefile` `full-up` runs `migrate ... down` and then `up`. migrate asks for confirmation, but answering `y` drops every table and all local data each time the full stack starts.
   Proposal: drop the `down` line (migrations are idempotent with `up`). Keep destructive resets in `db-reset`/`nuke` only. Owner's call.
+  Status: **done** (chore/makefile, 2026-12-10): full-up no longer migrates down; nuke is project-scoped; db-down keeps data.
 - [S17] Request log has no status code or request ID (observability; impact: med; effort: S)
   Why: `middleware.Log` (`internal/middleware/middleware.go:21-25`) logs method, path and duration only; the `// catch http status` comment (`:33`) shows the intent. Failed requests can't be found or correlated in logs.
   Proposal: wrap the `ResponseWriter` to capture the status, add an `X-Request-ID` (generated with `uuid.New` if absent) to the log line and the response. Pairs with D21 item 5 (same wrapper idea).
