@@ -69,6 +69,7 @@ because the repo turns "0 rows affected on ON CONFLICT DO NOTHING" into `ErrNoRo
 **Rollout.** One branch per domain: `refactor/d01-contact` and `refactor/d01-group` (they
 are independent and can run in parallel). The sms package gets D01 as part of the D07
 rewrite. Lint enforcement (depguard) is suggestion S04 and needs the owner.
+**Status:** contact done (#22), group done (#23); sms comes with D07.
 
 ## D02: Domain packages are independent (ACCEPTED, in effect)
 
@@ -304,6 +305,13 @@ this is low priority; details go in a short design note when it's scheduled.
   struct per provider. `GATEWAY_*` and `GatewayConfig` go away with the generic gateway
   (D10). `.env_example` and the `api` environment in `docker-compose.yml` (today only
   `DB_*`, `HTTP_ADDRESS`, `HTTP_PORT`) are updated in the same branch.
+- **Debug log of the config (owner, 2026-12-10).** Put `slog.Debug("api config", "cfg", cfg)`
+  back at the end of `NewConfig` (#16 removed it). It's safe: `Secret` is redacted by tint
+  (the `-debug` handler), JSON and text alike (verified 2026-12-10). The branch adds two
+  tests: a tint case in `TestSlogDoesNotLeak`, and a reflection test that fails if any
+  `Config` field whose name contains `Pass`, `Token`, `Secret` or `Key` is not a
+  `config.Secret`, so a new provider credential can't slip into the debug log as a plain
+  string.
 
 **Validation** (`validate()` is a pure function, unit-tested table-driven):
 - Ports (`HTTP_PORT`, `DB_PORT`): 1–65535. Today 0 is accepted.
@@ -518,29 +526,28 @@ without a charset, 413 (D06), RFC 3339 timestamps.
 
 ## Planned order
 
-1. **Owner sign-off:** no decisions open (2026-12-04).
-2. **Can start now, independent of each other (no shared files; run about 3 at a time):**
-   - `chore/remove-dead-code` (D04: delete `internal/error/`, `internal/json/` and the
-     `middleware.Error` prototype; the unused sentinels go in the D01 branches)
-   - `refactor/d01-contact` (contact `repository.go`, `service.go`, `error.go`)
-   - `refactor/d01-group` (group `repository.go`, `service.go`, `error.go`)
-   - `fix/graceful-shutdown` (D13 HTTP part and D14 server settings: `cmd/main.go`,
-     `cmd/api.go`)
-   - `fix/db-pool-timeouts` (D15: `internal/repository/repository.go`)
-3. **After D01 for that domain:** `fix/<domain>-validation` (D05; un-skips
-   the whitespace tests). **After those and `fix/graceful-shutdown`:** `feat/body-limit`
-   (D06 body limit: middleware, `cmd/api.go` and every `error.go`). The D06 recipient caps
-   ship with D07.
-   **After the D01 and D05 branches:** `fix/http-conformance` (D21 items 1–3 and the D21 mapping
-   tests: contact and group `handlers.go`, `error.go` and a unit test file each; the sms side
-   ships with D07). The router JSON wrapper
-   (D21 item 5) goes in after `feat/body-limit`, because both touch `cmd/api.go`.
-   **Any time:** `chore/nginx-json-errors` (D21 item 6, nginx only).
-   **After `chore/remove-dead-code`:** `feat/log-status` (S17: request log records the
-   response status; `internal/middleware`).
-   **After `fix/graceful-shutdown` and `feat/log-status`:** `feat/request-deadline` (D15
-   request deadline: `internal/middleware`, `cmd/api.go`; same files as those two).
-   **Any time, as the next migration:** `fix/sender-delete-restrict` (D12).
-4. **SMS:** D11 config refactor → D10 gateway and dry-run → D07 design doc → D07 branches
-   (D16 included; S06 first, for the UI).
+Updated 2026-12-10. **Done:** decisions (#19), `chore/remove-dead-code` (#20), S17/S01
+notes (#21), `refactor/d01-contact` (#22), `refactor/d01-group` (#23). **Waiting for a
+PR:** `chore/ui-track`.
+
+1. **Open decisions:** none.
+2. **Can start now, no shared code files (about 3 at a time):**
+   - `fix/contact-validation`, `fix/group-validation` (D05; un-skip the whitespace tests)
+   - `fix/graceful-shutdown` (D13 HTTP part, D14 server settings: `cmd/main.go`, `cmd/api.go`)
+   - `fix/db-pool-timeouts` (D15 pool settings and `statement_timeout`:
+     `internal/repository/repository.go`)
+   - `feat/log-status` (S17: `internal/middleware`)
+   - `chore/nginx-json-errors` (D21 item 6, nginx only)
+   - `fix/sender-delete-restrict` (D12, as the next migration)
+3. **Then, one after another where they share files:**
+   - `fix/http-conformance` after the D05 branches (D21 items 1–3 and the D21 mapping
+     tests: contact and group `handlers.go`, `error.go` and a unit test file each; the sms
+     side ships with D07)
+   - `feat/body-limit` after `fix/http-conformance` and `fix/graceful-shutdown` (D06 body
+     limit: middleware, `cmd/api.go`, every `error.go`; the recipient caps ship with D07)
+   - `feat/request-deadline` after `fix/graceful-shutdown` and `feat/log-status` (D15
+     request deadline: `internal/middleware`, `cmd/api.go`)
+   - the router JSON wrapper (D21 item 5) after `feat/body-limit` (`cmd/api.go`)
+4. **SMS:** D11 config refactor (including the `NewConfig` debug log) → D10 gateway and
+   dry-run → D07 design doc → D07 branches (D16 included; needs `chore/ui-track` merged).
 5. **Later, low priority:** D08 (then JWT if wanted), the D17 items, D19, D20.

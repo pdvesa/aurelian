@@ -119,6 +119,7 @@ Benefits: no `type` string for callers to know or get wrong, no switch in servic
 - SMS gateway: in reality multiple providers would be configured and selected from config. `routerGateway` stub exists but does nothing. (`internal/sms/gateway.go`, `cmd/api.go`) → **D10**: one provider chosen by `SMS_PROVIDER`; the router stub is deleted; routing is deferred.
 - `GatewayConfig` holds both user/pass and token fields — some providers use one, some the other. Consider a typed secret wrapper that doesn't print to logs. (`config/config.go`) Secret wrapper done (`config.Secret`, fix/secret-redaction). → **D11**: `GatewayConfig` is replaced by one struct per provider.
 - `getEnvInt` returns `-1` on parse failure to signal `validate()` of a bad value — this is fragile. Consider returning `(int, error)` instead. (`config/config.go`) → **D11**.
+- Put back the `NewConfig` debug log of the whole config (`slog.Debug("api config", "cfg", cfg)`, removed in #16); `Secret` makes it safe. → **D11** (with a tint test and a secret-field guard test).
 - HTTP timeout is the same value for Read, Write, and Idle — consider splitting these. (`cmd/api.go`) → **D14**.
 
 ### Graceful Shutdown
@@ -173,6 +174,7 @@ The original comment in `sms/handlers.go` flagged exactly this: `REMEMBER: make 
 
 **Decided: D01** (sentinels `errNotFound` / `errForeignKey` / `errUnique` in each `error.go`). The text below is the original analysis.
 - contact: done (refactor/d01-contact).
+- group: done (refactor/d01-group). sms comes with D07.
 
 `internal/group/service.go` imports both `github.com/jackc/pgx/v5` and `github.com/jackc/pgx/v5/pgconn` directly. `internal/contact/service.go` imports `pgx/v5` as well. The service layer should not know about the database driver.
 
@@ -305,7 +307,7 @@ The send flow is: parse request → split into contactIDs/groupIDs → fetch pho
   Proposal: switch on an allowlist of table names (or `pgx.Identifier{table}.Sanitize()`). Trivial lane.
 - [S15] `query :=` instead of `const query` (style; impact: low; effort: S)
   Why: `internal/contact/repository.go:183`, `internal/group/repository.go:191,213,234` deviate from the house rule.
-  Proposal: make them `const`; fold into the D01 branches for those files rather than a separate change. contact part done (refactor/d01-contact).
+  Proposal: make them `const`; fold into the D01 branches for those files rather than a separate change. contact part done (refactor/d01-contact); group part done (refactor/d01-group). Status: **done** (#22, #23).
 - [S16] `make full-up` drops the whole database (dev workflow; impact: med; effort: S)
   Why: `Makefile` `full-up` runs `migrate ... down` and then `up`. migrate asks for confirmation, but answering `y` drops every table and all local data each time the full stack starts.
   Proposal: drop the `down` line (migrations are idempotent with `up`). Keep destructive resets in `db-reset`/`nuke` only. Owner's call.
