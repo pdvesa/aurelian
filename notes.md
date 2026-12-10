@@ -280,6 +280,7 @@ The send flow is: parse request → split into contactIDs/groupIDs → fetch pho
 - [S06] `ui/` is not tracked in git (infra; impact: med; effort: S)
   Why: `docker-compose.yml` mounts `./ui` and `CLAUDE.md`/D09 describe it, but `git ls-files ui` is empty, so a clean clone (and every agent worktree) has no console; `make full-up` serves an empty nginx root.
   Proposal: owner commits `ui/index.html` (empty `ui/html/`, `ui/js/` can be dropped) in a `chore/ui-track` branch.
+  Status: **done** (chore/ui-track, 2026-12-10): console tracked; relative API base, empty-selection guards, network errors shown.
 - [S07] Untracked generated Swagger breaks the local build (DX; impact: med; effort: S)
   Why: `docs/docs.go` (untracked) imports `github.com/swaggo/swag`, which isn't in `go.mod`, so `go build ./...`, `go vet` and `go test ./...` fail in the owner's checkout (and gopls); `twiliotest.go` (untracked) is entirely commented out with no package clause, so the root package fails to parse. `origin/main` itself is green.
   Proposal: either generate only `swagger.json/yaml` (`swag init --outputTypes json,yaml`) and add a `make swagger` target, or add `docs/docs.go` to `.gitignore`; move or delete `twiliotest.go`. Owner's call (dependency/tooling).
