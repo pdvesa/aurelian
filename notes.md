@@ -149,7 +149,7 @@ What needs to be added:
 
 ~~**`ContactID` parameter casing**~~ **Done** (checked 2026-12-04: `internal/group/service.go:163` uses `contactID`). Original note: in `internal/group/service.go`, the method implementations `addContact` and `removeContact` use `ContactID` (capital C) as the parameter name, but the interface declaration uses `contactID` (lowercase). This compiles fine since parameter names in interface declarations are optional, but the impl is inconsistent with Go convention for unexported identifiers. Should be `contactID`.
 
-**`internal/json` package** — the package is named `json`, which shadows `encoding/json` for any file that imports both. The `JSONResponse` struct is noted as poorly named and the package is marked as "USELESS ABS BASICALLY". `WriteJSONResponse` is a useful helper but the package and struct name are worth revisiting. ~~Consider moving `WriteJSONResponse` into a shared `internal/httputil` or just inlining it (it's three lines).~~ **Decided:** delete the package; it's imported nowhere (S02, D04).
+**`internal/json` package** — the package is named `json`, which shadows `encoding/json` for any file that imports both. The `JSONResponse` struct is noted as poorly named and the package is marked as "USELESS ABS BASICALLY". `WriteJSONResponse` is a useful helper but the package and struct name are worth revisiting. ~~Consider moving `WriteJSONResponse` into a shared `internal/httputil` or just inlining it (it's three lines).~~ **Decided:** delete the package; it's imported nowhere (S02, D04). **Done:** package removed (chore/remove-dead-code).
 
 **Join table operation naming** — `// join table operations + naming` comment on the service interface in `internal/group/service.go` signals that `addContact` / `removeContact` / `listContact` living on the group service is a naming/ownership question. These could arguably live on a dedicated membership service or be named `AddMember` / `RemoveMember` to make the group ownership more explicit. → **D17**: rename rejected (churn, no behavior change).
 
@@ -236,14 +236,14 @@ The send flow is: parse request → split into contactIDs/groupIDs → fetch pho
 - A note that the handler protocol could theoretically be swapped (gRPC etc.) since business logic lives in the service layer. (`cmd/api.go`)
 
 ### Middleware
-- Currently only logging middleware is active. Commented-out error-propagation middleware exists in `internal/middleware/middleware.go` as an alternative error-handling prototype.
+- Currently only logging middleware is active. Commented-out error-propagation middleware exists in `internal/middleware/middleware.go` as an alternative error-handling prototype. → Prototype removed (chore/remove-dead-code, D04).
 - If more middleware is needed, consider adopting `chi` or a similar router. (`internal/middleware/middleware.go`) → **D14**: stay on stdlib `ServeMux` (router dependency rejected).
 
 ---
 
 ## Discarded / Experimental Files
 
-- `internal/error/error.go` — scratch pad for error type ideas. Not used anywhere. Remove or commit to one approach. → **Remove** (D04, S02).
+- `internal/error/error.go` — scratch pad for error type ideas. Not used anywhere. Remove or commit to one approach. → **Removed** (chore/remove-dead-code).
 - `twiliotest.go` — manual Twilio gateway test script. Lives at repo root, not tracked in git. As of 2026-12-04 the whole file is commented out (no package clause), so the root package fails to parse locally (S07). Move to `scripts/` or delete when no longer needed. Agents never run it (`CLAUDE.md`).
 - `routerGateway` in `internal/sms/gateway.go` — stub that returns nil, placeholder for a future router-based SMS provider. → **Delete** (D10).
 
@@ -257,7 +257,7 @@ The send flow is: parse request → split into contactIDs/groupIDs → fetch pho
 - [S02] Delete dead code (simplification; impact: low; effort: S)
   Why: `internal/json` (`WriteJSONResponse`) is imported nowhere; `internal/error/error.go` is unused and not gofmt-clean on main; sentinels `ErrContactNotUnique`, `ErrGroupNotUnique`, `ErrDatabaseTimeout` are never returned (no UNIQUE constraints exist).
   Proposal: remove the two packages; drop the unused sentinels with D01 (or keep `*NotUnique` only if a UNIQUE constraint is planned).
-  Status: adopted into D04 (2026-12-04); sentinels removed until a UNIQUE constraint exists.
+  Status: adopted into D04 (2026-12-04); sentinels removed until a UNIQUE constraint exists. Packages removed in chore/remove-dead-code; the unused sentinels go in the D01 branches.
 - [S03] CI doesn't check formatting (CI; impact: med; effort: S)
   Why: `gofmt -l .` prints `internal/error/error.go` on main, yet CI is green (`.github/workflows/ci.yml` has no gofmt step and golangci-lint has no formatter enabled).
   Proposal: add a `test -z "$(gofmt -l .)"` step (or enable `formatters: gofmt` in `.golangci.yml`). Owner-only change.
