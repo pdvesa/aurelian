@@ -167,6 +167,7 @@ The original comment in `sms/handlers.go` flagged exactly this: `REMEMBER: make 
 ### Driver Leaking Into Service Layer
 
 **Decided: D01** (sentinels `errNotFound` / `errForeignKey` / `errUnique` in each `error.go`). The text below is the original analysis.
+- contact: done (refactor/d01-contact).
 
 `internal/group/service.go` imports both `github.com/jackc/pgx/v5` and `github.com/jackc/pgx/v5/pgconn` directly. `internal/contact/service.go` imports `pgx/v5` as well. The service layer should not know about the database driver.
 
@@ -299,7 +300,7 @@ The send flow is: parse request → split into contactIDs/groupIDs → fetch pho
   Proposal: switch on an allowlist of table names (or `pgx.Identifier{table}.Sanitize()`). Trivial lane.
 - [S15] `query :=` instead of `const query` (style; impact: low; effort: S)
   Why: `internal/contact/repository.go:183`, `internal/group/repository.go:191,213,234` deviate from the house rule.
-  Proposal: make them `const`; fold into the D01 branches for those files rather than a separate change.
+  Proposal: make them `const`; fold into the D01 branches for those files rather than a separate change. contact part done (refactor/d01-contact).
 - [S16] `make full-up` drops the whole database (dev workflow; impact: med; effort: S)
   Why: `Makefile` `full-up` runs `migrate ... down` and then `up`. migrate asks for confirmation, but answering `y` drops every table and all local data each time the full stack starts.
   Proposal: drop the `down` line (migrations are idempotent with `up`). Keep destructive resets in `db-reset`/`nuke` only. Owner's call.
