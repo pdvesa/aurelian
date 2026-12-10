@@ -357,6 +357,18 @@ Decided by the owner 2026-12-04.
   `ConnConfig.RuntimeParams["statement_timeout"] = "10s"` as a backstop against
   runaway queries. This fixes the Known Bug "DB pool has no query timeout".
 - Connect and ping with a 5 s timeout context instead of `context.Background()`.
+- **Request deadline (improvement to be made, owner 2026-12-10).** Passing the request `ctx`
+  everywhere is right, but nothing puts a deadline on it. `WriteTimeout` doesn't cancel it
+  (verified); only a client disconnect does, which then aborts the query or the pool wait
+  (verified). So a slow query or an exhausted pool lasts as long as the caller waits:
+  through nginx 60 s and then an HTML 504, and a client without a timeout waits indefinitely.
+  Fix: a small middleware sets `context.WithTimeout` on every request (10 s, always below
+  `HTTP_TIMEOUT`, a constant next to the D14 values). Waiting for a connection and the
+  query then end with `DeadlineExceeded`, which becomes 503 (D21). `statement_timeout`
+  stays as the backstop for background work (the D07 worker), which has no client to
+  disconnect. The comment at `internal/repository/repository.go:17-18` ("until the HTTP
+  server's write timeout closes the client connection") is inaccurate and goes with
+  `fix/db-pool-timeouts`.
 - Settings are constants in `internal/repository` for now (no new env vars).
 - Keep using `*pgxpool.Pool` directly; `database/sql` was considered and not needed.
 - `sslmode=disable` is for local and dev only. A `DB_SSLMODE` setting is required before
@@ -471,7 +483,12 @@ Decided by the owner 2026-12-04, after checking the API against RFC 9110.
    request message" in time, and clients "MAY repeat that request" (§15.5.9). For the send
    endpoint, that risks a double send. `context.DeadlineExceeded` / `Canceled` map to a
    new `ErrServiceUnavailable` ("service temporarily unavailable") → 503 (§15.6.4), which
-   replaces `ErrRequestTimeout`. `Retry-After` is optional.
+   replaces `ErrRequestTimeout`. `Retry-After` is optional. The repository (D01 style) also
+   translates Postgres `57014` (query canceled by `statement_timeout`; verified that pgx
+   returns it as a `PgError`, not as `DeadlineExceeded`) and connection failures into an
+   unexported `errUnavailable`, which maps to the same 503. Everything else stays 500.
+   One small helper per package replaces the ~20 repeated context-error blocks in the
+   services.
 3. **404 only for the target URL.** An ID in the path that doesn't exist → 404. An ID in
    the *body* that doesn't exist (`sender_id` on `POST /groups` and the send endpoint) →
    400 with its own sentinel message (e.g. `sender not found`), because 404 is about the
@@ -521,6 +538,8 @@ without a charset, 413 (D06), RFC 3339 timestamps.
    **Any time:** `chore/nginx-json-errors` (D21 item 6, nginx only).
    **After `chore/remove-dead-code`:** `feat/log-status` (S17: request log records the
    response status; `internal/middleware`).
+   **After `fix/graceful-shutdown` and `feat/log-status`:** `feat/request-deadline` (D15
+   request deadline: `internal/middleware`, `cmd/api.go`; same files as those two).
    **Any time, as the next migration:** `fix/sender-delete-restrict` (D12).
 4. **SMS:** D11 config refactor → D10 gateway and dry-run → D07 design doc → D07 branches
    (D16 included; S06 first, for the UI).

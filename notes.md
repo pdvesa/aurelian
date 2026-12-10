@@ -19,9 +19,13 @@ Design decisions live in [`docs/decisions.md`](docs/decisions.md) (D01–D18, re
 
 - **DB pool has no query timeout** (`internal/repository/repository.go:33`):
   `pgxpool.New` is called with `context.Background()` and no timeout. If the DB becomes slow,
-  client connections will eventually be killed by the HTTP server timeout but the DB queries keep running.
+  ~~client connections will eventually be killed by the HTTP server timeout but the DB queries keep running.~~
+  Corrected 2026-12-10 (verified): the request `ctx` has no deadline and `WriteTimeout` doesn't cancel it.
+  Only a client disconnect cancels it, and then pgx does abort the query or pool wait. So a slow query lasts
+  as long as the caller waits (nginx: 60 s, then HTML 504; a client without a timeout: indefinitely).
   Fix: set `pool_max_conn_idle_time`, `pool_max_conn_lifetime`, or use `pgxpool.ParseConfig` to configure timeouts.
-  **Decided: D15** (`ParseConfig`, pool limits, `statement_timeout`).
+  **Decided: D15** (`ParseConfig`, pool limits, `statement_timeout`, plus a request-deadline middleware as an
+  improvement to be made) and **D21** (`DeadlineExceeded`, `Canceled`, pg `57014` and connection failure → 503).
 
 - **Foreign key cascade on sender delete kills messages** (`migrations/005_create_message.up.sql`):
   `ON DELETE CASCADE` on `messages.sender_id` means deleting a sender wipes all message history.
