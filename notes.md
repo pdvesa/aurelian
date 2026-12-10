@@ -19,9 +19,13 @@ Design decisions live in [`docs/decisions.md`](docs/decisions.md) (D01–D18, re
 
 - **DB pool has no query timeout** (`internal/repository/repository.go:33`):
   `pgxpool.New` is called with `context.Background()` and no timeout. If the DB becomes slow,
-  client connections will eventually be killed by the HTTP server timeout but the DB queries keep running.
+  ~~client connections will eventually be killed by the HTTP server timeout but the DB queries keep running.~~
+  Corrected 2026-12-10 (verified): the request `ctx` has no deadline and `WriteTimeout` doesn't cancel it.
+  Only a client disconnect cancels it, and then pgx does abort the query or pool wait. So a slow query lasts
+  as long as the caller waits (nginx: 60 s, then HTML 504; a client without a timeout: indefinitely).
   Fix: set `pool_max_conn_idle_time`, `pool_max_conn_lifetime`, or use `pgxpool.ParseConfig` to configure timeouts.
-  **Decided: D15** (`ParseConfig`, pool limits, `statement_timeout`).
+  **Decided: D15** (`ParseConfig`, pool limits, `statement_timeout`, plus a request-deadline middleware as an
+  improvement to be made) and **D21** (`DeadlineExceeded`, `Canceled`, pg `57014` and connection failure → 503).
 
 - **Foreign key cascade on sender delete kills messages** (`migrations/005_create_message.up.sql`):
   `ON DELETE CASCADE` on `messages.sender_id` means deleting a sender wipes all message history.
@@ -115,6 +119,7 @@ Benefits: no `type` string for callers to know or get wrong, no switch in servic
 - SMS gateway: in reality multiple providers would be configured and selected from config. `routerGateway` stub exists but does nothing. (`internal/sms/gateway.go`, `cmd/api.go`) → **D10**: one provider chosen by `SMS_PROVIDER`; the router stub is deleted; routing is deferred.
 - `GatewayConfig` holds both user/pass and token fields — some providers use one, some the other. Consider a typed secret wrapper that doesn't print to logs. (`config/config.go`) Secret wrapper done (`config.Secret`, fix/secret-redaction). → **D11**: `GatewayConfig` is replaced by one struct per provider.
 - `getEnvInt` returns `-1` on parse failure to signal `validate()` of a bad value — this is fragile. Consider returning `(int, error)` instead. (`config/config.go`) → **D11**.
+- Put back the `NewConfig` debug log of the whole config (`slog.Debug("api config", "cfg", cfg)`, removed in #16); `Secret` makes it safe. → **D11** (with a tint test and a secret-field guard test).
 - HTTP timeout is the same value for Read, Write, and Idle — consider splitting these. (`cmd/api.go`) → **D14**.
 
 ### Graceful Shutdown
@@ -135,6 +140,7 @@ What needs to be added:
 - Add unit and integration test branches, consider running migrations programmatically in tests. Integration test location away from package level. (`cmd/main.go`) → Programmatic migrations: **deferred, good idea for later (D17)**. They must use a test database of their own, not the shared dev DB that agents may not migrate.
 - [x] Integration test files renamed to `<domain>_integration_test.go`; contact/group integration tests assert error JSON bodies and Content-Type (test/integration-coverage).
 - [ ] Unit tests (stub repo) for contact/group timeout + 500 paths and every `handleError` mapping, and for `middleware.Log` (test/unit-error-paths). **Not on main** (checked 2026-12-04): `origin/main` has no contact/group/middleware unit test files and there is no `test/unit-error-paths` branch on origin. The earlier tick and the coverage figures (contact 93%, group 94%, middleware 100%) are unverified. Redo after D01/D05, since those change the code under test.
+  → Owner 2026-12-10: a stub-repo suite was written on the D01 branches and removed again (it duplicated the integration suite and started a test server). The timeout and 500-no-leak mapping tests come with D21 (`fix/http-conformance`), in-process; `middleware.Log` tests come with S17 (`feat/log-status`).
 - Not covered on purpose: `config/` and `internal/sms/` (both about to be rewritten). `config/secret_test.go` exists but isn't a proper suite. The rewrites (D11, D07) come with real tests.
 
 ---
@@ -168,6 +174,7 @@ The original comment in `sms/handlers.go` flagged exactly this: `REMEMBER: make 
 
 **Decided: D01** (sentinels `errNotFound` / `errForeignKey` / `errUnique` in each `error.go`). The text below is the original analysis.
 - contact: done (refactor/d01-contact).
+- group: done (refactor/d01-group). sms comes with D07.
 
 `internal/group/service.go` imports both `github.com/jackc/pgx/v5` and `github.com/jackc/pgx/v5/pgconn` directly. `internal/contact/service.go` imports `pgx/v5` as well. The service layer should not know about the database driver.
 
@@ -300,7 +307,7 @@ The send flow is: parse request → split into contactIDs/groupIDs → fetch pho
   Proposal: switch on an allowlist of table names (or `pgx.Identifier{table}.Sanitize()`). Trivial lane.
 - [S15] `query :=` instead of `const query` (style; impact: low; effort: S)
   Why: `internal/contact/repository.go:183`, `internal/group/repository.go:191,213,234` deviate from the house rule.
-  Proposal: make them `const`; fold into the D01 branches for those files rather than a separate change. contact part done (refactor/d01-contact).
+  Proposal: make them `const`; fold into the D01 branches for those files rather than a separate change. contact part done (refactor/d01-contact); group part done (refactor/d01-group). Status: **done** (#22, #23).
 - [S16] `make full-up` drops the whole database (dev workflow; impact: med; effort: S)
   Why: `Makefile` `full-up` runs `migrate ... down` and then `up`. migrate asks for confirmation, but answering `y` drops every table and all local data each time the full stack starts.
   Proposal: drop the `down` line (migrations are idempotent with `up`). Keep destructive resets in `db-reset`/`nuke` only. Owner's call.
@@ -317,3 +324,6 @@ The send flow is: parse request → split into contactIDs/groupIDs → fetch pho
 - [S20] Small consistency nits (schema/docs; impact: low; effort: S)
   Why: `contact_group_members.created_at` is `TIMESTAMP` (no time zone), unlike every other table (`migrations/004_...up.sql:4`). Swagger has `@host localhost:8080` and `@BasePath /` (`cmd/main.go:7-8`), but behind nginx the API lives under `/api`.
   Proposal: fix the column in a later migration (with D12 or S08); set `@BasePath` when the swagger tooling is settled (S07).
+- [S21] Test briefs led to suites that duplicate integration coverage (agent setup; impact: med; effort: S)
+  Why: on the D01 branches the stub-repo handler suites (312 and 389 lines) repeated cases the integration suite already covers and started an `httptest` server; they were removed by owner decision 2026-12-10. The lead's briefs caused it (every route listed, the integration `TestMain` given as the pattern).
+  Proposal: add to `.claude/agents/test-engineer.md` › "What to write": "Unit tests cover only what the integration suite can't reach (timeouts, unexpected errors, pure logic). Test handlers in-process with `httptest.NewRecorder` or by calling the handler with `req.SetPathValue`; never start a server in a unit test." Lead briefs follow this from now on. Owner-only change.
