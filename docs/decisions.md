@@ -41,6 +41,7 @@ refer to.
 | D19 | SMS encoding and segment counting | DEFERRED |
 | D20 | Recipients from an external system | DEFERRED |
 | D21 | HTTP protocol conformance | ACCEPTED |
+| D22 | Browser request guards (cross-site requests, DNS rebinding) | ACCEPTED |
 
 ---
 
@@ -175,9 +176,11 @@ branch changes it to the E.164 limit (`+` and 15 digits → 201; 16 digits → 4
 
 Approved by the owner 2026-12-04, kept separate from D05.
 
-- Every request body is wrapped in `http.MaxBytesReader` at **64 KiB** by a middleware.
-  Exceeding it returns **413** with the sentinel `request body too large`; each package's
-  `handleError` gets an `ErrBodyTooLarge` case before `ErrInvalidJSON`.
+- Every request body is limited to **64 KiB** by a middleware. Exceeding it returns **413**
+  `request body too large`. Amended 2026-12-10 (D22): the middleware reads the body through
+  `http.MaxBytesReader` into memory and answers the 413 itself, so no package gets an
+  `ErrBodyTooLarge` sentinel and `handleError` is unchanged. One place covers all three
+  domains, including sms before its D07 rewrite.
 - Send endpoint (`POST /send_message`, D16): at most **100** IDs in the request, and at most **1000** unique
   recipients after group expansion and dedup. Beyond that, 400 with
   `ErrTooManyRecipients` ("too many recipients"). Nothing is stored.
@@ -238,7 +241,8 @@ this is low priority; details go in a short design note when it's scheduled.
 
 - **No auth is intentional for now** (owner's local tool). That holds only while the API is
   reachable from localhost only: compose binds `127.0.0.1` and `make run` binds `localhost`.
-  Exposing it anywhere else requires D08 first.
+  Exposing it anywhere else requires D08 first. Localhost alone doesn't stop the owner's
+  browser from being used against the API; D22 covers that.
 - **No way to create senders is intentional for now.** Senders exist only through the
   migration seed or SQL. Sender management (at least create) is to be added; the D08
   design note covers it together with token issuance.
@@ -520,6 +524,9 @@ Decided by the owner 2026-12-04, after checking the API against RFC 9110.
    body shape, and 429 adds `Retry-After`. Infra change, its own branch.
 7. **The 202 body states the status:** `"status": "pending"` next to `message_id` and
    `status_url` (D07a), as §15.3.3 asks ("describe the request's current status").
+8. **415 for a body that isn't JSON** (§15.5.16, added 2026-12-10): a request with a body
+   whose `Content-Type` isn't `application/json` gets 415. It ships with D22, together with
+   403 for cross-origin requests and 421 for an unknown host (§15.5.20).
 
 **Tests** (owner, 2026-12-10): `fix/http-conformance` adds two small in-process unit tables
 per package: the service mapping (a stub repository returns timeout, cancel or an unexpected
@@ -531,13 +538,62 @@ Already conformant, no change: 202 for async send (D07a), 204 without a body, 40
 of 403 for other senders' resources (§15.5.4, D08), `Allow` on 405, `application/json`
 without a charset, 413 (D06), RFC 3339 timestamps.
 
+## D22: Browser request guards: cross-site requests and DNS rebinding (ACCEPTED)
+
+Owner, 2026-12-10, after the lead's review of contact input handling.
+
+**Problem.** "No auth, because the API is localhost only" (D08) doesn't hold against a
+browser. A page on any site can make the owner's browser send
+`POST http://localhost/api/send_sms` with a JSON body labelled `text/plain`. That is a
+"simple" request, so the browser sends it without a CORS preflight. Our decoder ignores
+`Content-Type`, so the API runs it (a paid SMS send, created contacts). The page can't
+read the response, but the side effect happens. The body-less
+`POST /groups/{groupId}/contacts/{contactId}` is open the same way. **DNS rebinding** goes
+further: the attacker points their own domain at 127.0.0.1, the browser then treats the
+API as same-origin, and the page can read the responses too (every contact).
+
+**Decision.** Four small middlewares in `internal/middleware`, composed in `cmd/api.go`
+(D14). Each answers with the usual `{"status", "message"}` JSON body:
+
+| Check | Rejects | Status and message |
+|---|---|---|
+| Host allowlist | `Host` (port ignored, case-insensitive) other than `localhost`, `127.0.0.1`, `::1` | 421 `unknown host` (§15.5.20) |
+| Cross-origin | an unsafe method (anything but GET, HEAD, OPTIONS) from another origin, by `Sec-Fetch-Site`, or `Origin` vs `Host`. Uses stdlib `http.CrossOriginProtection` (Go 1.25+) with a JSON deny handler | 403 `cross-origin request rejected` |
+| Content type | a request with a body whose media type isn't `application/json` (parameters such as `charset` allowed) | 415 `content type must be application/json` |
+| Body size | a body over 64 KiB (D06) | 413 `request body too large` |
+
+- Order: the request log outermost (so rejections are logged), then the four checks in the
+  table's order, then the mux.
+- The cross-origin check is what closes cross-site requests in current browsers, including
+  the body-less POST. The 415 check is protocol hygiene (D21 item 8) and a second line of
+  defence. Requests without `Sec-Fetch-Site` and `Origin` (curl, tests, server to server)
+  pass. The test console is same-origin and passes.
+- A body-less request (`Content-Length: 0`) needs no `Content-Type`.
+- The host check must see the browser's host on both paths. Direct access (`make run`, the
+  Docker healthcheck on `localhost:8080`) already does. nginx today sends the upstream name
+  (`api:8080`), so a rebinding request through port 80 looks like any other. Fix: one line
+  in `nginx/nginx.conf`, `proxy_set_header Host $http_host;`. The check stays in Go, where
+  it is unit-tested.
+- The allowed hosts are a constant in `cmd/api.go`, like the D14 values. They become config
+  when D08 exposes the API anywhere but localhost.
+- Provider webhooks (D10) are form-encoded, server to server, from a public host. When the
+  webhook route is built it is exempt from the content-type check, and the host list must
+  be config by then (D08 first). Its own protection is the provider's signature check.
+- Not on each handler's Swagger block: README lists these four errors once, as they apply
+  to every route.
+- Tests: in-process unit tests per middleware (`httptest.NewRecorder`, set `req.Host` and
+  headers, no server; S21). The integration suites call the domain handlers without
+  `cmd/api.go`, so they are unaffected.
+
 ---
 
 ## Planned order
 
 Updated 2026-12-10. **Done:** decisions (#19), `chore/remove-dead-code` (#20), S17/S01
-notes (#21), `refactor/d01-contact` (#22), `refactor/d01-group` (#23). **Waiting for a
-PR:** `chore/ui-track`.
+notes (#21), `refactor/d01-contact` (#22), `refactor/d01-group` (#23), lead notes (#24),
+`chore/ui-track` (#25), `chore/makefile` (#26). **Waiting for a PR:**
+`fix/contact-validation`, `fix/group-validation`, `fix/graceful-shutdown`,
+`docs/d07-design`.
 
 1. **Open decisions:** none.
 2. **Can start now, no shared code files (about 3 at a time):**
@@ -552,8 +608,11 @@ PR:** `chore/ui-track`.
    - `fix/http-conformance` after the D05 branches (D21 items 1–3 and the D21 mapping
      tests: contact and group `handlers.go`, `error.go` and a unit test file each; the sms
      side ships with D07)
-   - `feat/body-limit` after `fix/http-conformance` and `fix/graceful-shutdown` (D06 body
-     limit: middleware, `cmd/api.go`, every `error.go`; the recipient caps ship with D07)
+   - `feat/body-limit` (D06 body limit and D22: a new `internal/middleware` file and its
+     test, the wrapping in `cmd/api.go` `setup()`, one line in `nginx/nginx.conf`, README;
+     the recipient caps ship with D07). **First after the waiting PRs, before D11** (owner,
+     2026-12-10). It no longer waits for `fix/http-conformance` (no `error.go` changes).
+     `fix/graceful-shutdown` doesn't touch `setup()`; confirm with a trial merge.
    - `feat/request-deadline` after `fix/graceful-shutdown` and `feat/log-status` (D15
      request deadline: `internal/middleware`, `cmd/api.go`)
    - the router JSON wrapper (D21 item 5) after `feat/body-limit` (`cmd/api.go`)

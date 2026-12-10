@@ -2,7 +2,7 @@
 
 Collected planning comments and TODOs from the codebase. File references are approximate. Collection done by Claude.
 
-Design decisions live in [`docs/decisions.md`](docs/decisions.md) (D01–D18, rewritten 2026-12-04); this file is the backlog, bugs and suggestions.
+Design decisions live in [`docs/decisions.md`](docs/decisions.md) (D01–D22, rewritten 2026-12-04); this file is the backlog, bugs and suggestions.
 
 ---
 
@@ -65,6 +65,15 @@ Design decisions live in [`docs/decisions.md`](docs/decisions.md) (D01–D18, re
   `createRecipients` passes `uuid.Nil`, which pgx writes as `00000000-…`. Every row looks as
   if it came from a group with the all-zero ID. Low impact (nothing reads it). The D07
   rewrite stores NULL, or drops the column if group tracking stays unused.
+
+- **Any website can make the owner's browser call the API** (found 2026-12-10 in the contact
+  input review): no handler checks `Content-Type`, so a cross-site `POST` with a JSON body
+  labelled `text/plain` (no CORS preflight) creates contacts or sends paid SMS through
+  `http://localhost/api/...`. The body-less membership `POST` is open the same way, and DNS
+  rebinding (a hostile domain pointed at 127.0.0.1) can also read the responses. "Localhost
+  only" (D08) doesn't help, since the request comes from the owner's own browser.
+  **Decided: D22** (host allowlist 421, `http.CrossOriginProtection` 403, JSON-only 415,
+  body limit 413; nginx passes `Host`). Branch `feat/body-limit`, not started yet.
 
 - **`CreateGroup` Swagger says 404 for an unknown sender, code returns 400**
   (`internal/group/handlers.go:44` vs `internal/group/service.go:64`). Doc nit. The code is
