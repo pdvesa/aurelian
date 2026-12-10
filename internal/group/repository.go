@@ -3,13 +3,22 @@ package group
 import (
 	"aurelian/internal/logging"
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+const pgForeignKeyViolation = "23503"
+
+func isForeignKeyViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == pgForeignKeyViolation
+}
 
 // this is dependent on callers definition of request which is eh but in this case not world ending
 type repository interface {
@@ -78,6 +87,9 @@ func (repo *PGXRepository) createGroup(ctx context.Context, req CreateGroupReque
 		&group.CreatedAt,
 	)
 	if err != nil {
+		if isForeignKeyViolation(err) {
+			return Group{}, fmt.Errorf("createGroup: %w", errForeignKey)
+		}
 		return Group{}, fmt.Errorf("createGroup: %w", err)
 	}
 
@@ -136,6 +148,9 @@ func (repo *PGXRepository) findGroup(ctx context.Context, id uuid.UUID) (Group, 
 		&group.CreatedAt,
 	)
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Group{}, fmt.Errorf("findGroup: %w", errNotFound)
+		}
 		return Group{}, fmt.Errorf("findGroup: %w", err)
 	}
 
@@ -156,7 +171,7 @@ func (repo *PGXRepository) deleteGroup(ctx context.Context, id uuid.UUID) error 
 	}
 
 	if ct.RowsAffected() == 0 {
-		return fmt.Errorf("deleteGroup: %w", pgx.ErrNoRows)
+		return fmt.Errorf("deleteGroup: %w", errNotFound)
 	}
 
 	return nil
@@ -181,6 +196,9 @@ func (repo *PGXRepository) updateGroup(ctx context.Context, id uuid.UUID, req Up
 		&group.CreatedAt,
 	)
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Group{}, fmt.Errorf("updateGroup: %w", errNotFound)
+		}
 		return Group{}, fmt.Errorf("updateGroup: %w", err)
 	}
 
@@ -188,7 +206,7 @@ func (repo *PGXRepository) updateGroup(ctx context.Context, id uuid.UUID, req Up
 }
 
 func (repo *PGXRepository) addContact(ctx context.Context, groupID, contactID uuid.UUID) error {
-	query := `
+	const query = `
 		INSERT INTO contact_group_members (group_id, contact_id)
 		VALUES ($1, $2)
 		ON CONFLICT DO NOTHING`
@@ -199,18 +217,23 @@ func (repo *PGXRepository) addContact(ctx context.Context, groupID, contactID uu
 		contactID, //$2
 	)
 	if err != nil {
+		if isForeignKeyViolation(err) {
+			return fmt.Errorf("addContact: %w", errForeignKey)
+		}
 		return fmt.Errorf("addContact: %w", err)
 	}
 
+	// ON CONFLICT DO NOTHING affects no rows when the membership already exists.
+	// Adding an existing member is idempotent, so that is success.
 	if ct.RowsAffected() == 0 {
-		return fmt.Errorf("addContact: %w", pgx.ErrNoRows)
+		return nil
 	}
 
 	return nil
 }
 
 func (repo *PGXRepository) removeContact(ctx context.Context, groupID, contactID uuid.UUID) error {
-	query := `
+	const query = `
 		DELETE FROM contact_group_members
 		WHERE group_id = $1 AND contact_id = $2`
 
@@ -224,14 +247,14 @@ func (repo *PGXRepository) removeContact(ctx context.Context, groupID, contactID
 	}
 
 	if ct.RowsAffected() == 0 {
-		return fmt.Errorf("removeContact: %w", pgx.ErrNoRows)
+		return fmt.Errorf("removeContact: %w", errNotFound)
 	}
 
 	return nil
 }
 
 func (repo *PGXRepository) listContact(ctx context.Context, id uuid.UUID) ([]ContactDTO, error) {
-	query := `
+	const query = `
 		SELECT c.id, c.name, c.number
 		FROM contacts c
 		JOIN contact_group_members cgm ON c.id = cgm.contact_id

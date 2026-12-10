@@ -8,8 +8,6 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 type service interface {
@@ -60,8 +58,7 @@ func (s *svc) createGroup(ctx context.Context, req CreateGroupRequest) (Group, e
 	group, err := s.repo.createGroup(ctx, req)
 	if err != nil {
 		// sender key check
-		var pgxErr *pgconn.PgError
-		if errors.As(err, &pgxErr) && pgxErr.Code == "23503" {
+		if errors.Is(err, errForeignKey) {
 			return Group{}, fmt.Errorf("%w: %v", ErrInvalidRequest, err)
 		}
 		if errors.Is(err, context.DeadlineExceeded) {
@@ -98,7 +95,7 @@ func (s *svc) listGroup(ctx context.Context) ([]Group, error) {
 func (s *svc) findGroup(ctx context.Context, id uuid.UUID) (Group, error) {
 	group, err := s.repo.findGroup(ctx, id)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, errNotFound) {
 			return Group{}, fmt.Errorf("%w: %v", ErrGroupNotFound, err)
 		}
 		if errors.Is(err, context.DeadlineExceeded) {
@@ -118,7 +115,7 @@ func (s *svc) findGroup(ctx context.Context, id uuid.UUID) (Group, error) {
 func (s *svc) deleteGroup(ctx context.Context, id uuid.UUID) error {
 	err := s.repo.deleteGroup(ctx, id)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, errNotFound) {
 			return fmt.Errorf("%w: %v", ErrGroupNotFound, err)
 		}
 		if errors.Is(err, context.DeadlineExceeded) {
@@ -140,7 +137,7 @@ func (s *svc) updateGroup(ctx context.Context, id uuid.UUID, req UpdateGroupRequ
 
 	group, err := s.repo.updateGroup(ctx, id, req)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, errNotFound) {
 			return Group{}, fmt.Errorf("%w: %v", ErrGroupNotFound, err)
 		}
 		if errors.Is(err, context.DeadlineExceeded) {
@@ -158,19 +155,12 @@ func (s *svc) updateGroup(ctx context.Context, id uuid.UUID, req UpdateGroupRequ
 }
 
 // addContact adds a contact to a group. Duplicate membership is silently ignored.
-// pgx error 23503 (foreign key violation) means either the group or contact does not exist.
-// The repo uses ON CONFLICT DO NOTHING, which returns ErrNoRows when the membership already exists — treated as success.
+// A foreign key violation from the repo means either the group or contact does not exist.
 func (s *svc) addContact(ctx context.Context, groupID, contactID uuid.UUID) error {
 	err := s.repo.addContact(ctx, groupID, contactID)
 	if err != nil {
-		var pgxErr *pgconn.PgError
-		if errors.As(err, &pgxErr) && pgxErr.Code == "23503" {
+		if errors.Is(err, errForeignKey) {
 			return fmt.Errorf("%w: %v", ErrNonExisting, err)
-		}
-
-		// ON CONFLICT DO NOTHING returns ErrNoRows when the row already exists — not an error.
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
 		}
 
 		if errors.Is(err, context.DeadlineExceeded) {
@@ -189,7 +179,7 @@ func (s *svc) removeContact(ctx context.Context, groupID, contactID uuid.UUID) e
 	err := s.repo.removeContact(ctx, groupID, contactID)
 	if err != nil {
 		// not found
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, errNotFound) {
 			return fmt.Errorf("%w: %v", ErrNonExisting, err)
 		}
 		if errors.Is(err, context.DeadlineExceeded) {
@@ -207,7 +197,7 @@ func (s *svc) removeContact(ctx context.Context, groupID, contactID uuid.UUID) e
 func (s *svc) listContact(ctx context.Context, id uuid.UUID) ([]ContactDTO, error) {
 	_, err := s.repo.findGroup(ctx, id)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, errNotFound) {
 			return nil, fmt.Errorf("%w: %v", ErrGroupNotFound, err)
 		}
 		if errors.Is(err, context.DeadlineExceeded) {
