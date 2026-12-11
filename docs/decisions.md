@@ -75,7 +75,8 @@ rewrite. Lint enforcement (depguard) is suggestion S04 and needs the owner.
 
 - `contact`, `group` and `sms` never import each other. Shared code lives only in
   non-domain packages: `config`, `internal/logging`, `internal/repository`,
-  `internal/middleware`, `internal/testutil`.
+  `internal/middleware`, `internal/testutil`, and since 2026-12-11 `internal/validate`
+  (name and phone number rules) and `internal/httpjson` (strict JSON decoding), both D05.
 - A domain may keep its own read model of another domain's table (`group.ContactDTO`,
   `contact.GroupDTO`, `sms.Contact`). We accept this duplication. When a column changes,
   grep all domains.
@@ -120,7 +121,8 @@ rewrite. Lint enforcement (depguard) is suggestion S04 and needs the owner.
 - **Rejected for now:** a shared `ApiError` type, handlers that return `error` plus error
   middleware (the commented-out `middleware.Error`), and a map instead of the switch.
   Reason: with three packages the switch is readable and Swagger gets a named schema.
-  Revisit when a fourth domain (senders/auth, D08) lands.
+  Revisit when a fourth domain (senders/auth, D08) lands. A shared error response type,
+  if it comes then, goes in `internal/httpjson` next to `Decode`.
 - Delete the scratch code: `internal/error/` and the commented-out `middleware.Error`
   prototype (S02).
 - Remove sentinels that are never returned: `ErrDatabaseTimeout` (contact, group) and
@@ -140,14 +142,84 @@ whitespace bug came from splitting this work: handlers check, the service trims,
 wrong order. Keeping both in the service makes it one step, in the right order, for every
 caller (including non-HTTP ones), and it can be unit-tested without HTTP.
 
+**Shared rules** (owner, 2026-12-11). The rules live once, in non-domain packages (D02),
+and are unit-tested once, there:
+- `internal/validate`: `validate.Name(s) (string, error)` and
+  `validate.PhoneNumber(s) (string, error)` normalize, check, and return the value or a
+  sentinel of that package (`validate.ErrNameEmpty`, `validate.ErrNumberNotE164`, ...).
+  The sentinels never contain the input. A domain's `validate()` wraps them in its own
+  sentinel: `fmt.Errorf("%w: %w", ErrInvalidRequest, err)`. The text stays
+  `invalid request parameter(s): name: empty`, and clients still see only the sentinel
+  message.
+- `internal/httpjson`: `httpjson.Decode[T any](r) (T, error)` with the JSON rules below.
+  Handlers call it directly (`httpjson.Decode[CreateGroupRequest](r)`); there is no
+  per-package wrapper or type list (owner, 2026-12-11).
+- Domain tests cover only the wiring: `validate()` wraps the right sentinels and writes
+  the normalized values back, plus request-specific rules (`sender_id`). Integration tests
+  check each handler once over HTTP.
+
 **Rules.**
 - JSON: `DisallowUnknownFields`, and trailing data after the object is rejected (400
   `ErrInvalidJSON`).
-- Names (contact, group): trim; not empty; ≤ 255 characters (`utf8.RuneCountInString`); no
-  control characters (`unicode.IsControl`).
-- Phone numbers: remove spaces, `-`, `.`, `(`, `)`; a leading `00` becomes `+`. The result
-  must be E.164 (`+`, then 2–15 digits, first digit 1–9) and is stored normalized. Numbers
-  in national format (`040…`) are rejected, since there's no default country.
+- Names (contact, group), an **allowlist** (owner, 2026-12-11): trim (`strings.TrimSpace`);
+  not empty; ≤ 255 characters (`utf8.RuneCountInString`); and every character must be one
+  of:
+  - printable ASCII, U+0020–U+007E: letters, digits, space and punctuation. Group names
+    use punctuation, and the tests use `_`.
+  - a Latin letter with or without precomposed accents (`unicode.Latin` and `Lu`/`Ll`):
+    ä ö å é ü ñ ß ẞ ø æ ł ő ə, Vietnamese. Excluded, because they imitate ASCII letters
+    or punctuation and real alphabets don't need them (amended after review, owner,
+    2026-12-11):
+    - letterlike symbols U+2100–U+214F (the Kelvin sign looks like `K`) and fullwidth
+      forms U+FF00–U+FFEF;
+    - ligatures U+FB00–U+FB06 (`ﬁ`; PDF copy-paste produces `Soﬁa`, which never matches
+      `Sofia`) and single-character digraphs U+0132–U+0133, U+01C4–U+01CC,
+      U+01F1–U+01F3 (`ĳ`, `ǈ`). Croatian and Dutch type these as two letters. This is
+      also why titlecase (`Lt`) isn't in the rule: all four Latin `Lt` letters are such
+      digraphs.
+    - the saltillo U+A78B–U+A78C (`ꞌ`, looks like `'`);
+    - small capitals and phonetic letters: U+1D00–U+1DBF, U+1DF00–U+1DFFF, U+A730–U+A731
+      (`ᴀʟɪᴄᴇ` from "fancy text" generators), and the small capitals inside the IPA block:
+      U+0262, U+026A, U+0274, U+0276, U+0280, U+0281, U+028F, U+0299, U+029B, U+029C,
+      U+029F (`ʙɪʟʟʏ`). The rest of the IPA block U+0250–U+02AF stays allowed: real
+      alphabets use letters from it (Azerbaijani `ə`, `ɛ` and `ɔ` in African languages).
+  - the typographic apostrophe `’` (U+2019), since phones auto-correct `O'Neil`.
+
+  Anything else is `validate.ErrNameForbidden` ("name: character not allowed"): control
+  characters, every invisible or formatting character, NBSP inside a name, emoji, other
+  scripts, combining accents (`e` + U+0301; the precomposed `é` works), invalid UTF-8.
+
+  This replaces the forbidden list of 2026-12-10/11. Two review rounds each found
+  invisible characters missing from that list, and an allowlist has no such gap. It also
+  blocks lookalike letters from other scripts (a Cyrillic `а` in `Аlice`). The cost:
+  names in Cyrillic, Greek, Arabic, CJK and other scripts must be entered transliterated,
+  and group names can't have emoji. The list can be widened later if a real need appears.
+  Existing rows aren't rewritten.
+- Phone numbers (rewritten 2026-12-11, owner; steps 1–3 amended after review the same
+  day), in this order:
+  1. Remove every format character (`unicode.Cf`: bidi marks, LRM, ZWSP, soft hyphen).
+     WhatsApp, Outlook and right-to-left pages wrap copied numbers in them.
+  2. Trim, then a leading `00` becomes `+`.
+  3. The `(0)` rule runs **before** separators are removed, so the written country code
+     marks where the national number starts. A `(0)` is removed only when it directly
+     follows `+` and a country code of 1–3 digits written together. Separators and one
+     pair of parentheses around the country code are allowed (`+44 (0)20 …`,
+     `+358(0)40 …`, `(+44) (0)20 …`, `00 358 (0)40 …`). Any other `(0)` is rejected
+     (`validate.ErrNumberTrunkZero`), because dropping it would silently change the
+     number: `+358 40 123 (0) 4567`, `+44 1 (0) 23 4567`, `+(0)358…`. Without a country
+     code table, 1–3 digits written together count as the country code, so `+441(0)23`
+     and `+35(0)8…` are accepted. That's harmless.
+  4. Remove every whitespace character (`unicode.IsSpace`, so also NBSP, narrow NBSP,
+     thin space), every dash (`unicode.Pd`: `-`, `‐`, `‑`, `–`, `—`, ... plus the minus
+     sign U+2212) and `.`. Numbers copied from web pages, PDFs, Word and macOS contain
+     these. The result must still be strict E.164, so this only removes formatting.
+     It can't detect digits that don't belong to the number, such as an extension
+     written after a space (`+1 555 123 4567 1234`); neither could the old rule.
+  5. Remaining `(` and `)` are removed (`+1 (555) 123-4567`).
+
+  The result must be E.164 (`+`, then 2–15 digits, first digit 1–9) and is stored
+  normalized. Numbers in national format (`040…`) are rejected, since there's no
+  default country.
 - `message`: not trimmed; not whitespace-only; ≤ 1028 characters; control characters
   allowed only for `\n` and `\r` (a NUL byte would otherwise reach Postgres and fail with
   500; a tab isn't in GSM-7 and would force UCS-2, see D19).
