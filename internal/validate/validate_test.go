@@ -148,6 +148,7 @@ func TestPhoneNumber(t *testing.T) {
 		{"+358\t40\t123\t4567", "+358401234567"},
 		{"+358\n40\n123\n4567", "+358401234567"},
 		{"+358 40 123 4567", "+358401234567"},
+		{"+358\u200b401234567", "+358401234567"},
 		// dash variants between digit groups
 		{"+358\u201040\u2010123\u20104567", "+358401234567"},
 		{"+358\u201140\u2011123\u20114567", "+358401234567"},
@@ -200,7 +201,6 @@ func TestPhoneNumber(t *testing.T) {
 		{"", ErrNumberNotE164},
 		{"   ", ErrNumberNotE164},
 		{"+00123", ErrNumberNotE164},
-		{"+358\u200b401234567", ErrNumberNotE164},
 		{"+\uff13\uff15\uff18\uff14\uff10\uff11\uff12\uff13\uff14\uff15\uff16\uff17", ErrNumberNotE164},
 		{"+358 40 123 (0) 4567", ErrNumberTrunkZero},
 		{"+(0)358401234567", ErrNumberTrunkZero},

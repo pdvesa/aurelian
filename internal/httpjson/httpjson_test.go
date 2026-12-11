@@ -36,8 +36,8 @@ func TestDecode(t *testing.T) {
 				if err == nil {
 					t.Fatal("expected error")
 				}
-				if got := errors.Is(err, ErrTrailingData); got != tt.wantTrailing {
-					t.Errorf("errors.Is(err, ErrTrailingData) = %v, want %v (err: %v)", got, tt.wantTrailing, err)
+				if got := errors.Is(err, errTrailingData); got != tt.wantTrailing {
+					t.Errorf("errors.Is(err, errTrailingData) = %v, want %v (err: %v)", got, tt.wantTrailing, err)
 				}
 				if got != (body{}) {
 					t.Errorf("got %+v, want zero value on error", got)

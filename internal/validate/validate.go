@@ -26,8 +26,11 @@ var (
 )
 
 var (
-	e164Re      = regexp.MustCompile(`^\+[1-9][0-9]{1,14}$`)
-	trunkZeroRe = regexp.MustCompile(`^(\+[1-9][0-9]{0,2})\(0\)`)
+	e164Re = regexp.MustCompile(`^\+[1-9][0-9]{1,14}$`)
+	// trunkZeroRe matches "+", a country code of 1-3 digits written together, and a
+	// "(0)" right after it. Separators may sit around the code, and the "+" and code
+	// may be in parentheses: "+44 (0)20", "+358(0)40", "(+44) (0)20", "+ 358 (0)40".
+	trunkZeroRe = regexp.MustCompile(`^\(?\+[\s\p{Z}\p{Pd}\x{2212}.]*([1-9][0-9]{0,2})\)?[\s\p{Z}\p{Pd}\x{2212}.]*\([\s\p{Z}]*0[\s\p{Z}]*\)`)
 )
 
 // Name trims s, then checks it (D05). It returns the trimmed name.
@@ -40,7 +43,7 @@ func Name(s string) (string, error) {
 		return "", ErrNameTooLong
 	case strings.ContainsFunc(s, unicode.IsControl):
 		return "", ErrNameControl
-	case strings.ContainsFunc(s, isForbiddenNameRune):
+	case !utf8.ValidString(s), strings.ContainsFunc(s, isForbiddenNameRune), hasVariationSelectorRun(s):
 		return "", ErrNameForbidden
 	case !strings.ContainsFunc(s, isVisibleRune):
 		return "", ErrNameInvisible
@@ -70,25 +73,41 @@ func isForbiddenNameRune(r rune) bool {
 	return false
 }
 
-// isVisibleRune reports whether r is neither whitespace nor a format (Cf) character.
+// isVisibleRune reports whether r renders as something: a letter, digit, punctuation
+// mark or symbol that isn't default-ignorable. Combining marks, variation selectors,
+// format characters and whitespace alone are not visible.
 func isVisibleRune(r rune) bool {
-	return !unicode.IsSpace(r) && !unicode.Is(unicode.Cf, r)
+	return unicode.In(r, unicode.L, unicode.N, unicode.P, unicode.S) &&
+		!unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r)
 }
 
-// PhoneNumber normalizes s to E.164 (D05): it removes whitespace, dashes and dots,
-// turns a leading 00 into +, removes a (0) directly after the country code,
-// rejects a (0) anywhere else, removes the remaining parentheses, and requires E.164.
-func PhoneNumber(s string) (string, error) {
-	s = strings.Map(func(r rune) rune {
-		if unicode.IsSpace(r) || unicode.Is(unicode.Pd, r) || r == '\u2212' || r == '.' {
-			return -1
+// hasVariationSelectorRun reports whether s has two variation selectors in a row.
+// One after a character is normal (emoji, CJK variant forms); a run can hide data.
+func hasVariationSelectorRun(s string) bool {
+	prev := false
+	for _, r := range s {
+		vs := unicode.Is(unicode.Variation_Selector, r)
+		if vs && prev {
+			return true
 		}
-		return r
-	}, s)
+		prev = vs
+	}
+	return false
+}
+
+// PhoneNumber normalizes s to E.164 (D05): it removes format characters, turns a
+// leading 00 into +, removes a (0) that directly follows the country code (any other
+// (0) is rejected), removes whitespace, dashes, dots and the remaining parentheses,
+// and requires E.164. The (0) rule runs before separators are removed, so the
+// written country code marks where the national number starts.
+func PhoneNumber(s string) (string, error) {
+	s = strings.Map(dropFormat, s)
+	s = strings.TrimSpace(s)
 	if strings.HasPrefix(s, "00") {
 		s = "+" + s[2:]
 	}
-	s = trunkZeroRe.ReplaceAllString(s, "$1")
+	s = trunkZeroRe.ReplaceAllString(s, "+$1")
+	s = strings.Map(dropSeparator, s)
 	if strings.Contains(s, "(0)") {
 		return "", ErrNumberTrunkZero
 	}
@@ -97,4 +116,20 @@ func PhoneNumber(s string) (string, error) {
 		return "", ErrNumberNotE164
 	}
 	return s, nil
+}
+
+// dropFormat removes format characters (bidi marks, LRM, ZWSP, soft hyphen) for strings.Map.
+func dropFormat(r rune) rune {
+	if unicode.Is(unicode.Cf, r) {
+		return -1
+	}
+	return r
+}
+
+// dropSeparator removes whitespace, dashes, the minus sign and dots for strings.Map.
+func dropSeparator(r rune) rune {
+	if unicode.IsSpace(r) || unicode.Is(unicode.Pd, r) || r == '\u2212' || r == '.' {
+		return -1
+	}
+	return r
 }
