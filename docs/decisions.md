@@ -161,37 +161,27 @@ and are unit-tested once, there:
 **Rules.**
 - JSON: `DisallowUnknownFields`, and trailing data after the object is rejected (400
   `ErrInvalidJSON`).
-- Names (contact, group): trim; not empty; ≤ 255 characters (`utf8.RuneCountInString`); no
-  control characters (`unicode.IsControl`). Also forbidden (amended 2026-12-10, after
-  review): line/paragraph separators (U+2028, U+2029), bidi embeddings, overrides and
-  isolates (U+202A–U+202E, U+2066–U+2069), and U+200B, U+2060, U+FEFF. They render as
-  nothing, or reorder what's shown next to the name. A name must also contain at least
-  one visible character (not whitespace, not a format character). ZWJ/ZWNJ (U+200D,
-  U+200C) and LRM/RLM (U+200E, U+200F) stay allowed: real names and emoji use them, which
-  is why the whole format category isn't banned.
-  Also forbidden (amended 2026-12-11, owner):
-  - the Hangul fillers (U+115F, U+1160, U+3164, U+FFA0) and the Braille blank (U+2800).
-    They render as nothing but count as letters or symbols, so a name made only of them
-    passes the visible check.
-  - all tag characters (U+E0000–U+E007F). Each is an invisible copy of an ASCII
-    character, so a name can carry hidden text ("ASCII smuggling"), and two names can
-    look identical while differing. Their one legitimate use, the England, Scotland and
-    Wales flag emoji, is given up.
+- Names (contact, group), an **allowlist** (owner, 2026-12-11): trim (`strings.TrimSpace`);
+  not empty; ≤ 255 characters (`utf8.RuneCountInString`); and every character must be one
+  of:
+  - printable ASCII, U+0020–U+007E: letters, digits, space and punctuation. Group names
+    use punctuation, and the tests use `_`.
+  - a Latin letter, accents included (`unicode.Latin` and `Lu`/`Ll`/`Lt`): ä ö å é ü ñ ß
+    ø æ ł ő, Vietnamese. Not the letterlike symbols (U+2100–U+214F, e.g. the Kelvin sign
+    that looks like `K`) and not the fullwidth forms (U+FF00–U+FFEF), which imitate ASCII.
+  - the typographic apostrophe `’` (U+2019), since phones auto-correct `O'Neil`.
 
-  After review (owner, 2026-12-11):
-  - **Visible** means at least one letter, digit, punctuation or symbol
-    (`unicode.L`, `N`, `P`, `S`) that isn't default-ignorable
-    (`unicode.Other_Default_Ignorable_Code_Point`). This replaces "not whitespace, not a
-    format character". A name made only of a variation selector, a combining accent,
-    CGJ (U+034F) or similar renders as nothing and is rejected. Checked to keep ❤️,
-    combining accents on letters, Hindi, Thai, Chinese with a variant selector, emoji ZWJ
-    sequences and `Ann-Marie O'Neil`.
-  - **No two variation selectors in a row** (`unicode.Variation_Selector`). One after a
-    character is normal (❤️, Japanese variant forms). A run of them is the same
-    hidden-payload trick as tag characters: `Alice` plus invisible selectors.
-  - Invalid UTF-8 is a forbidden character. Over HTTP the JSON decoder already replaces
-    it, but the rules hold for every caller (Postgres would answer 22021 → 500).
-- Phone numbers (rewritten 2026-12-11, owner; steps 1 and 3 amended after review the same
+  Anything else is `validate.ErrNameForbidden` ("name: character not allowed"): control
+  characters, every invisible or formatting character, NBSP inside a name, emoji, other
+  scripts, combining accents (`e` + U+0301; the precomposed `é` works), invalid UTF-8.
+
+  This replaces the forbidden list of 2026-12-10/11. Two review rounds each found
+  invisible characters missing from that list, and an allowlist has no such gap. It also
+  blocks lookalike letters from other scripts (a Cyrillic `а` in `Аlice`). The cost:
+  names in Cyrillic, Greek, Arabic, CJK and other scripts must be entered transliterated,
+  and group names can't have emoji. The list can be widened later if a real need appears.
+  Existing rows aren't rewritten.
+- Phone numbers (rewritten 2026-12-11, owner; steps 1–3 amended after review the same
   day), in this order:
   1. Remove every format character (`unicode.Cf`: bidi marks, LRM, ZWSP, soft hyphen).
      WhatsApp, Outlook and right-to-left pages wrap copied numbers in them.
