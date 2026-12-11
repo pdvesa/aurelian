@@ -152,8 +152,8 @@ and are unit-tested once, there:
   `invalid request parameter(s): name: empty`, and clients still see only the sentinel
   message.
 - `internal/httpjson`: `httpjson.Decode[T any](r) (T, error)` with the JSON rules below.
-  Each domain keeps a small `decodeJSON[T requestBody]` wrapper. Its type set lists the
-  package's request types, so decoding into anything else doesn't compile.
+  Handlers call it directly (`httpjson.Decode[CreateGroupRequest](r)`); there is no
+  per-package wrapper or type list (owner, 2026-12-11).
 - Domain tests cover only the wiring: `validate()` wraps the right sentinels and writes
   the normalized values back, plus request-specific rules (`sender_id`). Integration tests
   check each handler once over HTTP.
