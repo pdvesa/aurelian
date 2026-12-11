@@ -187,9 +187,12 @@ branch changes it to the E.164 limit (`+` and 15 digits → 201; 16 digits → 4
 
 Approved by the owner 2026-12-04, kept separate from D05.
 
-- Every request body is wrapped in `http.MaxBytesReader` at **64 KiB** by a middleware.
-  Exceeding it returns **413** with the sentinel `request body too large`; each package's
-  `handleError` gets an `ErrBodyTooLarge` case before `ErrInvalidJSON`.
+- Every request body is limited to **64 KiB** in nginx: `client_max_body_size 64k;`.
+  Exceeding it returns **413** with the JSON body `request body too large` (`error_page`,
+  D21 item 6). Amended 2026-12-11 (owner): the limit lives only in nginx, not in Go.
+  Production always goes through nginx; the debug build and `make run` are localhost-only
+  with the owner as the only client and need no limit. So there is no Go middleware and
+  no `ErrBodyTooLarge` sentinel.
 - Send endpoint (`POST /send_message`, D16): at most **100** IDs in the request, and at most **1000** unique
   recipients after group expansion and dedup. Beyond that, 400 with
   `ErrTooManyRecipients` ("too many recipients"). Nothing is stored.
@@ -251,6 +254,12 @@ this is low priority; details go in a short design note when it's scheduled.
 - **No auth is intentional for now** (owner's local tool). That holds only while the API is
   reachable from localhost only: compose binds `127.0.0.1` and `make run` binds `localhost`.
   Exposing it anywhere else requires D08 first.
+  Localhost doesn't stop the owner's own browser: until D08, any website can make it send
+  cross-site requests to the API, and DNS rebinding can also read responses (found
+  2026-12-11). Accepted by the owner until D08, since no paid provider is wired yet. D08
+  closes both **only if the token travels in the `Authorization` header, never in a
+  cookie**. A custom header forces a CORS preflight, which we don't answer, and a
+  rebinding page has no token.
 - **No way to create senders is intentional for now.** Senders exist only through the
   migration seed or SQL. Sender management (at least create) is to be added; the D08
   design note covers it together with token issuance.
@@ -528,8 +537,9 @@ Decided by the owner 2026-12-04, after checking the API against RFC 9110.
    through a small wrapper in `cmd/api.go` and return the same `{status, message}` body.
    405 keeps its `Allow` header. Today Go's `ServeMux` answers both in `text/plain`
    (verified). This finishes the old "no mixed text and json" note.
-6. **nginx errors are JSON too.** `error_page` for 429, 502, 503 and 504 returns the same
-   body shape, and 429 adds `Retry-After`. Infra change, its own branch.
+6. **nginx errors are JSON too.** `error_page` for 413, 429, 502, 503 and 504 returns the
+   same body shape, and 429 adds `Retry-After`. Infra change, its own branch, which also
+   sets the D06 body limit.
 7. **The 202 body states the status:** `"status": "pending"` next to `message_id` and
    `status_url` (D07a), as §15.3.3 asks ("describe the request's current status").
 
@@ -560,7 +570,8 @@ notes (#21), `refactor/d01-contact` (#22), `refactor/d01-group` (#23), lead note
    - `fix/db-pool-timeouts` (D15 pool settings and `statement_timeout`:
      `internal/repository/repository.go`)
    - `feat/log-status` (S17: `internal/middleware`)
-   - `chore/nginx-json-errors` (D21 item 6, nginx only)
+   - `chore/nginx-json-errors` (D21 item 6 and the D06 body limit
+     `client_max_body_size 64k`, nginx only)
    - `fix/sender-delete-restrict` (D12, as the next migration)
 3. **Then, one after another where they share files:**
    - `refactor/dto-rename` after the D05 branches (D03 names: `group.Member`,
@@ -570,11 +581,11 @@ notes (#21), `refactor/d01-contact` (#22), `refactor/d01-group` (#23), lead note
    - `fix/http-conformance` after the D05 branches (D21 items 1–3 and the D21 mapping
      tests: contact and group `handlers.go`, `error.go` and a unit test file each; the sms
      side ships with D07)
-   - `feat/body-limit` after `fix/http-conformance` and `fix/graceful-shutdown` (D06 body
-     limit: middleware, `cmd/api.go`, every `error.go`; the recipient caps ship with D07)
    - `feat/request-deadline` after `fix/graceful-shutdown` and `feat/log-status` (D15
      request deadline: `internal/middleware`, `cmd/api.go`)
-   - the router JSON wrapper (D21 item 5) after `feat/body-limit` (`cmd/api.go`)
+   - the router JSON wrapper (D21 item 5) after `fix/graceful-shutdown` (`cmd/api.go`).
+     There's no `feat/body-limit` any more: the body limit is in `chore/nginx-json-errors`,
+     and the D06 recipient caps ship with D07.
 4. **SMS:** D11 config refactor (including the `NewConfig` debug log) → D10 gateway and
    dry-run → D07 design doc → D07 branches (D16 included; needs `chore/ui-track` merged).
 5. **Later, low priority:** D08 (then JWT if wanted), the D17 items, D19, D20.
