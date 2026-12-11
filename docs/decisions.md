@@ -177,19 +177,41 @@ and are unit-tested once, there:
     character, so a name can carry hidden text ("ASCII smuggling"), and two names can
     look identical while differing. Their one legitimate use, the England, Scotland and
     Wales flag emoji, is given up.
-- Phone numbers (rewritten 2026-12-11, owner), in this order:
-  1. Remove every whitespace character (`unicode.IsSpace`, so also NBSP, narrow NBSP,
+
+  After review (owner, 2026-12-11):
+  - **Visible** means at least one letter, digit, punctuation or symbol
+    (`unicode.L`, `N`, `P`, `S`) that isn't default-ignorable
+    (`unicode.Other_Default_Ignorable_Code_Point`). This replaces "not whitespace, not a
+    format character". A name made only of a variation selector, a combining accent,
+    CGJ (U+034F) or similar renders as nothing and is rejected. Checked to keep ❤️,
+    combining accents on letters, Hindi, Thai, Chinese with a variant selector, emoji ZWJ
+    sequences and `Ann-Marie O'Neil`.
+  - **No two variation selectors in a row** (`unicode.Variation_Selector`). One after a
+    character is normal (❤️, Japanese variant forms). A run of them is the same
+    hidden-payload trick as tag characters: `Alice` plus invisible selectors.
+  - Invalid UTF-8 is a forbidden character. Over HTTP the JSON decoder already replaces
+    it, but the rules hold for every caller (Postgres would answer 22021 → 500).
+- Phone numbers (rewritten 2026-12-11, owner; steps 1 and 3 amended after review the same
+  day), in this order:
+  1. Remove every format character (`unicode.Cf`: bidi marks, LRM, ZWSP, soft hyphen).
+     WhatsApp, Outlook and right-to-left pages wrap copied numbers in them.
+  2. Trim, then a leading `00` becomes `+`.
+  3. The `(0)` rule runs **before** separators are removed, so the written country code
+     marks where the national number starts. A `(0)` is removed only when it directly
+     follows `+` and a country code of 1–3 digits written together. Separators and one
+     pair of parentheses around the country code are allowed (`+44 (0)20 …`,
+     `+358(0)40 …`, `(+44) (0)20 …`, `00 358 (0)40 …`). Any other `(0)` is rejected
+     (`validate.ErrNumberTrunkZero`), because dropping it would silently change the
+     number: `+358 40 123 (0) 4567`, `+44 1 (0) 23 4567`, `+(0)358…`. Without a country
+     code table, 1–3 digits written together count as the country code, so `+441(0)23`
+     and `+35(0)8…` are accepted. That's harmless.
+  4. Remove every whitespace character (`unicode.IsSpace`, so also NBSP, narrow NBSP,
      thin space), every dash (`unicode.Pd`: `-`, `‐`, `‑`, `–`, `—`, ... plus the minus
      sign U+2212) and `.`. Numbers copied from web pages, PDFs, Word and macOS contain
-     these. Removing them is safe: the result must still be strict E.164, so this only
-     removes formatting and can't turn garbage into a number.
-  2. A leading `00` becomes `+`.
-  3. A `(0)` directly after the country code (`+` and 1–3 digits) is removed:
-     `+44 (0)20 …` → `+4420…`. A `(0)` anywhere else is rejected
-     (`validate.ErrNumberTrunkZero`): `+358 40 123 (0) 4567` or `+(0)358…`. Dropping it
-     there would silently change the number. Without a country code table, a `(0)` after
-     the first one or two digits of a three-digit code is also accepted; that's harmless.
-  4. Remaining `(` and `)` are removed (`+1 (555) 123-4567`).
+     these. The result must still be strict E.164, so this only removes formatting.
+     It can't detect digits that don't belong to the number, such as an extension
+     written after a space (`+1 555 123 4567 1234`); neither could the old rule.
+  5. Remaining `(` and `)` are removed (`+1 (555) 123-4567`).
 
   The result must be E.164 (`+`, then 2–15 digits, first digit 1–9) and is stored
   normalized. Numbers in national format (`040…`) are rejected, since there's no
