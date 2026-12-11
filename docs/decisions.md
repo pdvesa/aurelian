@@ -166,9 +166,21 @@ and are unit-tested once, there:
   of:
   - printable ASCII, U+0020–U+007E: letters, digits, space and punctuation. Group names
     use punctuation, and the tests use `_`.
-  - a Latin letter, accents included (`unicode.Latin` and `Lu`/`Ll`/`Lt`): ä ö å é ü ñ ß
-    ø æ ł ő, Vietnamese. Not the letterlike symbols (U+2100–U+214F, e.g. the Kelvin sign
-    that looks like `K`) and not the fullwidth forms (U+FF00–U+FFEF), which imitate ASCII.
+  - a Latin letter with or without precomposed accents (`unicode.Latin` and `Lu`/`Ll`):
+    ä ö å é ü ñ ß ẞ ø æ ł ő ə, Vietnamese. Excluded, because they imitate ASCII letters
+    or punctuation and real alphabets don't need them (amended after review, owner,
+    2026-12-11):
+    - letterlike symbols U+2100–U+214F (the Kelvin sign looks like `K`) and fullwidth
+      forms U+FF00–U+FFEF;
+    - ligatures U+FB00–U+FB06 (`ﬁ`; PDF copy-paste produces `Soﬁa`, which never matches
+      `Sofia`) and single-character digraphs U+0132–U+0133, U+01C4–U+01CC,
+      U+01F1–U+01F3 (`ĳ`, `ǈ`). Croatian and Dutch type these as two letters. This is
+      also why titlecase (`Lt`) isn't in the rule: all four Latin `Lt` letters are such
+      digraphs.
+    - the saltillo U+A78B–U+A78C (`ꞌ`, looks like `'`);
+    - small capitals and phonetic letters: U+1D00–U+1DBF, U+1DF00–U+1DFFF, U+A730–U+A731
+      (`ᴀʟɪᴄᴇ` from "fancy text" generators). The IPA block U+0250–U+02AF stays allowed:
+      real alphabets use letters from it (Azerbaijani `ə`).
   - the typographic apostrophe `’` (U+2019), since phones auto-correct `O'Neil`.
 
   Anything else is `validate.ErrNameForbidden` ("name: character not allowed"): control

@@ -336,5 +336,5 @@ The send flow is: parse request → split into contactIDs/groupIDs → fetch pho
   Why: found in the `fix/input-validation` review (2026-12-11). `00` → `+` assumes the international prefix is exactly `00`, so carrier-select prefixes become another country (`009 1 212 555 1234` → `+91…`, `0011 44 20…` → `+1144…`). A trunk zero written without the `(0)` notation is kept (`+44 020 7946 0958` → `+4402079460958`); it can't be rejected in general (Italy keeps its `0`). A bare country code passes (`+44 (0)` → `+44`, since E.164 allows 2 digits).
   Proposal: reject the ambiguous `+CC (0…` without a closing `)`; raise the minimum length to about 7 digits; leave carrier prefixes to the D06 allowlist. Owner's call.
 - [S23] Names can visually reorder the number shown next to them in the console (UI; impact: low; effort: S)
-  Why: `ui/index.html:502,513` renders `${c.name} (${c.number})`. Right-to-left letters and RLM, which D05 allows on purpose, can flip how the number next to the name is displayed.
+  Why: `ui/index.html:502,513` renders `${c.name} (${c.number})`. Right-to-left letters and RLM in a name can flip how the number next to it is displayed. New names can't contain them since the D05 allowlist (2026-12-11), but rows created before it aren't rewritten.
   Proposal: wrap the name in an isolate (`<bdi>` or FSI…PDI) when rendering. Trivial lane.
