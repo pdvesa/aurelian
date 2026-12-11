@@ -47,18 +47,25 @@ func Name(s string) (string, error) {
 }
 
 // notAllowedInName reports whether r may not appear in a name. Allowed (D05):
-// printable ASCII, Latin letters with or without accents, and the typographic
-// apostrophe U+2019. Invalid UTF-8 decodes to U+FFFD and is therefore rejected.
+// printable ASCII, Latin letters (Lu/Ll) with or without precomposed accents, and
+// the typographic apostrophe U+2019. Latin compatibility forms that imitate ASCII
+// letters or punctuation are excluded. Invalid UTF-8 decodes to U+FFFD and is
+// therefore rejected.
 func notAllowedInName(r rune) bool {
 	switch {
 	case r >= 0x20 && r <= 0x7E, r == '\u2019':
 		return false
-	case r >= 0x2100 && r <= 0x214F, r >= 0xFF00 && r <= 0xFFEF:
-		// Letterlike symbols (Kelvin sign, Angstrom sign) and fullwidth forms
-		// look like ordinary letters.
+	case r >= 0x2100 && r <= 0x214F, // letterlike symbols (Kelvin sign)
+		r >= 0xFF00 && r <= 0xFFEF,                                                       // fullwidth forms
+		r >= 0xFB00 && r <= 0xFB06,                                                       // ligatures (fi, fl, ff, ...)
+		r == 0x0132, r == 0x0133, r >= 0x01C4 && r <= 0x01CC, r >= 0x01F1 && r <= 0x01F3, // digraphs (ij, lj, nj, dz)
+		r == 0xA78B, r == 0xA78C, // saltillo, looks like '
+		r >= 0x1D00 && r <= 0x1DBF, r >= 0x1DF00 && r <= 0x1DFFF, r == 0xA730, r == 0xA731, // small capitals, phonetic letters
+		r == 0x0262, r == 0x026A, r == 0x0274, r == 0x0276, r == 0x0280, r == 0x0281,
+		r == 0x028F, r == 0x0299, r == 0x029B, r == 0x029C, r == 0x029F: // IPA small capitals
 		return true
 	}
-	return !unicode.Is(unicode.Latin, r) || !unicode.In(r, unicode.Lu, unicode.Ll, unicode.Lt)
+	return !unicode.Is(unicode.Latin, r) || !unicode.In(r, unicode.Lu, unicode.Ll)
 }
 
 // PhoneNumber normalizes s to E.164 (D05): it removes format characters, turns a

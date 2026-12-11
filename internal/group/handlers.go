@@ -35,7 +35,7 @@ func NewHandler(s service, l logging.Logger) *handler {
 // CreateGroup godoc
 //
 //	@Summary		Create a group
-//	@Description	Creates a contact group owned by the given sender UUID. Returns the new group's UUID. Names are trimmed and may contain only printable ASCII, Latin letters (accents included) and the apostrophe (U+2019).
+//	@Description	Creates a contact group owned by the given sender UUID. Returns the new group's UUID. Names are trimmed and may contain only printable ASCII, Latin letters with precomposed accents (e.g. e-acute, not e + U+0301) and the apostrophe U+2019.
 //	@Tags			groups
 //	@Accept			json
 //	@Produce		json
@@ -163,7 +163,7 @@ func (h *handler) DeleteGroup(w http.ResponseWriter, r *http.Request) {
 // UpdateGroup godoc
 //
 //	@Summary		Update a group
-//	@Description	Full replacement of the group name for the given group UUID. Names are trimmed and may contain only printable ASCII, Latin letters (accents included) and the apostrophe (U+2019).
+//	@Description	Full replacement of the group name for the given group UUID. Names are trimmed and may contain only printable ASCII, Latin letters with precomposed accents (e.g. e-acute, not e + U+0301) and the apostrophe U+2019.
 //	@Tags			groups
 //	@Accept			json
 //	@Produce		json

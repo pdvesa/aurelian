@@ -47,7 +47,6 @@ func TestName(t *testing.T) {
 		{in: "Stra\u00dfe", want: "Stra\u00dfe"},
 		{in: "\u00f8\u00e6\u0142\u0151", want: "\u00f8\u00e6\u0142\u0151"},
 		{in: "Nguy\u1ec5n V\u0103n \u0110\u1ea1t", want: "Nguy\u1ec5n V\u0103n \u0110\u1ea1t"}, // Vietnamese
-		{in: "\u01c5ivko", want: "\u01c5ivko"},                                                 // titlecase digraph (Lt)
 		{in: "J\u00e4\u00e4karhu_\u00f6\u00e5", want: "J\u00e4\u00e4karhu_\u00f6\u00e5"},
 		// valid: trimming (TrimSpace also trims NBSP)
 		{in: " Bob ", want: "Bob"},
@@ -73,6 +72,7 @@ func TestName(t *testing.T) {
 		{in: "\U000E0041", wantErr: ErrNameForbidden},                                       // tag character
 		{in: "a\u3164b", wantErr: ErrNameForbidden},                                         // Hangul filler
 		{in: "\U0001F600", wantErr: ErrNameForbidden},                                       // emoji
+		{in: "\u01c5ivko", wantErr: ErrNameForbidden},                                       // titlecase digraph
 		{in: "\u4e2d", wantErr: ErrNameForbidden},                                           // CJK
 		{in: "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", wantErr: ErrNameForbidden}, // Persian
 		{in: "a\xffb", wantErr: ErrNameForbidden},                                           // invalid UTF-8
