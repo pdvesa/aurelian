@@ -2,13 +2,10 @@ package contact
 
 import (
 	"aurelian/internal/logging"
+	"aurelian/internal/validate"
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
-	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 )
@@ -39,8 +36,6 @@ type UpdateContactRequest struct {
 	Number string `json:"number"`
 }
 
-var e164Re = regexp.MustCompile(`^\+[1-9][0-9]{1,14}$`)
-
 // validate normalizes the request in place, then checks it (D05).
 func (r *CreateContactRequest) validate() error {
 	name, number, err := validateContact(r.Name, r.Number)
@@ -61,71 +56,18 @@ func (r *UpdateContactRequest) validate() error {
 	return nil
 }
 
-// validateContact returns the trimmed name and the E.164 number, or a wrapped ErrInvalidRequest (D05).
+// validateContact returns the trimmed name and the E.164 number, or an error
+// wrapping ErrInvalidRequest and the validate sentinel (D05).
 func validateContact(name, number string) (string, string, error) {
-	name, err := validateName(name)
+	name, err := validate.Name(name)
 	if err != nil {
-		return "", "", err
+		return "", "", fmt.Errorf("%w: %w", ErrInvalidRequest, err)
 	}
-	number, err = normalizeNumber(number)
+	number, err = validate.PhoneNumber(number)
 	if err != nil {
-		return "", "", err
+		return "", "", fmt.Errorf("%w: %w", ErrInvalidRequest, err)
 	}
 	return name, number, nil
-}
-
-// validateName trims name, then checks it (D05). It returns the trimmed name.
-func validateName(name string) (string, error) {
-	name = strings.TrimSpace(name)
-	switch {
-	case name == "":
-		return "", fmt.Errorf("%w: name: empty", ErrInvalidRequest)
-	case utf8.RuneCountInString(name) > MaxUsernameLength:
-		return "", fmt.Errorf("%w: name: too long", ErrInvalidRequest)
-	case strings.ContainsFunc(name, unicode.IsControl):
-		return "", fmt.Errorf("%w: name: control character", ErrInvalidRequest)
-	case strings.ContainsFunc(name, isForbiddenNameRune):
-		return "", fmt.Errorf("%w: name: forbidden character", ErrInvalidRequest)
-	case !strings.ContainsFunc(name, isVisibleRune):
-		return "", fmt.Errorf("%w: name: nothing visible", ErrInvalidRequest)
-	}
-	return name, nil
-}
-
-// isForbiddenNameRune reports whether r is a line or paragraph separator, a bidi
-// override, embedding or isolate, or an invisible-spacing character. Control
-// characters are rejected separately. ZWNJ, ZWJ, LRM and RLM are allowed because
-// real names and emoji use them.
-func isForbiddenNameRune(r rune) bool {
-	switch {
-	case unicode.In(r, unicode.Zl, unicode.Zp):
-		return true
-	case r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069:
-		return true
-	case r == 0x200B, r == 0x2060, r == 0xFEFF:
-		return true
-	}
-	return false
-}
-
-// isVisibleRune reports whether r is neither whitespace nor a format (Cf) character.
-func isVisibleRune(r rune) bool {
-	return !unicode.IsSpace(r) && !unicode.Is(unicode.Cf, r)
-}
-
-// normalizeNumber trims, drops the "(0)" trunk prefix, strips formatting characters and requires E.164.
-func normalizeNumber(s string) (string, error) {
-	s = strings.TrimSpace(s)
-	s = strings.ReplaceAll(s, "(0)", "")
-	s = strings.NewReplacer(" ", "", "-", "", ".", "", "(", "", ")", "").Replace(s)
-	if strings.HasPrefix(s, "00") {
-		s = "+" + s[2:]
-	}
-	if !e164Re.MatchString(s) {
-		return "", fmt.Errorf("%w: number: not E.164", ErrInvalidRequest)
-	}
-
-	return s, nil
 }
 
 func NewService(r repository, l logging.Logger) service {

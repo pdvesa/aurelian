@@ -2,45 +2,20 @@
 package contact
 
 import (
+	"aurelian/internal/httpjson"
 	"aurelian/internal/logging"
+	"aurelian/internal/validate"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"net/http"
 
 	"github.com/google/uuid"
 )
 
 const (
-	MaxPhonenumberLength = 30  // from migrations
-	MaxUsernameLength    = 255 // from migrations
+	MaxPhonenumberLength = 30 // from migrations
+	MaxUsernameLength    = validate.MaxNameLength
 )
-
-// requestBody lists the types a handler may decode from a request body.
-type requestBody interface {
-	CreateContactRequest | UpdateContactRequest
-}
-
-// decodeJSON decodes a single JSON value of type T, rejecting unknown fields and
-// trailing data. On error it returns the zero value of T.
-func decodeJSON[T requestBody](r *http.Request) (T, error) {
-	var zero T
-	var v T
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&v); err != nil {
-		return zero, fmt.Errorf("decodeJSON: %w", err)
-	}
-	err := dec.Decode(&struct{}{})
-	if errors.Is(err, io.EOF) {
-		return v, nil
-	}
-	if err == nil {
-		return zero, errors.New("decodeJSON: unexpected trailing data")
-	}
-	return zero, fmt.Errorf("decodeJSON: unexpected trailing data: %w", err)
-}
 
 type handler struct {
 	svc service
@@ -61,7 +36,7 @@ func NewHandler(s service, l logging.Logger) *handler {
 // CreateContact godoc
 //
 //	@Summary		Create a contact
-//	@Description	Creates a new contact with a name and phone number. Returns the new contact's UUID. The number is normalized to E.164 (spaces, dashes, dots and parentheses removed, a "(0)" after the country code is removed, a leading 00 becomes +); names are trimmed.
+//	@Description	Creates a new contact with a name and phone number. Returns the new contact's UUID. The number is normalized to E.164 (whitespace, dashes, dots and parentheses removed, a "(0)" directly after the country code removed and anywhere else rejected, a leading 00 becomes +); names are trimmed.
 //	@Tags			contacts
 //	@Accept			json
 //	@Produce		json
@@ -73,7 +48,7 @@ func NewHandler(s service, l logging.Logger) *handler {
 func (h *handler) CreateContact(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
-	req, err := decodeJSON[CreateContactRequest](r)
+	req, err := httpjson.Decode[CreateContactRequest](r)
 	if err != nil {
 		h.handleError(w, errors.Join(ErrInvalidJSON, err))
 		return
@@ -187,7 +162,7 @@ func (h *handler) DeleteContact(w http.ResponseWriter, r *http.Request) {
 // UpdateContact godoc
 //
 //	@Summary		Update a contact
-//	@Description	Full replacement of name and phone number for the given contact UUID. The number is normalized to E.164 (spaces, dashes, dots and parentheses removed, a "(0)" after the country code is removed, a leading 00 becomes +); names are trimmed.
+//	@Description	Full replacement of name and phone number for the given contact UUID. The number is normalized to E.164 (whitespace, dashes, dots and parentheses removed, a "(0)" directly after the country code removed and anywhere else rejected, a leading 00 becomes +); names are trimmed.
 //	@Tags			contacts
 //	@Accept			json
 //	@Produce		json
@@ -207,7 +182,7 @@ func (h *handler) UpdateContact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	req, err := decodeJSON[UpdateContactRequest](r)
+	req, err := httpjson.Decode[UpdateContactRequest](r)
 	if err != nil {
 		h.handleError(w, errors.Join(ErrInvalidJSON, err))
 		return

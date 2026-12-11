@@ -2,12 +2,10 @@ package group
 
 import (
 	"aurelian/internal/logging"
+	"aurelian/internal/validate"
 	"context"
 	"errors"
 	"fmt"
-	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 )
@@ -41,9 +39,9 @@ type UpdateGroupRequest struct {
 
 // validate normalizes the request in place, then checks it (D05).
 func (r *CreateGroupRequest) validate() error {
-	name, err := validateName(r.Name)
+	name, err := validate.Name(r.Name)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrInvalidRequest, err)
 	}
 	if r.SenderID == uuid.Nil {
 		return fmt.Errorf("%w: sender_id: missing", ErrInvalidRequest)
@@ -54,51 +52,12 @@ func (r *CreateGroupRequest) validate() error {
 
 // validate normalizes the request in place, then checks it (D05).
 func (r *UpdateGroupRequest) validate() error {
-	name, err := validateName(r.Name)
+	name, err := validate.Name(r.Name)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrInvalidRequest, err)
 	}
 	r.Name = name
 	return nil
-}
-
-// validateName trims name, then checks it (D05). It returns the trimmed name.
-func validateName(name string) (string, error) {
-	name = strings.TrimSpace(name)
-	switch {
-	case name == "":
-		return "", fmt.Errorf("%w: name: empty", ErrInvalidRequest)
-	case utf8.RuneCountInString(name) > MaxUsernameLength:
-		return "", fmt.Errorf("%w: name: too long", ErrInvalidRequest)
-	case strings.ContainsFunc(name, unicode.IsControl):
-		return "", fmt.Errorf("%w: name: control character", ErrInvalidRequest)
-	case strings.ContainsFunc(name, isForbiddenNameRune):
-		return "", fmt.Errorf("%w: name: forbidden character", ErrInvalidRequest)
-	case !strings.ContainsFunc(name, isVisibleRune):
-		return "", fmt.Errorf("%w: name: nothing visible", ErrInvalidRequest)
-	}
-	return name, nil
-}
-
-// isForbiddenNameRune reports whether r is a line or paragraph separator, a bidi
-// override, embedding or isolate, or an invisible-spacing character. Control
-// characters are rejected separately. ZWNJ, ZWJ, LRM and RLM are allowed because
-// real names and emoji use them.
-func isForbiddenNameRune(r rune) bool {
-	switch {
-	case unicode.In(r, unicode.Zl, unicode.Zp):
-		return true
-	case r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069:
-		return true
-	case r == 0x200B, r == 0x2060, r == 0xFEFF:
-		return true
-	}
-	return false
-}
-
-// isVisibleRune reports whether r is neither whitespace nor a format (Cf) character.
-func isVisibleRune(r rune) bool {
-	return !unicode.IsSpace(r) && !unicode.Is(unicode.Cf, r)
 }
 
 func NewService(r repository, l logging.Logger) service {

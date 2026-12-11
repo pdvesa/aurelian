@@ -2,44 +2,19 @@
 package group
 
 import (
+	"aurelian/internal/httpjson"
 	"aurelian/internal/logging"
+	"aurelian/internal/validate"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"net/http"
 
 	"github.com/google/uuid"
 )
 
 const (
-	MaxUsernameLength = 255 // from migrations
+	MaxUsernameLength = validate.MaxNameLength
 )
-
-// requestBody lists the types a handler may decode from a request body.
-type requestBody interface {
-	CreateGroupRequest | UpdateGroupRequest
-}
-
-// decodeJSON decodes a single JSON value of type T, rejecting unknown fields and
-// trailing data. On error it returns the zero value of T.
-func decodeJSON[T requestBody](r *http.Request) (T, error) {
-	var zero T
-	var v T
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&v); err != nil {
-		return zero, fmt.Errorf("decodeJSON: %w", err)
-	}
-	err := dec.Decode(&struct{}{})
-	if errors.Is(err, io.EOF) {
-		return v, nil
-	}
-	if err == nil {
-		return zero, errors.New("decodeJSON: unexpected trailing data")
-	}
-	return zero, fmt.Errorf("decodeJSON: unexpected trailing data: %w", err)
-}
 
 type handler struct {
 	svc service
@@ -73,7 +48,7 @@ func NewHandler(s service, l logging.Logger) *handler {
 func (h *handler) CreateGroup(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
-	req, err := decodeJSON[CreateGroupRequest](r)
+	req, err := httpjson.Decode[CreateGroupRequest](r)
 	if err != nil {
 		h.handleError(w, errors.Join(ErrInvalidJSON, err))
 		return
@@ -208,7 +183,7 @@ func (h *handler) UpdateGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	req, err := decodeJSON[UpdateGroupRequest](r)
+	req, err := httpjson.Decode[UpdateGroupRequest](r)
 	if err != nil {
 		h.handleError(w, errors.Join(ErrInvalidJSON, err))
 		return
