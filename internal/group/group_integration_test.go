@@ -1077,6 +1077,18 @@ func TestGroupTrimmingAndBoundaries(t *testing.T) {
 		}
 	})
 
+	t.Run("create with malformed sender_id returns 400 and creates nothing", func(t *testing.T) {
+		before := countRows(t, `SELECT count(*) FROM contact_groups`)
+
+		response := sendJSON(t, http.MethodPost, createURL, `{"sender_id":"not-a-uuid","name":"x"}`)
+		defer response.Body.Close()
+
+		assertErrorBody(t, response, http.StatusBadRequest, group.ErrInvalidJSON.Error())
+		if after := countRows(t, `SELECT count(*) FROM contact_groups`); after != before {
+			t.Errorf("group count: got %d, want %d", after, before)
+		}
+	})
+
 	t.Run("update with trailing data returns 400 and keeps the name", func(t *testing.T) {
 		id := mustCreateGroup(t, "Keep")
 

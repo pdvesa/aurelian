@@ -1068,4 +1068,38 @@ func TestContactValidationOverHTTP(t *testing.T) {
 			t.Errorf("stored number: got %q, want +442079460958", number)
 		}
 	})
+
+	t.Run("en dash and spaces are stripped from the stored number", func(t *testing.T) {
+		truncate(t)
+
+		response := sendJSON(t, http.MethodPost, testServer.URL+"/contacts",
+			`{"name":"Dash","number":"+358 40\u2013123 4567"}`)
+		defer response.Body.Close()
+
+		assertStatus(t, response, http.StatusCreated)
+		assertJSONContentType(t, response)
+
+		var number string
+		err := testPool.QueryRow(context.Background(),
+			`SELECT number FROM contacts WHERE name = 'Dash'`).Scan(&number)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if number != "+358401234567" {
+			t.Errorf("stored number: got %q, want +358401234567", number)
+		}
+	})
+
+	t.Run("(0) in the wrong place returns 400 and stores nothing", func(t *testing.T) {
+		truncate(t)
+
+		response := sendJSON(t, http.MethodPost, testServer.URL+"/contacts",
+			`{"name":"Bad","number":"+358 40 123 (0) 4567"}`)
+		defer response.Body.Close()
+
+		assertErrorBody(t, response, http.StatusBadRequest, contact.ErrInvalidRequest.Error())
+		if n := countContacts(t); n != 0 {
+			t.Errorf("contacts stored: got %d, want 0", n)
+		}
+	})
 }

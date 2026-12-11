@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"aurelian/internal/validate"
+
 	"github.com/google/uuid"
 )
 
@@ -47,4 +49,36 @@ func TestUpdateGroupRequestValidate(t *testing.T) {
 	if err := r.validate(); !errors.Is(err, ErrInvalidRequest) {
 		t.Fatalf("want ErrInvalidRequest, got %v", err)
 	}
+}
+
+func TestGroupValidateWrapsSentinels(t *testing.T) {
+	t.Run("create bad name", func(t *testing.T) {
+		r := CreateGroupRequest{Name: "  ", SenderID: uuid.New()}
+		err := r.validate()
+		if !errors.Is(err, ErrInvalidRequest) || !errors.Is(err, validate.ErrNameEmpty) {
+			t.Fatalf("want ErrInvalidRequest and ErrNameEmpty, got %v", err)
+		}
+		if r.Name != "  " {
+			t.Errorf("name changed to %q", r.Name)
+		}
+	})
+	t.Run("create nil sender leaves name unchanged", func(t *testing.T) {
+		r := CreateGroupRequest{Name: " Team ", SenderID: uuid.Nil}
+		if err := r.validate(); !errors.Is(err, ErrInvalidRequest) {
+			t.Fatalf("want ErrInvalidRequest, got %v", err)
+		}
+		if r.Name != " Team " {
+			t.Errorf("name changed to %q", r.Name)
+		}
+	})
+	t.Run("update bad name", func(t *testing.T) {
+		r := UpdateGroupRequest{Name: "a\u200bb"}
+		err := r.validate()
+		if !errors.Is(err, ErrInvalidRequest) || !errors.Is(err, validate.ErrNameForbidden) {
+			t.Fatalf("want ErrInvalidRequest and ErrNameForbidden, got %v", err)
+		}
+		if r.Name != "a\u200bb" {
+			t.Errorf("name changed to %q", r.Name)
+		}
+	})
 }
