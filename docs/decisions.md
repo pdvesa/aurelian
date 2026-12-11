@@ -75,7 +75,8 @@ rewrite. Lint enforcement (depguard) is suggestion S04 and needs the owner.
 
 - `contact`, `group` and `sms` never import each other. Shared code lives only in
   non-domain packages: `config`, `internal/logging`, `internal/repository`,
-  `internal/middleware`, `internal/testutil`.
+  `internal/middleware`, `internal/testutil`, and since 2026-12-11 `internal/validate`
+  (name and phone number rules) and `internal/httpjson` (strict JSON decoding), both D05.
 - A domain may keep its own read model of another domain's table (`group.ContactDTO`,
   `contact.GroupDTO`, `sms.Contact`). We accept this duplication. When a column changes,
   grep all domains.
@@ -120,7 +121,8 @@ rewrite. Lint enforcement (depguard) is suggestion S04 and needs the owner.
 - **Rejected for now:** a shared `ApiError` type, handlers that return `error` plus error
   middleware (the commented-out `middleware.Error`), and a map instead of the switch.
   Reason: with three packages the switch is readable and Swagger gets a named schema.
-  Revisit when a fourth domain (senders/auth, D08) lands.
+  Revisit when a fourth domain (senders/auth, D08) lands. A shared error response type,
+  if it comes then, goes in `internal/httpjson` next to `Decode`.
 - Delete the scratch code: `internal/error/` and the commented-out `middleware.Error`
   prototype (S02).
 - Remove sentinels that are never returned: `ErrDatabaseTimeout` (contact, group) and
@@ -140,6 +142,22 @@ whitespace bug came from splitting this work: handlers check, the service trims,
 wrong order. Keeping both in the service makes it one step, in the right order, for every
 caller (including non-HTTP ones), and it can be unit-tested without HTTP.
 
+**Shared rules** (owner, 2026-12-11). The rules live once, in non-domain packages (D02),
+and are unit-tested once, there:
+- `internal/validate`: `validate.Name(s) (string, error)` and
+  `validate.PhoneNumber(s) (string, error)` normalize, check, and return the value or a
+  sentinel of that package (`validate.ErrNameEmpty`, `validate.ErrNumberNotE164`, ...).
+  The sentinels never contain the input. A domain's `validate()` wraps them in its own
+  sentinel: `fmt.Errorf("%w: %w", ErrInvalidRequest, err)`. The text stays
+  `invalid request parameter(s): name: empty`, and clients still see only the sentinel
+  message.
+- `internal/httpjson`: `httpjson.Decode[T any](r) (T, error)` with the JSON rules below.
+  Each domain keeps a small `decodeJSON[T requestBody]` wrapper. Its type set lists the
+  package's request types, so decoding into anything else doesn't compile.
+- Domain tests cover only the wiring: `validate()` wraps the right sentinels and writes
+  the normalized values back, plus request-specific rules (`sender_id`). Integration tests
+  check each handler once over HTTP.
+
 **Rules.**
 - JSON: `DisallowUnknownFields`, and trailing data after the object is rejected (400
   `ErrInvalidJSON`).
@@ -151,11 +169,31 @@ caller (including non-HTTP ones), and it can be unit-tested without HTTP.
   one visible character (not whitespace, not a format character). ZWJ/ZWNJ (U+200D,
   U+200C) and LRM/RLM (U+200E, U+200F) stay allowed: real names and emoji use them, which
   is why the whole format category isn't banned.
-- Phone numbers: trim surrounding whitespace; remove every `(0)` (the trunk-prefix
-  notation, `+44 (0)20 …` → `+4420…`; amended 2026-12-10, after review); then remove
-  spaces, `-`, `.`, `(`, `)`; a leading `00` becomes `+`. The result must be E.164 (`+`,
-  then 2–15 digits, first digit 1–9) and is stored normalized. Numbers in national format
-  (`040…`) are rejected, since there's no default country.
+  Also forbidden (amended 2026-12-11, owner):
+  - the Hangul fillers (U+115F, U+1160, U+3164, U+FFA0) and the Braille blank (U+2800).
+    They render as nothing but count as letters or symbols, so a name made only of them
+    passes the visible check.
+  - all tag characters (U+E0000–U+E007F). Each is an invisible copy of an ASCII
+    character, so a name can carry hidden text ("ASCII smuggling"), and two names can
+    look identical while differing. Their one legitimate use, the England, Scotland and
+    Wales flag emoji, is given up.
+- Phone numbers (rewritten 2026-12-11, owner), in this order:
+  1. Remove every whitespace character (`unicode.IsSpace`, so also NBSP, narrow NBSP,
+     thin space), every dash (`unicode.Pd`: `-`, `‐`, `‑`, `–`, `—`, ... plus the minus
+     sign U+2212) and `.`. Numbers copied from web pages, PDFs, Word and macOS contain
+     these. Removing them is safe: the result must still be strict E.164, so this only
+     removes formatting and can't turn garbage into a number.
+  2. A leading `00` becomes `+`.
+  3. A `(0)` directly after the country code (`+` and 1–3 digits) is removed:
+     `+44 (0)20 …` → `+4420…`. A `(0)` anywhere else is rejected
+     (`validate.ErrNumberTrunkZero`): `+358 40 123 (0) 4567` or `+(0)358…`. Dropping it
+     there would silently change the number. Without a country code table, a `(0)` after
+     the first one or two digits of a three-digit code is also accepted; that's harmless.
+  4. Remaining `(` and `)` are removed (`+1 (555) 123-4567`).
+
+  The result must be E.164 (`+`, then 2–15 digits, first digit 1–9) and is stored
+  normalized. Numbers in national format (`040…`) are rejected, since there's no
+  default country.
 - `message`: not trimmed; not whitespace-only; ≤ 1028 characters; control characters
   allowed only for `\n` and `\r` (a NUL byte would otherwise reach Postgres and fail with
   500; a tab isn't in GSM-7 and would force UCS-2, see D19).
