@@ -7,169 +7,214 @@ import (
 	"testing"
 )
 
-func TestName(t *testing.T) {
-	valid := []struct{ name, in, want string }{
-		{"trimmed", "  Bob  ", "Bob"},
-		{"trims spaces", "  Team  ", "Team"},
-		{"tab and newline trimmed", "\tBob\n", "Bob"},
-		{"trims tab and newline", "\tTeam\n", "Team"},
-		{"255 multibyte runes", strings.Repeat("ä", 255), strings.Repeat("ä", 255)},
-		{"leading ZWJ", "\u200dBob", "\u200dBob"},
-		{"leading zero width joiner", "\u200dTeam", "\u200dTeam"},
-		{"Persian name with ZWNJ", "می\u200cخواهم", "می\u200cخواهم"},
-		{"LRM and RLM", "a\u200eb\u200fc", "a\u200eb\u200fc"},
-		{"ZWJ inside text", "a\u200db", "a\u200db"},
-		{"ZWNJ inside text", "a\u200cb", "a\u200cb"},
-		{"flag emoji without tags", "\U0001F3F4", "\U0001F3F4"},
+// marker is put in rows that must fail so the leak check can find it in the error text.
+const marker = "Zq9distinct"
+
+// assertNoLeak is a regression guard: an error text must not contain the input,
+// the marker, or any control or non-ASCII character from the input.
+func assertNoLeak(t *testing.T, in string, err error) {
+	t.Helper()
+	text := err.Error()
+	if in != "" && strings.Contains(text, in) {
+		t.Errorf("error contains the input: %q", text)
 	}
-	for _, tc := range valid {
-		t.Run("valid "+tc.name, func(t *testing.T) {
+	if strings.Contains(text, marker) {
+		t.Errorf("error contains the marker: %q", text)
+	}
+	for _, r := range in {
+		if (r < 0x20 || r >= 0x7f) && strings.ContainsRune(text, r) {
+			t.Errorf("error contains input character %+q: %q", r, text)
+		}
+	}
+}
+
+func TestName(t *testing.T) {
+	long := strings.Repeat("a", 256)
+	tests := []struct {
+		in      string
+		want    string // expected result when wantErr is nil
+		wantErr error
+	}{
+		// valid
+		{in: "\t  Bob\n", want: "Bob"},
+		{in: "Ann-Marie O'Neil", want: "Ann-Marie O'Neil"},
+		{in: "Jos\u00e9", want: "Jos\u00e9"},
+		{in: "\u4e2d", want: "\u4e2d"},
+		{in: strings.Repeat("\u00e4", 255), want: strings.Repeat("\u00e4", 255)},
+		{in: "\u200dBob", want: "\u200dBob"},             // leading ZWJ
+		{in: "a\u200cb", want: "a\u200cb"},               // ZWNJ
+		{in: "a\u200eb\u200fc", want: "a\u200eb\u200fc"}, // LRM and RLM
+		{in: "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", want: "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"}, // Persian with ZWNJ
+		{in: "\u0928\u092e\u0938\u094d\u0924\u0947", want: "\u0928\u092e\u0938\u094d\u0924\u0947"},                         // Hindi
+		{in: "\u0e2a\u0e27\u0e31\u0e2a\u0e14\u0e35", want: "\u0e2a\u0e27\u0e31\u0e2a\u0e14\u0e35"},                         // Thai
+		{in: "\u2764\ufe0f", want: "\u2764\ufe0f"},                                                                         // heart + VS16
+		{in: "1\ufe0f\u20e3", want: "1\ufe0f\u20e3"},                                                                       // keycap
+		{in: "\U0001F468\u200d\U0001F469\u200d\U0001F467", want: "\U0001F468\u200d\U0001F469\u200d\U0001F467"},             // family emoji
+		{in: "\u845b\U000E0100", want: "\u845b\U000E0100"},                                                                 // CJK + variation selector
+		{in: "\U0001F3F4", want: "\U0001F3F4"},                                                                             // flag base without tags
+
+		// empty
+		{in: "", wantErr: ErrNameEmpty},
+		{in: "   ", wantErr: ErrNameEmpty},
+		{in: "\t\n", wantErr: ErrNameEmpty},
+
+		// too long
+		{in: strings.Repeat("\u00e4", 256), wantErr: ErrNameTooLong},
+		{in: marker + long, wantErr: ErrNameTooLong},
+
+		// control characters
+		{in: marker + "\x00b", wantErr: ErrNameControl},
+		{in: marker + "\tb", wantErr: ErrNameControl},
+		{in: marker + "\nb", wantErr: ErrNameControl},
+
+		// forbidden: invisible spacing, bidi controls, separators, BOM
+		{in: "\u200b", wantErr: ErrNameForbidden},
+		{in: marker + "\u200b", wantErr: ErrNameForbidden},
+		{in: marker + "\u202e" + "b", wantErr: ErrNameForbidden}, // RLO
+		{in: marker + "\u2066" + "b", wantErr: ErrNameForbidden}, // LRI
+		{in: marker + "\u2028" + "b", wantErr: ErrNameForbidden}, // line separator
+		{in: marker + "\ufeff" + "b", wantErr: ErrNameForbidden}, // BOM
+		{in: marker + "\u2060" + "b", wantErr: ErrNameForbidden}, // word joiner
+		// forbidden: Hangul fillers and Braille blank inside text
+		{in: "a\u115fb", wantErr: ErrNameForbidden},
+		{in: "a\u1160b", wantErr: ErrNameForbidden},
+		{in: "a\u3164b", wantErr: ErrNameForbidden},
+		{in: "a\uffa0b", wantErr: ErrNameForbidden},
+		{in: "a\u2800b", wantErr: ErrNameForbidden},
+		// forbidden: tag characters, range ends, England flag sequence
+		{in: "\U000E0041", wantErr: ErrNameForbidden},
+		{in: "a\U000E0000b", wantErr: ErrNameForbidden},
+		{in: "a\U000E007Fb", wantErr: ErrNameForbidden},
+		{in: "\U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F", wantErr: ErrNameForbidden},
+		// forbidden: two variation selectors in a row, invalid UTF-8
+		{in: "Alice\U000E0101\U000E0101", wantErr: ErrNameForbidden},
+		{in: "a\ufe0f\ufe0fb", wantErr: ErrNameForbidden},
+		{in: "\xff\xfe", wantErr: ErrNameForbidden},
+		{in: "a\xffb", wantErr: ErrNameForbidden},
+
+		// nothing visible
+		{in: "\u200d", wantErr: ErrNameInvisible},       // ZWJ
+		{in: "\u200d\u200c", wantErr: ErrNameInvisible}, // ZWJ + ZWNJ
+		{in: "\u200e", wantErr: ErrNameInvisible},       // LRM
+		{in: "\ufe0f", wantErr: ErrNameInvisible},       // variation selector
+		{in: "\u034f", wantErr: ErrNameInvisible},       // combining grapheme joiner
+		{in: "\u0301", wantErr: ErrNameInvisible},       // combining mark
+		{in: "\u0301\u0301", wantErr: ErrNameInvisible}, // two combining marks
+		{in: "\U000E0100", wantErr: ErrNameInvisible},   // variation selector supplement
+		{in: "\u17b4", wantErr: ErrNameInvisible},       // Khmer inherent vowel
+		{in: "\u180b", wantErr: ErrNameInvisible},       // Mongolian free variation selector
+		{in: "\U000E0080", wantErr: ErrNameInvisible},   // unassigned default-ignorable
+	}
+	for _, tc := range tests {
+		t.Run(fmt.Sprintf("%+q", tc.in), func(t *testing.T) {
 			got, err := Name(tc.in)
+			if tc.wantErr != nil {
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("got %v, want %v", err, tc.wantErr)
+				}
+				assertNoLeak(t, tc.in, err)
+				return
+			}
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
 			if got != tc.want {
-				t.Errorf("got %q, want %q", got, tc.want)
+				t.Errorf("got %+q, want %+q", got, tc.want)
 			}
-		})
-	}
-
-	const marker = "Zq9distinct"
-	const distinctive = "zq9Xv-leak"
-	invalid := []struct{ name, in string }{
-		{"whitespace only", "   "},
-		{"empty", ""},
-		{"256 multibyte runes", strings.Repeat("ä", 256)},
-		{"too long with marker", marker + strings.Repeat("a", 256)},
-		{"NUL", marker + "\x00b"},
-		{"tab inside", marker + "\tb"},
-		{"newline inside", marker + "\nb"},
-		{"only ZWSP", "\u200b"},
-		{"ZWSP inside", marker + "\u200b"},
-		{"RLO", marker + "\u202e" + "b"},
-		{"LRI", marker + "\u2066" + "b"},
-		{"line separator", marker + "\u2028" + "b"},
-		{"BOM inside", marker + "\ufeff" + "b"},
-		{"word joiner", marker + "\u2060" + "b"},
-		{"only ZWJ", "\u200d"},
-		{"NUL inside", "a\x00b"},
-		{"tab inside short", "a\tb"},
-		{"newline inside short", "a\nb"},
-		{"distinctive with control char", distinctive + "\x01" + distinctive},
-		{"tab and newline only", "\t\n"},
-		{"bidi override inside", "a\u202eb"},
-		{"bidi isolate inside", "a\u2066b"},
-		{"line separator inside", "a\u2028b"},
-		{"BOM inside short", "a\ufeffb"},
-		{"distinctive too long", distinctive + strings.Repeat("a", 256)},
-		{"distinctive with bidi override", distinctive + "\u202e" + distinctive},
-		{"distinctive with zero width space", distinctive + "\u200b" + distinctive},
-		{"distinctive with BOM", distinctive + "\ufeff" + distinctive},
-		{"distinctive with line separator", distinctive + "\u2028" + distinctive},
-	}
-	for _, tc := range invalid {
-		t.Run("invalid "+tc.name, func(t *testing.T) {
-			_, err := Name(tc.in)
-			if err == nil {
-				t.Fatal("expected error, got nil")
-			}
-			for _, leak := range []string{"ä", marker, distinctive, "\u200b", "\u200d", "\u202e", "\u2066", "\u2028", "\ufeff", "\u2060"} {
-				if strings.Contains(err.Error(), leak) {
-					t.Errorf("error leaks input value %q: %q", leak, err.Error())
-				}
-			}
-		})
-	}
-}
-
-func TestNameReasons(t *testing.T) {
-	cases := []struct {
-		in   string
-		want error
-	}{
-		{"\u200b", ErrNameForbidden},
-		{"a\u202eb", ErrNameForbidden},
-		{"a\u2066b", ErrNameForbidden},
-		{"a\u2028b", ErrNameForbidden},
-		{"a\ufeffb", ErrNameForbidden},
-		{"\u200d", ErrNameInvisible},
-		{"\t\n", ErrNameEmpty},
-		{"", ErrNameEmpty},
-		{strings.Repeat("a", 256), ErrNameTooLong},
-		{"a\x00b", ErrNameControl},
-		{"a\tb", ErrNameControl},
-		{"\u200d\u200c", ErrNameInvisible},
-		{"\u200e", ErrNameInvisible},
-		// Hangul fillers and Braille blank, alone and inside visible text.
-		{"\u115f", ErrNameForbidden},
-		{"a\u115fb", ErrNameForbidden},
-		{"\u1160", ErrNameForbidden},
-		{"a\u1160b", ErrNameForbidden},
-		{"\u3164", ErrNameForbidden},
-		{"a\u3164b", ErrNameForbidden},
-		{"\uffa0", ErrNameForbidden},
-		{"a\uffa0b", ErrNameForbidden},
-		{"\u2800", ErrNameForbidden},
-		{"a\u2800b", ErrNameForbidden},
-		// Tag characters: alone, after text, range ends, England flag sequence.
-		{"\U000E0041", ErrNameForbidden},
-		{"a\U000E0041", ErrNameForbidden},
-		{"\U000E0000", ErrNameForbidden},
-		{"a\U000E0000b", ErrNameForbidden},
-		{"\U000E007F", ErrNameForbidden},
-		{"a\U000E007Fb", ErrNameForbidden},
-		{"\U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F", ErrNameForbidden},
-	}
-	for _, tc := range cases {
-		t.Run(fmt.Sprintf("%v %q", tc.want, tc.in), func(t *testing.T) {
-			_, err := Name(tc.in)
-			if !errors.Is(err, tc.want) {
-				t.Fatalf("got %v, want %v", err, tc.want)
+			again, err := Name(got)
+			if err != nil || again != got {
+				t.Errorf("not idempotent: %+q -> %+q (%v)", got, again, err)
 			}
 		})
 	}
 }
 
 func TestPhoneNumber(t *testing.T) {
-	valid := []struct{ in, want string }{
-		{"+358 40 123-4567", "+358401234567"},
-		{"00358401234567", "+358401234567"},
-		{"(+1) 202.555.0100", "+12025550100"},
-		{"+" + strings.Repeat("1", 15), "+" + strings.Repeat("1", 15)},
-		{"\t+358401234567\n", "+358401234567"},
-		{"+44 (0)20 7946 0958", "+442079460958"},
-		{"+358 (0)40 123 4567", "+358401234567"},
-		{"+358\t40123456", "+35840123456"},
-		// whitespace variants between digit groups
-		{"+358\u00a040\u00a0123\u00a04567", "+358401234567"},
-		{"+358\u202f40\u202f123\u202f4567", "+358401234567"},
-		{"+358\u200940\u2009123\u20094567", "+358401234567"},
-		{"+358\u300040\u3000123\u30004567", "+358401234567"},
-		{"+358\t40\t123\t4567", "+358401234567"},
-		{"+358\n40\n123\n4567", "+358401234567"},
-		{"+358 40 123 4567", "+358401234567"},
-		{"+358\u200b401234567", "+358401234567"},
-		// dash variants between digit groups
-		{"+358\u201040\u2010123\u20104567", "+358401234567"},
-		{"+358\u201140\u2011123\u20114567", "+358401234567"},
-		{"+358\u201240\u2012123\u20124567", "+358401234567"},
-		{"+358\u201340\u2013123\u20134567", "+358401234567"},
-		{"+358\u201440\u2014123\u20144567", "+358401234567"},
-		{"+358\u201540\u2015123\u20154567", "+358401234567"},
-		{"+358\u221240\u2212123\u22124567", "+358401234567"},
-		{"+358-40-123-4567", "+358401234567"},
-		// (0) rule, accepted
-		{"+358(0)40 123 4567", "+358401234567"},
-		{"+1 (0) 202 555 0100", "+12025550100"},
-		{"00358 (0)40 123 4567", "+358401234567"},
-		// other parentheses are removed
-		{"+1 (555) 123-4567", "+15551234567"},
-		{"+44 (20) 7946 0958", "+442079460958"},
-		{"+1 (800) 555 0100", "+18005550100"},
+	const fi = "+358401234567"
+	const uk = "+442079460958"
+	tests := []struct {
+		in      string
+		want    string // expected result when wantErr is nil
+		wantErr error
+	}{
+		// valid: separators and prefixes
+		{in: "+358 40 123-4567", want: fi},
+		{in: "00358401234567", want: fi},
+		{in: "(+1) 202.555.0100", want: "+12025550100"},
+		{in: "+" + strings.Repeat("1", 15), want: "+" + strings.Repeat("1", 15)},
+		{in: "\t+358401234567\n", want: fi},
+		{in: "+358-40-123-4567", want: fi},
+		// valid: whitespace variants between digit groups
+		{in: "+358\u00a040\u00a0123\u00a04567", want: fi},
+		{in: "+358\u202f40\u202f123\u202f4567", want: fi},
+		{in: "+358\u200940\u2009123\u20094567", want: fi},
+		{in: "+358\u300040\u3000123\u30004567", want: fi},
+		{in: "+358\t40\t123\t4567", want: fi},
+		{in: "+358\n40\n123\n4567", want: fi},
+		// valid: dash variants between digit groups
+		{in: "+358\u201040\u2010123\u20104567", want: fi},
+		{in: "+358\u201140\u2011123\u20114567", want: fi},
+		{in: "+358\u201240\u2012123\u20124567", want: fi},
+		{in: "+358\u201340\u2013123\u20134567", want: fi},
+		{in: "+358\u201440\u2014123\u20144567", want: fi},
+		{in: "+358\u201540\u2015123\u20154567", want: fi},
+		{in: "+358\u221240\u2212123\u22124567", want: fi},
+		// valid: (0) right after the country code is removed
+		{in: "+44 (0)20 7946 0958", want: uk},
+		{in: "+358(0)40 123 4567", want: fi},
+		{in: "+1 (0) 202 555 0100", want: "+12025550100"},
+		{in: "00358 (0)40 123 4567", want: fi},
+		{in: "(+44) (0)20 7946 0958", want: uk},
+		{in: "00 358 (0)40 123 4567", want: fi},
+		{in: "+ 358 (0)40 123 4567", want: fi},
+		{in: "+44 ( 0 ) 20 7946 0958", want: uk},
+		{in: "+44 (0)20 7946\u20130958", want: uk},
+		{in: "+44 (0)(20) 7946 0958", want: uk},
+		{in: "+441(0)23 4567", want: "+441234567"}, // documented ambiguity: 1-3 digit code, first 3 taken as code
+		// valid: other parentheses are removed
+		{in: "+1 (555) 123-4567", want: "+15551234567"},
+		{in: "+44 (20) 7946 0958", want: uk},
+		// valid: format characters are removed
+		{in: "\u202a+358 40 123 4567\u202c", want: fi},
+		{in: "\u200e+358 40 123 4567", want: fi},
+		{in: "+358\u00ad40 123 4567", want: fi},
+		{in: "+358\u2066401234567\u2069", want: fi},
+		{in: "+358\u200b401234567", want: fi},
+
+		// not E.164
+		{in: "", wantErr: ErrNumberNotE164},
+		{in: "   ", wantErr: ErrNumberNotE164},
+		{in: "040123456", wantErr: ErrNumberNotE164},
+		{in: "040 123 4567", wantErr: ErrNumberNotE164},
+		{in: "+0123", wantErr: ErrNumberNotE164},
+		{in: "+00123", wantErr: ErrNumberNotE164},
+		{in: "+1", wantErr: ErrNumberNotE164},
+		{in: "+" + strings.Repeat("1", 16), wantErr: ErrNumberNotE164},
+		{in: "abc", wantErr: ErrNumberNotE164},
+		{in: "+358abc4567", wantErr: ErrNumberNotE164},
+		{in: "+\uff13\uff15\uff18\uff14\uff10\uff11\uff12\uff13\uff14\uff15\uff16\uff17", wantErr: ErrNumberNotE164}, // fullwidth digits
+
+		// (0) not directly after the country code
+		{in: "+358 40 123 (0) 4567", wantErr: ErrNumberTrunkZero},
+		{in: "+(0)358401234567", wantErr: ErrNumberTrunkZero},
+		{in: "+3584 (0)0 123 456", wantErr: ErrNumberTrunkZero},
+		{in: "(0)40 123 4567", wantErr: ErrNumberTrunkZero},
+		{in: "+358 (0)(0)40 123 4567", wantErr: ErrNumberTrunkZero},
+		{in: "+44 1 (0) 23 4567", wantErr: ErrNumberTrunkZero},
+		{in: "+1 23 (0) 4567890", wantErr: ErrNumberTrunkZero},
+		{in: "+44((0))20 7946 0958", wantErr: ErrNumberTrunkZero},
+		{in: "00(0)", wantErr: ErrNumberTrunkZero},
 	}
-	for _, tc := range valid {
-		t.Run(fmt.Sprintf("valid %q", tc.in), func(t *testing.T) {
+	for _, tc := range tests {
+		t.Run(fmt.Sprintf("%+q", tc.in), func(t *testing.T) {
 			got, err := PhoneNumber(tc.in)
+			if tc.wantErr != nil {
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("got %v, want %v", err, tc.wantErr)
+				}
+				assertNoLeak(t, tc.in, err)
+				return
+			}
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -177,45 +222,8 @@ func TestPhoneNumber(t *testing.T) {
 				t.Errorf("got %q, want %q", got, tc.want)
 			}
 			again, err := PhoneNumber(got)
-			if err != nil {
-				t.Fatalf("second pass: unexpected error: %v", err)
-			}
-			if again != got {
-				t.Errorf("not idempotent: %q -> %q", got, again)
-			}
-		})
-	}
-
-	invalid := []struct {
-		in   string
-		want error
-	}{
-		{"040123456", ErrNumberNotE164},
-		{"040 123 4567", ErrNumberNotE164},
-		{"+0123", ErrNumberNotE164},
-		{"+0123456789", ErrNumberNotE164},
-		{"+1", ErrNumberNotE164},
-		{"+" + strings.Repeat("1", 16), ErrNumberNotE164},
-		{"abc", ErrNumberNotE164},
-		{"+358abc4567", ErrNumberNotE164},
-		{"", ErrNumberNotE164},
-		{"   ", ErrNumberNotE164},
-		{"+00123", ErrNumberNotE164},
-		{"+\uff13\uff15\uff18\uff14\uff10\uff11\uff12\uff13\uff14\uff15\uff16\uff17", ErrNumberNotE164},
-		{"+358 40 123 (0) 4567", ErrNumberTrunkZero},
-		{"+(0)358401234567", ErrNumberTrunkZero},
-		{"+3584 (0)0 123 456", ErrNumberTrunkZero},
-		{"(0)40 123 4567", ErrNumberTrunkZero},
-		{"+358 (0)(0)40 123 4567", ErrNumberTrunkZero},
-	}
-	for _, tc := range invalid {
-		t.Run(fmt.Sprintf("invalid %q", tc.in), func(t *testing.T) {
-			_, err := PhoneNumber(tc.in)
-			if !errors.Is(err, tc.want) {
-				t.Fatalf("got %v, want %v", err, tc.want)
-			}
-			if strings.TrimSpace(tc.in) != "" && strings.Contains(err.Error(), tc.in) {
-				t.Errorf("error leaks input value: %q", err.Error())
+			if err != nil || again != got {
+				t.Errorf("not idempotent: %q -> %q (%v)", got, again, err)
 			}
 		})
 	}
