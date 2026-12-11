@@ -38,21 +38,20 @@ func TestName(t *testing.T) {
 		// valid
 		{in: "\t  Bob\n", want: "Bob"},
 		{in: "Ann-Marie O'Neil", want: "Ann-Marie O'Neil"},
-		{in: "Jos\u00e9", want: "Jos\u00e9"},
-		// valid ends above; the rows below are rejected by the allowlist
-		{in: "\u4e2d", wantErr: ErrNameForbidden},
+		{in: "Jos\u00e9", want: "Jos\u00e9"}, // precomposed
 		{in: strings.Repeat("\u00e4", 255), want: strings.Repeat("\u00e4", 255)},
-		{in: "\u200dBob", wantErr: ErrNameForbidden},                                        // leading ZWJ
-		{in: "a\u200cb", wantErr: ErrNameForbidden},                                         // ZWNJ
-		{in: "a\u200eb\u200fc", wantErr: ErrNameForbidden},                                  // LRM and RLM
-		{in: "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", wantErr: ErrNameForbidden}, // Persian with ZWNJ
-		{in: "\u0928\u092e\u0938\u094d\u0924\u0947", wantErr: ErrNameForbidden},             // Hindi
-		{in: "\u0e2a\u0e27\u0e31\u0e2a\u0e14\u0e35", wantErr: ErrNameForbidden},             // Thai
-		{in: "\u2764\ufe0f", wantErr: ErrNameForbidden},                                     // heart + VS16
-		{in: "1\ufe0f\u20e3", wantErr: ErrNameForbidden},                                    // keycap
-		{in: "\U0001F468\u200d\U0001F469\u200d\U0001F467", wantErr: ErrNameForbidden},       // family emoji
-		{in: "\u845b\U000E0100", wantErr: ErrNameForbidden},                                 // CJK + variation selector
-		{in: "\U0001F3F4", wantErr: ErrNameForbidden},                                       // flag base without tags
+		// valid: allowlist boundaries
+		{in: "~", want: "~"}, // U+007E, last printable ASCII
+		{in: "a ~!@#$%^&*()_+{}|:<>?b", want: "a ~!@#$%^&*()_+{}|:<>?b"},
+		{in: "O\u2019Neil", want: "O\u2019Neil"},
+		{in: "Stra\u00dfe", want: "Stra\u00dfe"},
+		{in: "\u00f8\u00e6\u0142\u0151", want: "\u00f8\u00e6\u0142\u0151"},
+		{in: "Nguy\u1ec5n V\u0103n \u0110\u1ea1t", want: "Nguy\u1ec5n V\u0103n \u0110\u1ea1t"}, // Vietnamese
+		{in: "\u01c5ivko", want: "\u01c5ivko"},                                                 // titlecase digraph (Lt)
+		{in: "J\u00e4\u00e4karhu_\u00f6\u00e5", want: "J\u00e4\u00e4karhu_\u00f6\u00e5"},
+		// valid: trimming (TrimSpace also trims NBSP)
+		{in: " Bob ", want: "Bob"},
+		{in: "\u00a0Bob\u00a0", want: "Bob"},
 
 		// empty
 		{in: "", wantErr: ErrNameEmpty},
@@ -63,48 +62,34 @@ func TestName(t *testing.T) {
 		{in: strings.Repeat("\u00e4", 256), wantErr: ErrNameTooLong},
 		{in: marker + long, wantErr: ErrNameTooLong},
 
-		// control characters
-		{in: marker + "\x00b", wantErr: ErrNameForbidden},
-		{in: marker + "\tb", wantErr: ErrNameForbidden},
-		{in: marker + "\nb", wantErr: ErrNameForbidden},
-
-		// forbidden: invisible spacing, bidi controls, separators, BOM
-		{in: "\u200b", wantErr: ErrNameForbidden},
-		{in: marker + "\u200b", wantErr: ErrNameForbidden},
-		{in: marker + "\u202e" + "b", wantErr: ErrNameForbidden}, // RLO
-		{in: marker + "\u2066" + "b", wantErr: ErrNameForbidden}, // LRI
-		{in: marker + "\u2028" + "b", wantErr: ErrNameForbidden}, // line separator
-		{in: marker + "\ufeff" + "b", wantErr: ErrNameForbidden}, // BOM
-		{in: marker + "\u2060" + "b", wantErr: ErrNameForbidden}, // word joiner
-		// forbidden: Hangul fillers and Braille blank inside text
-		{in: "a\u115fb", wantErr: ErrNameForbidden},
-		{in: "a\u1160b", wantErr: ErrNameForbidden},
-		{in: "a\u3164b", wantErr: ErrNameForbidden},
-		{in: "a\uffa0b", wantErr: ErrNameForbidden},
-		{in: "a\u2800b", wantErr: ErrNameForbidden},
-		// forbidden: tag characters, range ends, England flag sequence
-		{in: "\U000E0041", wantErr: ErrNameForbidden},
-		{in: "a\U000E0000b", wantErr: ErrNameForbidden},
-		{in: "a\U000E007Fb", wantErr: ErrNameForbidden},
-		{in: "\U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F", wantErr: ErrNameForbidden},
-		// forbidden: two variation selectors in a row, invalid UTF-8
-		{in: "Alice\U000E0101\U000E0101", wantErr: ErrNameForbidden},
-		{in: "a\ufe0f\ufe0fb", wantErr: ErrNameForbidden},
-		{in: "\xff\xfe", wantErr: ErrNameForbidden},
-		{in: "a\xffb", wantErr: ErrNameForbidden},
-
-		// nothing visible
-		{in: "\u200d", wantErr: ErrNameForbidden},       // ZWJ
-		{in: "\u200d\u200c", wantErr: ErrNameForbidden}, // ZWJ + ZWNJ
-		{in: "\u200e", wantErr: ErrNameForbidden},       // LRM
-		{in: "\ufe0f", wantErr: ErrNameForbidden},       // variation selector
-		{in: "\u034f", wantErr: ErrNameForbidden},       // combining grapheme joiner
-		{in: "\u0301", wantErr: ErrNameForbidden},       // combining mark
-		{in: "\u0301\u0301", wantErr: ErrNameForbidden}, // two combining marks
-		{in: "\U000E0100", wantErr: ErrNameForbidden},   // variation selector supplement
-		{in: "\u17b4", wantErr: ErrNameForbidden},       // Khmer inherent vowel
-		{in: "\u180b", wantErr: ErrNameForbidden},       // Mongolian free variation selector
-		{in: "\U000E0080", wantErr: ErrNameForbidden},   // unassigned default-ignorable
+		// forbidden: one row per class
+		{in: marker + "\x00b", wantErr: ErrNameForbidden},                                   // NUL inside
+		{in: marker + "\tb", wantErr: ErrNameForbidden},                                     // tab inside
+		{in: marker + "\nb", wantErr: ErrNameForbidden},                                     // newline inside
+		{in: marker + "\u200b", wantErr: ErrNameForbidden},                                  // ZWSP (format char)
+		{in: marker + "\u202e" + "b", wantErr: ErrNameForbidden},                            // RLO (bidi control)
+		{in: "a\ufe0fb", wantErr: ErrNameForbidden},                                         // variation selector
+		{in: "\u0301", wantErr: ErrNameForbidden},                                           // combining mark alone
+		{in: "\U000E0041", wantErr: ErrNameForbidden},                                       // tag character
+		{in: "a\u3164b", wantErr: ErrNameForbidden},                                         // Hangul filler
+		{in: "\U0001F600", wantErr: ErrNameForbidden},                                       // emoji
+		{in: "\u4e2d", wantErr: ErrNameForbidden},                                           // CJK
+		{in: "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", wantErr: ErrNameForbidden}, // Persian
+		{in: "a\xffb", wantErr: ErrNameForbidden},                                           // invalid UTF-8
+		// forbidden: allowlist boundaries
+		{in: "a\u007fb", wantErr: ErrNameForbidden},                 // DEL
+		{in: "\u2018x", wantErr: ErrNameForbidden},                  // left single quote (only U+2019 allowed)
+		{in: "\u212a", wantErr: ErrNameForbidden},                   // Kelvin sign
+		{in: "\u212b", wantErr: ErrNameForbidden},                   // Angstrom sign
+		{in: "\uff21lice", wantErr: ErrNameForbidden},               // fullwidth A
+		{in: "\u0410lice", wantErr: ErrNameForbidden},               // Cyrillic A homoglyph
+		{in: "\u0391lice", wantErr: ErrNameForbidden},               // Greek Alpha homoglyph
+		{in: "\u0418\u0432\u0430\u043d", wantErr: ErrNameForbidden}, // Cyrillic name
+		{in: "Jose\u0301", wantErr: ErrNameForbidden},               // combining accent
+		{in: "a\u00a0b", wantErr: ErrNameForbidden},                 // NBSP inside
+		{in: "\u00aa", wantErr: ErrNameForbidden},                   // Latin but Lo
+		{in: "a\u02b0b", wantErr: ErrNameForbidden},                 // Latin modifier letter (Lm)
+		{in: "a\u0080b", wantErr: ErrNameForbidden},                 // C1 control
 	}
 	for _, tc := range tests {
 		t.Run(fmt.Sprintf("%+q", tc.in), func(t *testing.T) {
@@ -181,6 +166,14 @@ func TestPhoneNumber(t *testing.T) {
 		{in: "+358\u00ad40 123 4567", want: fi},
 		{in: "+358\u2066401234567\u2069", want: fi},
 		{in: "+358\u200b401234567", want: fi},
+		// valid: step order (trim, format removal, 00 prefix, (0) rule)
+		{in: " 00358 40 123 4567", want: fi},         // trim before the 00 check
+		{in: "\u200e00358 (0)40 123 4567", want: fi}, // format chars removed before the 00 check
+		{in: "+44 \u200e(0)20 7946 0958", want: uk},  // format chars removed before the (0) rule
+		{in: "+44-(0)-20 7946 0958", want: uk},       // dash around the (0)
+		{in: "+44.(0).20 7946 0958", want: uk},       // dot around the (0)
+		{in: "+44\v(0)20 7946 0958", want: uk},       // vertical tab around the (0)
+		{in: "+44\u0085(0)20 7946 0958", want: uk},   // NEL around the (0)
 
 		// not E.164
 		{in: "", wantErr: ErrNumberNotE164},
