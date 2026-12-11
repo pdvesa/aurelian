@@ -80,7 +80,7 @@ func isVisibleRune(r rune) bool {
 // rejects a (0) anywhere else, removes the remaining parentheses, and requires E.164.
 func PhoneNumber(s string) (string, error) {
 	s = strings.Map(func(r rune) rune {
-		if unicode.IsSpace(r) || unicode.Is(unicode.Pd, r) || r == '−' || r == '.' {
+		if unicode.IsSpace(r) || unicode.Is(unicode.Pd, r) || r == '\u2212' || r == '.' {
 			return -1
 		}
 		return r
