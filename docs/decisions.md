@@ -260,6 +260,14 @@ this is low priority; details go in a short design note when it's scheduled.
   closes both **only if the token travels in the `Authorization` header, never in a
   cookie**. A custom header forces a CORS preflight, which we don't answer, and a
   rebinding page has no token.
+- **No CORS** (owner, 2026-12-11), now and after D08: the API sends no
+  `Access-Control-*` headers and doesn't answer preflights. The test console is
+  same-origin (nginx serves `/` and proxies `/api`, D09), and real API clients are
+  servers, which CORS doesn't affect. Never add `Access-Control-Allow-Origin: *` to make
+  something work. If a browser frontend on another origin is ever needed, that's a new
+  decision: an explicit origin allowlist from config (`CORS_ALLOWED_ORIGINS`),
+  `Vary: Origin`, preflight handling, and no credentials unless cookies are used.
+  CORS doesn't protect writes; that's what the header-only token above is for.
 - **No way to create senders is intentional for now.** Senders exist only through the
   migration seed or SQL. Sender management (at least create) is to be added; the D08
   design note covers it together with token issuance.
