@@ -179,8 +179,10 @@ and are unit-tested once, there:
       digraphs.
     - the saltillo U+A78B–U+A78C (`ꞌ`, looks like `'`);
     - small capitals and phonetic letters: U+1D00–U+1DBF, U+1DF00–U+1DFFF, U+A730–U+A731
-      (`ᴀʟɪᴄᴇ` from "fancy text" generators). The IPA block U+0250–U+02AF stays allowed:
-      real alphabets use letters from it (Azerbaijani `ə`).
+      (`ᴀʟɪᴄᴇ` from "fancy text" generators), and the small capitals inside the IPA block:
+      U+0262, U+026A, U+0274, U+0276, U+0280, U+0281, U+028F, U+0299, U+029B, U+029C,
+      U+029F (`ʙɪʟʟʏ`). The rest of the IPA block U+0250–U+02AF stays allowed: real
+      alphabets use letters from it (Azerbaijani `ə`, `ɛ` and `ɔ` in African languages).
   - the typographic apostrophe `’` (U+2019), since phones auto-correct `O'Neil`.
 
   Anything else is `validate.ErrNameForbidden` ("name: character not allowed"): control
