@@ -52,6 +52,20 @@ func TestName(t *testing.T) {
 		{in: " Bob ", want: "Bob"},
 		{in: "\u00a0Bob\u00a0", want: "Bob"},
 
+		// valid: digits, IPA block, neighbours of excluded ranges
+		{in: "Team 2 0123456789", want: "Team 2 0123456789"},
+		{in: "Stra\u00dfe \u1e9e", want: "Stra\u00dfe \u1e9e"}, // capital sharp s
+		{in: "\u0259li", want: "\u0259li"},                     // schwa
+		{in: "\u0254\u025b", want: "\u0254\u025b"},             // open o, open e
+		{in: "Ljubica", want: "Ljubica"},                       // digraph typed as two letters
+		{in: "\u0131", want: "\u0131"},                         // just before U+0132
+		{in: "\u0134", want: "\u0134"},                         // just after U+0133
+		{in: "\u01cd", want: "\u01cd"},                         // just after U+01CC
+		{in: "\u01f0", want: "\u01f0"},                         // just before U+01F1
+		{in: "\u01f4", want: "\u01f4"},                         // just after U+01F3
+		{in: "\u0263", want: "\u0263"},                         // just after U+0262
+		{in: "\u0275", want: "\u0275"},                         // just after U+0274
+
 		// empty
 		{in: "", wantErr: ErrNameEmpty},
 		{in: "   ", wantErr: ErrNameEmpty},
@@ -90,6 +104,36 @@ func TestName(t *testing.T) {
 		{in: "\u00aa", wantErr: ErrNameForbidden},                   // Latin but Lo
 		{in: "a\u02b0b", wantErr: ErrNameForbidden},                 // Latin modifier letter (Lm)
 		{in: "a\u0080b", wantErr: ErrNameForbidden},                 // C1 control
+		// forbidden: Latin compatibility lookalikes, range ends and singles
+		{in: "So\ufb01a", wantErr: ErrNameForbidden},
+		{in: "\ufb00", wantErr: ErrNameForbidden},
+		{in: "\ufb06", wantErr: ErrNameForbidden},
+		{in: "\u0132", wantErr: ErrNameForbidden},
+		{in: "\u0133", wantErr: ErrNameForbidden},
+		{in: "\u01c4", wantErr: ErrNameForbidden},
+		{in: "\u01cc", wantErr: ErrNameForbidden},
+		{in: "\u01f1", wantErr: ErrNameForbidden},
+		{in: "\u01f3", wantErr: ErrNameForbidden},
+		{in: "O\ua78bNeil", wantErr: ErrNameForbidden},
+		{in: "O\ua78cNeil", wantErr: ErrNameForbidden},
+		{in: "\u1d00", wantErr: ErrNameForbidden},
+		{in: "\u1dbf", wantErr: ErrNameForbidden},
+		{in: "\U0001DF00", wantErr: ErrNameForbidden},
+		{in: "\U0001DFFF", wantErr: ErrNameForbidden},
+		{in: "\ua730", wantErr: ErrNameForbidden},
+		{in: "\ua731", wantErr: ErrNameForbidden},
+		{in: "\u0299\u026a\u029f\u029f\u028f", wantErr: ErrNameForbidden}, // IPA small capitals spelling a word
+		{in: "a\u0262b", wantErr: ErrNameForbidden},
+		{in: "a\u026ab", wantErr: ErrNameForbidden},
+		{in: "a\u028fb", wantErr: ErrNameForbidden},
+		{in: "a\u0299b", wantErr: ErrNameForbidden},
+		{in: "a\u029fb", wantErr: ErrNameForbidden},
+		{in: "a\u0274b", wantErr: ErrNameForbidden},
+		{in: "a\u0276b", wantErr: ErrNameForbidden},
+		{in: "a\u0280b", wantErr: ErrNameForbidden},
+		{in: "a\u0281b", wantErr: ErrNameForbidden},
+		{in: "a\u029bb", wantErr: ErrNameForbidden},
+		{in: "a\u029cb", wantErr: ErrNameForbidden},
 	}
 	for _, tc := range tests {
 		t.Run(fmt.Sprintf("%+q", tc.in), func(t *testing.T) {
