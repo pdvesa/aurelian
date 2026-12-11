@@ -35,7 +35,7 @@ func NewHandler(s service, l logging.Logger) *handler {
 // CreateContact godoc
 //
 //	@Summary		Create a contact
-//	@Description	Creates a new contact with a name and phone number. Returns the new contact's UUID. The number is normalized to E.164: invisible formatting, whitespace, dashes, dots and parentheses are removed, a "(0)" directly after the country code is removed (anywhere else it is rejected), and a leading 00 becomes +. Names are trimmed and must contain something visible; control and invisible characters are rejected.
+//	@Description	Creates a new contact with a name and phone number. Returns the new contact's UUID. The number is normalized to E.164: invisible formatting, whitespace, dashes, dots and parentheses are removed, a "(0)" directly after the country code is removed (anywhere else it is rejected), and a leading 00 becomes +. Names are trimmed and may contain only printable ASCII, Latin letters (accents included) and the apostrophe (U+2019).
 //	@Tags			contacts
 //	@Accept			json
 //	@Produce		json
@@ -161,7 +161,7 @@ func (h *handler) DeleteContact(w http.ResponseWriter, r *http.Request) {
 // UpdateContact godoc
 //
 //	@Summary		Update a contact
-//	@Description	Full replacement of name and phone number for the given contact UUID. The number is normalized to E.164: invisible formatting, whitespace, dashes, dots and parentheses are removed, a "(0)" directly after the country code is removed (anywhere else it is rejected), and a leading 00 becomes +. Names are trimmed and must contain something visible; control and invisible characters are rejected.
+//	@Description	Full replacement of name and phone number for the given contact UUID. The number is normalized to E.164: invisible formatting, whitespace, dashes, dots and parentheses are removed, a "(0)" directly after the country code is removed (anywhere else it is rejected), and a leading 00 becomes +. Names are trimmed and may contain only printable ASCII, Latin letters (accents included) and the apostrophe (U+2019).
 //	@Tags			contacts
 //	@Accept			json
 //	@Produce		json

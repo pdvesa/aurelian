@@ -39,19 +39,20 @@ func TestName(t *testing.T) {
 		{in: "\t  Bob\n", want: "Bob"},
 		{in: "Ann-Marie O'Neil", want: "Ann-Marie O'Neil"},
 		{in: "Jos\u00e9", want: "Jos\u00e9"},
-		{in: "\u4e2d", want: "\u4e2d"},
+		// valid ends above; the rows below are rejected by the allowlist
+		{in: "\u4e2d", wantErr: ErrNameForbidden},
 		{in: strings.Repeat("\u00e4", 255), want: strings.Repeat("\u00e4", 255)},
-		{in: "\u200dBob", want: "\u200dBob"},             // leading ZWJ
-		{in: "a\u200cb", want: "a\u200cb"},               // ZWNJ
-		{in: "a\u200eb\u200fc", want: "a\u200eb\u200fc"}, // LRM and RLM
-		{in: "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", want: "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"}, // Persian with ZWNJ
-		{in: "\u0928\u092e\u0938\u094d\u0924\u0947", want: "\u0928\u092e\u0938\u094d\u0924\u0947"},                         // Hindi
-		{in: "\u0e2a\u0e27\u0e31\u0e2a\u0e14\u0e35", want: "\u0e2a\u0e27\u0e31\u0e2a\u0e14\u0e35"},                         // Thai
-		{in: "\u2764\ufe0f", want: "\u2764\ufe0f"},                                                                         // heart + VS16
-		{in: "1\ufe0f\u20e3", want: "1\ufe0f\u20e3"},                                                                       // keycap
-		{in: "\U0001F468\u200d\U0001F469\u200d\U0001F467", want: "\U0001F468\u200d\U0001F469\u200d\U0001F467"},             // family emoji
-		{in: "\u845b\U000E0100", want: "\u845b\U000E0100"},                                                                 // CJK + variation selector
-		{in: "\U0001F3F4", want: "\U0001F3F4"},                                                                             // flag base without tags
+		{in: "\u200dBob", wantErr: ErrNameForbidden},                                        // leading ZWJ
+		{in: "a\u200cb", wantErr: ErrNameForbidden},                                         // ZWNJ
+		{in: "a\u200eb\u200fc", wantErr: ErrNameForbidden},                                  // LRM and RLM
+		{in: "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", wantErr: ErrNameForbidden}, // Persian with ZWNJ
+		{in: "\u0928\u092e\u0938\u094d\u0924\u0947", wantErr: ErrNameForbidden},             // Hindi
+		{in: "\u0e2a\u0e27\u0e31\u0e2a\u0e14\u0e35", wantErr: ErrNameForbidden},             // Thai
+		{in: "\u2764\ufe0f", wantErr: ErrNameForbidden},                                     // heart + VS16
+		{in: "1\ufe0f\u20e3", wantErr: ErrNameForbidden},                                    // keycap
+		{in: "\U0001F468\u200d\U0001F469\u200d\U0001F467", wantErr: ErrNameForbidden},       // family emoji
+		{in: "\u845b\U000E0100", wantErr: ErrNameForbidden},                                 // CJK + variation selector
+		{in: "\U0001F3F4", wantErr: ErrNameForbidden},                                       // flag base without tags
 
 		// empty
 		{in: "", wantErr: ErrNameEmpty},
@@ -63,9 +64,9 @@ func TestName(t *testing.T) {
 		{in: marker + long, wantErr: ErrNameTooLong},
 
 		// control characters
-		{in: marker + "\x00b", wantErr: ErrNameControl},
-		{in: marker + "\tb", wantErr: ErrNameControl},
-		{in: marker + "\nb", wantErr: ErrNameControl},
+		{in: marker + "\x00b", wantErr: ErrNameForbidden},
+		{in: marker + "\tb", wantErr: ErrNameForbidden},
+		{in: marker + "\nb", wantErr: ErrNameForbidden},
 
 		// forbidden: invisible spacing, bidi controls, separators, BOM
 		{in: "\u200b", wantErr: ErrNameForbidden},
@@ -93,17 +94,17 @@ func TestName(t *testing.T) {
 		{in: "a\xffb", wantErr: ErrNameForbidden},
 
 		// nothing visible
-		{in: "\u200d", wantErr: ErrNameInvisible},       // ZWJ
-		{in: "\u200d\u200c", wantErr: ErrNameInvisible}, // ZWJ + ZWNJ
-		{in: "\u200e", wantErr: ErrNameInvisible},       // LRM
-		{in: "\ufe0f", wantErr: ErrNameInvisible},       // variation selector
-		{in: "\u034f", wantErr: ErrNameInvisible},       // combining grapheme joiner
-		{in: "\u0301", wantErr: ErrNameInvisible},       // combining mark
-		{in: "\u0301\u0301", wantErr: ErrNameInvisible}, // two combining marks
-		{in: "\U000E0100", wantErr: ErrNameInvisible},   // variation selector supplement
-		{in: "\u17b4", wantErr: ErrNameInvisible},       // Khmer inherent vowel
-		{in: "\u180b", wantErr: ErrNameInvisible},       // Mongolian free variation selector
-		{in: "\U000E0080", wantErr: ErrNameInvisible},   // unassigned default-ignorable
+		{in: "\u200d", wantErr: ErrNameForbidden},       // ZWJ
+		{in: "\u200d\u200c", wantErr: ErrNameForbidden}, // ZWJ + ZWNJ
+		{in: "\u200e", wantErr: ErrNameForbidden},       // LRM
+		{in: "\ufe0f", wantErr: ErrNameForbidden},       // variation selector
+		{in: "\u034f", wantErr: ErrNameForbidden},       // combining grapheme joiner
+		{in: "\u0301", wantErr: ErrNameForbidden},       // combining mark
+		{in: "\u0301\u0301", wantErr: ErrNameForbidden}, // two combining marks
+		{in: "\U000E0100", wantErr: ErrNameForbidden},   // variation selector supplement
+		{in: "\u17b4", wantErr: ErrNameForbidden},       // Khmer inherent vowel
+		{in: "\u180b", wantErr: ErrNameForbidden},       // Mongolian free variation selector
+		{in: "\U000E0080", wantErr: ErrNameForbidden},   // unassigned default-ignorable
 	}
 	for _, tc := range tests {
 		t.Run(fmt.Sprintf("%+q", tc.in), func(t *testing.T) {
