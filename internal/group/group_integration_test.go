@@ -809,6 +809,55 @@ func TestListContactsForGroup(t *testing.T) {
 	})
 }
 
+func TestGroupMembershipLifecycle(t *testing.T) {
+	const memberCount = `SELECT count(*) FROM contact_group_members WHERE group_id = $1 AND contact_id = $2`
+
+	t.Run("adding the same contact twice is idempotent", func(t *testing.T) {
+		truncate(t)
+		truncateContacts(t)
+
+		groupID := mustCreateGroup(t, "VIP")
+		contactID := mustCreateContact(t, "Keisari", "+123456789")
+		url := fmt.Sprintf("%s/groups/%s/contacts/%s", testServer.URL, groupID, contactID)
+
+		for i := range 2 {
+			response := sendJSON(t, http.MethodPost, url, "")
+			assertStatus(t, response, http.StatusNoContent)
+			response.Body.Close()
+
+			if t.Failed() {
+				t.Fatalf("add attempt %d failed", i+1)
+			}
+		}
+
+		if n := countRows(t, memberCount, groupID, contactID); n != 1 {
+			t.Errorf("membership rows: got %d, want 1", n)
+		}
+	})
+
+	t.Run("deleting a group removes memberships but not contacts", func(t *testing.T) {
+		truncate(t)
+		truncateContacts(t)
+
+		groupID := mustCreateGroup(t, "VIP")
+		contactID := mustCreateContact(t, "Keisari", "+123456789")
+		mustInsertGroupMembership(t, groupID, contactID)
+
+		response := sendJSON(t, http.MethodDelete, fmt.Sprintf("%s/groups/%s", testServer.URL, groupID), "")
+		defer response.Body.Close()
+
+		assertStatus(t, response, http.StatusNoContent)
+
+		if n := countRows(t, `SELECT count(*) FROM contact_group_members WHERE group_id = $1`, groupID); n != 0 {
+			t.Errorf("membership rows after group delete: got %d, want 0", n)
+		}
+
+		if n := countRows(t, `SELECT count(*) FROM contacts WHERE id = $1`, contactID); n != 1 {
+			t.Errorf("contact rows after group delete: got %d, want 1", n)
+		}
+	})
+}
+
 func TestGroupInputWiring(t *testing.T) {
 	createURL := testServer.URL + "/groups"
 
@@ -840,15 +889,14 @@ func TestGroupInputWiring(t *testing.T) {
 
 	t.Run("create with a whitespace-only name returns 400 and stores nothing", func(t *testing.T) {
 		truncate(t)
-		before := countRows(t, `SELECT count(*) FROM contact_groups`)
 		body := fmt.Sprintf(`{"sender_id":"%s","name":"   "}`, defaultSenderID)
 
 		response := sendJSON(t, http.MethodPost, createURL, body)
 		defer response.Body.Close()
 
 		assertErrorBody(t, response, http.StatusBadRequest, group.ErrInvalidRequest.Error())
-		if after := countRows(t, `SELECT count(*) FROM contact_groups`); after != before {
-			t.Errorf("group count: got %d, want %d", after, before)
+		if n := countRows(t, `SELECT count(*) FROM contact_groups`); n != 0 {
+			t.Errorf("group count: got %d, want 0", n)
 		}
 	})
 
@@ -926,55 +974,6 @@ func TestGroupInputWiring(t *testing.T) {
 		}
 		if got := groupName(t, id); got != name {
 			t.Errorf("stored name: got %q, want %q", got, name)
-		}
-	})
-}
-
-func TestGroupMembershipLifecycle(t *testing.T) {
-	const memberCount = `SELECT count(*) FROM contact_group_members WHERE group_id = $1 AND contact_id = $2`
-
-	t.Run("adding the same contact twice is idempotent", func(t *testing.T) {
-		truncate(t)
-		truncateContacts(t)
-
-		groupID := mustCreateGroup(t, "VIP")
-		contactID := mustCreateContact(t, "Keisari", "+123456789")
-		url := fmt.Sprintf("%s/groups/%s/contacts/%s", testServer.URL, groupID, contactID)
-
-		for i := range 2 {
-			response := sendJSON(t, http.MethodPost, url, "")
-			assertStatus(t, response, http.StatusNoContent)
-			response.Body.Close()
-
-			if t.Failed() {
-				t.Fatalf("add attempt %d failed", i+1)
-			}
-		}
-
-		if n := countRows(t, memberCount, groupID, contactID); n != 1 {
-			t.Errorf("membership rows: got %d, want 1", n)
-		}
-	})
-
-	t.Run("deleting a group removes memberships but not contacts", func(t *testing.T) {
-		truncate(t)
-		truncateContacts(t)
-
-		groupID := mustCreateGroup(t, "VIP")
-		contactID := mustCreateContact(t, "Keisari", "+123456789")
-		mustInsertGroupMembership(t, groupID, contactID)
-
-		response := sendJSON(t, http.MethodDelete, fmt.Sprintf("%s/groups/%s", testServer.URL, groupID), "")
-		defer response.Body.Close()
-
-		assertStatus(t, response, http.StatusNoContent)
-
-		if n := countRows(t, `SELECT count(*) FROM contact_group_members WHERE group_id = $1`, groupID); n != 0 {
-			t.Errorf("membership rows after group delete: got %d, want 0", n)
-		}
-
-		if n := countRows(t, `SELECT count(*) FROM contacts WHERE id = $1`, contactID); n != 1 {
-			t.Errorf("contact rows after group delete: got %d, want 1", n)
 		}
 	})
 }
