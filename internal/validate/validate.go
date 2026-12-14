@@ -2,6 +2,7 @@
 // names and phone numbers. Each function normalizes its input, checks it, and
 // returns the normalized value or one of this package's sentinel errors.
 // The errors never contain the input.
+// Note: since error does not contain input it should be made to notify where/why it failed ie. not allowed letter
 package validate
 
 import (
