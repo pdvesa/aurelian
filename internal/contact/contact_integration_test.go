@@ -661,7 +661,7 @@ func TestContactInputWiring(t *testing.T) {
 		return id
 	}
 
-	t.Run("create with unknown field returns 400 and stores nothing", func(t *testing.T) {
+	t.Run("create with an unknown field returns 400 and stores nothing", func(t *testing.T) {
 		truncate(t)
 		body := fmt.Sprintf(`{"name":"a","number":"+1234","id":%q}`, uuid.New())
 
@@ -690,7 +690,7 @@ func TestContactInputWiring(t *testing.T) {
 		}
 	})
 
-	t.Run("create with whitespace-only name returns 400 and stores nothing", func(t *testing.T) {
+	t.Run("create with a whitespace-only name returns 400 and stores nothing", func(t *testing.T) {
 		truncate(t)
 
 		response := sendJSON(t, http.MethodPost, testServer.URL+"/contacts", `{"name":"   ","number":"+123456789"}`)
@@ -702,7 +702,7 @@ func TestContactInputWiring(t *testing.T) {
 		}
 	})
 
-	t.Run("update with whitespace-only name returns 400 and leaves the contact unchanged", func(t *testing.T) {
+	t.Run("update with a whitespace-only name returns 400 and leaves the contact unchanged", func(t *testing.T) {
 		truncate(t)
 		id := mustCreateContact(t, "Keisari", "+123456789")
 

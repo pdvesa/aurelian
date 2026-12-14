@@ -7,53 +7,71 @@ import (
 	"aurelian/internal/validate"
 )
 
-func TestRequestValidateWiring(t *testing.T) {
-	// both request types share the same wiring, so run the same cases on each
-	type validator interface{ validate() error }
-	makers := map[string]func(name, number string) (validator, func() (string, string)){
-		"create": func(name, number string) (validator, func() (string, string)) {
-			r := &CreateContactRequest{Name: name, Number: number}
-			return r, func() (string, string) { return r.Name, r.Number }
-		},
-		"update": func(name, number string) (validator, func() (string, string)) {
-			r := &UpdateContactRequest{Name: name, Number: number}
-			return r, func() (string, string) { return r.Name, r.Number }
-		},
+// requireInvalid checks that err wraps both ErrInvalidRequest and the validate sentinel.
+func requireInvalid(t *testing.T, err, want error) {
+	t.Helper()
+	if !errors.Is(err, ErrInvalidRequest) {
+		t.Errorf("want ErrInvalidRequest, got %v", err)
 	}
-	for kind, newReq := range makers {
-		t.Run(kind+" success trims and normalizes in place", func(t *testing.T) {
-			r, fields := newReq("  Bob  ", "+358 40 123-4567")
-			if err := r.validate(); err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			name, number := fields()
-			if name != "Bob" || number != "+358401234567" {
-				t.Errorf("got %q %q, want Bob +358401234567", name, number)
-			}
-		})
-		bad := []struct {
-			name, in, number string
-			want             error
-		}{
-			{"empty name", "  ", "+358401234567", validate.ErrNameEmpty},
-			{"bad number", " Bob ", "040 123 4567", validate.ErrNumberNotE164},
-			{"parentheses", " Bob ", "+358 40 123 (0) 4567", validate.ErrNumberNotE164},
-		}
-		for _, tc := range bad {
-			t.Run(kind+" "+tc.name+" leaves fields unchanged", func(t *testing.T) {
-				r, fields := newReq(tc.in, tc.number)
-				err := r.validate()
-				if !errors.Is(err, ErrInvalidRequest) {
-					t.Errorf("want ErrInvalidRequest, got %v", err)
-				}
-				if !errors.Is(err, tc.want) {
-					t.Errorf("want %v, got %v", tc.want, err)
-				}
-				name, number := fields()
-				if name != tc.in || number != tc.number {
-					t.Errorf("fields changed: got %q %q, want %q %q", name, number, tc.in, tc.number)
-				}
-			})
-		}
+	if !errors.Is(err, want) {
+		t.Errorf("want %v, got %v", want, err)
 	}
+}
+
+// requireFields checks that the request fields hold the given name and number.
+func requireFields(t *testing.T, gotName, gotNumber, wantName, wantNumber string) {
+	t.Helper()
+	if gotName != wantName || gotNumber != wantNumber {
+		t.Errorf("fields: got %q %q, want %q %q", gotName, gotNumber, wantName, wantNumber)
+	}
+}
+
+func TestCreateContactRequestValidate(t *testing.T) {
+	t.Run("success writes the trimmed name and the E.164 number back", func(t *testing.T) {
+		r := CreateContactRequest{Name: "  Bob  ", Number: "+358 40 123-4567"}
+		if err := r.validate(); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		requireFields(t, r.Name, r.Number, "Bob", "+358401234567")
+	})
+	t.Run("bad name wraps both sentinels and leaves the fields unchanged", func(t *testing.T) {
+		r := CreateContactRequest{Name: "  ", Number: "+358401234567"}
+		requireInvalid(t, r.validate(), validate.ErrNameEmpty)
+		requireFields(t, r.Name, r.Number, "  ", "+358401234567")
+	})
+	t.Run("bad number wraps both sentinels and leaves the fields unchanged", func(t *testing.T) {
+		r := CreateContactRequest{Name: " Bob ", Number: "040 123 4567"}
+		requireInvalid(t, r.validate(), validate.ErrNumberNotE164)
+		requireFields(t, r.Name, r.Number, " Bob ", "040 123 4567")
+	})
+	t.Run("number with parentheses wraps both sentinels and leaves the fields unchanged", func(t *testing.T) {
+		r := CreateContactRequest{Name: " Bob ", Number: "+358 40 123 (0) 4567"}
+		requireInvalid(t, r.validate(), validate.ErrNumberNotE164)
+		requireFields(t, r.Name, r.Number, " Bob ", "+358 40 123 (0) 4567")
+	})
+}
+
+func TestUpdateContactRequestValidate(t *testing.T) {
+	t.Run("success writes the trimmed name and the E.164 number back", func(t *testing.T) {
+		r := UpdateContactRequest{Name: "  Bob  ", Number: "+358 40 123-4567"}
+		if err := r.validate(); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		requireFields(t, r.Name, r.Number, "Bob", "+358401234567")
+	})
+	t.Run("bad name wraps both sentinels and leaves the fields unchanged", func(t *testing.T) {
+		r := UpdateContactRequest{Name: "  ", Number: "+358401234567"}
+		requireInvalid(t, r.validate(), validate.ErrNameEmpty)
+		requireFields(t, r.Name, r.Number, "  ", "+358401234567")
+	})
+	t.Run("bad number wraps both sentinels and leaves the fields unchanged", func(t *testing.T) {
+		r := UpdateContactRequest{Name: " Bob ", Number: "040 123 4567"}
+		requireInvalid(t, r.validate(), validate.ErrNumberNotE164)
+		requireFields(t, r.Name, r.Number, " Bob ", "040 123 4567")
+	})
+	t.Run("number with parentheses wraps both sentinels and leaves the fields unchanged", func(t *testing.T) {
+		r := UpdateContactRequest{Name: " Bob ", Number: "+358 40 123 (0) 4567"}
+		requireInvalid(t, r.validate(), validate.ErrNumberNotE164)
+		requireFields(t, r.Name, r.Number, " Bob ", "+358 40 123 (0) 4567")
+	})
 }
