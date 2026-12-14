@@ -244,8 +244,10 @@ branches):
   fails the test. Limits we chose ourselves (the 128-byte input cap) use their constant.
 - **Wiring**, per domain in `service_test.go`: `TestCreate<Entity>RequestValidate` and
   `TestUpdate<Entity>RequestValidate`. They check that `validate()` writes the normalized
-  values back, wraps `ErrInvalidRequest` plus the `validate` sentinel, and leaves fields
-  unchanged on error, plus request-specific rules (`sender_id`). No rule details.
+  values back and wraps `ErrInvalidRequest` plus the `validate` sentinel, plus
+  request-specific rules (`sender_id`). No rule details. The fields after an error are
+  not checked: the service gets the request by value and drops it on error (owner,
+  2026-12-15).
 - **HTTP and database**, per domain in `Test<Entity>InputWiring`, the same seven cases in
   the same order:
   - strict decoding on create (an unknown field) and on update (trailing data);
