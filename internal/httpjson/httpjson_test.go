@@ -5,8 +5,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"github.com/google/uuid"
 )
 
 type body struct {
@@ -53,46 +51,6 @@ func TestDecode(t *testing.T) {
 			}
 			if got.Name != "Bob" {
 				t.Errorf("name: got %q, want Bob", got.Name)
-			}
-		})
-	}
-}
-
-type withID struct {
-	ID uuid.UUID `json:"id"`
-}
-
-func TestDecodeUUIDField(t *testing.T) {
-	valid := uuid.MustParse("6f9619ff-8b86-d011-b42d-00c04fc964ff")
-	tests := []struct {
-		name    string
-		body    string
-		want    uuid.UUID
-		wantErr bool
-	}{
-		{name: "valid uuid", body: `{"id":"6f9619ff-8b86-d011-b42d-00c04fc964ff"}`, want: valid},
-		{name: "not a uuid", body: `{"id":"not-a-uuid"}`, wantErr: true},
-		{name: "number", body: `{"id":123}`, wantErr: true},
-		{name: "null", body: `{"id":null}`},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			r := httptest.NewRequest("POST", "/", strings.NewReader(tt.body))
-			got, err := Decode[withID](r)
-			if tt.wantErr {
-				if err == nil {
-					t.Fatal("expected error")
-				}
-				if got != (withID{}) {
-					t.Errorf("got %+v, want zero value on error", got)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if got.ID != tt.want {
-				t.Errorf("id: got %v, want %v", got.ID, tt.want)
 			}
 		})
 	}

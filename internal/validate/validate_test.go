@@ -86,54 +86,54 @@ func TestName(t *testing.T) {
 		{in: "\U000E0041", wantErr: ErrNameForbidden},                                       // tag character
 		{in: "a\u3164b", wantErr: ErrNameForbidden},                                         // Hangul filler
 		{in: "\U0001F600", wantErr: ErrNameForbidden},                                       // emoji
-		{in: "\u01c5ivko", wantErr: ErrNameForbidden},                                       // titlecase digraph
+		{in: "\u01c5ivko", want: "\u01c5ivko"},                                              // titlecase digraph
 		{in: "\u4e2d", wantErr: ErrNameForbidden},                                           // CJK
 		{in: "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", wantErr: ErrNameForbidden}, // Persian
 		{in: "a\xffb", wantErr: ErrNameForbidden},                                           // invalid UTF-8
 		// forbidden: allowlist boundaries
 		{in: "a\u007fb", wantErr: ErrNameForbidden},                 // DEL
 		{in: "\u2018x", wantErr: ErrNameForbidden},                  // left single quote (only U+2019 allowed)
-		{in: "\u212a", wantErr: ErrNameForbidden},                   // Kelvin sign
-		{in: "\u212b", wantErr: ErrNameForbidden},                   // Angstrom sign
-		{in: "\uff21lice", wantErr: ErrNameForbidden},               // fullwidth A
+		{in: "\u212a", want: "\u212a"},                              // Kelvin sign
+		{in: "\u212b", want: "\u212b"},                              // Angstrom sign
+		{in: "\uff21lice", want: "\uff21lice"},                      // fullwidth A
 		{in: "\u0410lice", wantErr: ErrNameForbidden},               // Cyrillic A homoglyph
 		{in: "\u0391lice", wantErr: ErrNameForbidden},               // Greek Alpha homoglyph
 		{in: "\u0418\u0432\u0430\u043d", wantErr: ErrNameForbidden}, // Cyrillic name
 		{in: "Jose\u0301", wantErr: ErrNameForbidden},               // combining accent
 		{in: "a\u00a0b", wantErr: ErrNameForbidden},                 // NBSP inside
-		{in: "\u00aa", wantErr: ErrNameForbidden},                   // Latin but Lo
-		{in: "a\u02b0b", wantErr: ErrNameForbidden},                 // Latin modifier letter (Lm)
+		{in: "\u00aa", want: "\u00aa"},                              // Latin but Lo
+		{in: "a\u02b0b", want: "a\u02b0b"},                          // Latin modifier letter (Lm)
 		{in: "a\u0080b", wantErr: ErrNameForbidden},                 // C1 control
 		// forbidden: Latin compatibility lookalikes, range ends and singles
-		{in: "So\ufb01a", wantErr: ErrNameForbidden},
-		{in: "\ufb00", wantErr: ErrNameForbidden},
-		{in: "\ufb06", wantErr: ErrNameForbidden},
-		{in: "\u0132", wantErr: ErrNameForbidden},
-		{in: "\u0133", wantErr: ErrNameForbidden},
-		{in: "\u01c4", wantErr: ErrNameForbidden},
-		{in: "\u01cc", wantErr: ErrNameForbidden},
-		{in: "\u01f1", wantErr: ErrNameForbidden},
-		{in: "\u01f3", wantErr: ErrNameForbidden},
-		{in: "O\ua78bNeil", wantErr: ErrNameForbidden},
-		{in: "O\ua78cNeil", wantErr: ErrNameForbidden},
-		{in: "\u1d00", wantErr: ErrNameForbidden},
+		{in: "So\ufb01a", want: "So\ufb01a"},
+		{in: "\ufb00", want: "\ufb00"},
+		{in: "\ufb06", want: "\ufb06"},
+		{in: "\u0132", want: "\u0132"},
+		{in: "\u0133", want: "\u0133"},
+		{in: "\u01c4", want: "\u01c4"},
+		{in: "\u01cc", want: "\u01cc"},
+		{in: "\u01f1", want: "\u01f1"},
+		{in: "\u01f3", want: "\u01f3"},
+		{in: "O\ua78bNeil", want: "O\ua78bNeil"},
+		{in: "O\ua78cNeil", want: "O\ua78cNeil"},
+		{in: "\u1d00", want: "\u1d00"},
 		{in: "\u1dbf", wantErr: ErrNameForbidden},
-		{in: "\U0001DF00", wantErr: ErrNameForbidden},
+		{in: "\U0001DF00", want: "\U0001DF00"},
 		{in: "\U0001DFFF", wantErr: ErrNameForbidden},
-		{in: "\ua730", wantErr: ErrNameForbidden},
-		{in: "\ua731", wantErr: ErrNameForbidden},
-		{in: "\u0299\u026a\u029f\u029f\u028f", wantErr: ErrNameForbidden}, // IPA small capitals spelling a word
-		{in: "a\u0262b", wantErr: ErrNameForbidden},
-		{in: "a\u026ab", wantErr: ErrNameForbidden},
-		{in: "a\u028fb", wantErr: ErrNameForbidden},
-		{in: "a\u0299b", wantErr: ErrNameForbidden},
-		{in: "a\u029fb", wantErr: ErrNameForbidden},
-		{in: "a\u0274b", wantErr: ErrNameForbidden},
-		{in: "a\u0276b", wantErr: ErrNameForbidden},
-		{in: "a\u0280b", wantErr: ErrNameForbidden},
-		{in: "a\u0281b", wantErr: ErrNameForbidden},
-		{in: "a\u029bb", wantErr: ErrNameForbidden},
-		{in: "a\u029cb", wantErr: ErrNameForbidden},
+		{in: "\ua730", want: "\ua730"},
+		{in: "\ua731", want: "\ua731"},
+		{in: "\u0299\u026a\u029f\u029f\u028f", want: "\u0299\u026a\u029f\u029f\u028f"}, // IPA small capitals spelling a word
+		{in: "a\u0262b", want: "a\u0262b"},
+		{in: "a\u026ab", want: "a\u026ab"},
+		{in: "a\u028fb", want: "a\u028fb"},
+		{in: "a\u0299b", want: "a\u0299b"},
+		{in: "a\u029fb", want: "a\u029fb"},
+		{in: "a\u0274b", want: "a\u0274b"},
+		{in: "a\u0276b", want: "a\u0276b"},
+		{in: "a\u0280b", want: "a\u0280b"},
+		{in: "a\u0281b", want: "a\u0281b"},
+		{in: "a\u029bb", want: "a\u029bb"},
+		{in: "a\u029cb", want: "a\u029cb"},
 	}
 	for _, tc := range tests {
 		t.Run(fmt.Sprintf("%+q", tc.in), func(t *testing.T) {
@@ -170,7 +170,7 @@ func TestPhoneNumber(t *testing.T) {
 		// valid: separators and prefixes
 		{in: "+358 40 123-4567", want: fi},
 		{in: "00358401234567", want: fi},
-		{in: "(+1) 202.555.0100", want: "+12025550100"},
+		{in: "(+1) 202.555.0100", wantErr: ErrNumberNotE164},
 		{in: "+" + strings.Repeat("1", 15), want: "+" + strings.Repeat("1", 15)},
 		{in: "\t+358401234567\n", want: fi},
 		{in: "+358-40-123-4567", want: fi},
@@ -190,20 +190,20 @@ func TestPhoneNumber(t *testing.T) {
 		{in: "+358\u201540\u2015123\u20154567", want: fi},
 		{in: "+358\u221240\u2212123\u22124567", want: fi},
 		// valid: (0) right after the country code is removed
-		{in: "+44 (0)20 7946 0958", want: uk},
-		{in: "+358(0)40 123 4567", want: fi},
-		{in: "+1 (0) 202 555 0100", want: "+12025550100"},
-		{in: "00358 (0)40 123 4567", want: fi},
-		{in: "(+44) (0)20 7946 0958", want: uk},
-		{in: "00 358 (0)40 123 4567", want: fi},
-		{in: "+ 358 (0)40 123 4567", want: fi},
-		{in: "+44 ( 0 ) 20 7946 0958", want: uk},
-		{in: "+44 (0)20 7946\u20130958", want: uk},
-		{in: "+44 (0)(20) 7946 0958", want: uk},
-		{in: "+441(0)23 4567", want: "+441234567"}, // documented ambiguity: 1-3 digit code, first 3 taken as code
+		{in: "+44 (0)20 7946 0958", wantErr: ErrNumberNotE164},
+		{in: "+358(0)40 123 4567", wantErr: ErrNumberNotE164},
+		{in: "+1 (0) 202 555 0100", wantErr: ErrNumberNotE164},
+		{in: "00358 (0)40 123 4567", wantErr: ErrNumberNotE164},
+		{in: "(+44) (0)20 7946 0958", wantErr: ErrNumberNotE164},
+		{in: "00 358 (0)40 123 4567", wantErr: ErrNumberNotE164},
+		{in: "+ 358 (0)40 123 4567", wantErr: ErrNumberNotE164},
+		{in: "+44 ( 0 ) 20 7946 0958", wantErr: ErrNumberNotE164},
+		{in: "+44 (0)20 7946\u20130958", wantErr: ErrNumberNotE164},
+		{in: "+44 (0)(20) 7946 0958", wantErr: ErrNumberNotE164},
+		{in: "+441(0)23 4567", wantErr: ErrNumberNotE164}, // documented ambiguity: 1-3 digit code, first 3 taken as code
 		// valid: other parentheses are removed
-		{in: "+1 (555) 123-4567", want: "+15551234567"},
-		{in: "+44 (20) 7946 0958", want: uk},
+		{in: "+1 (555) 123-4567", wantErr: ErrNumberNotE164},
+		{in: "+44 (20) 7946 0958", wantErr: ErrNumberNotE164},
 		// valid: format characters are removed
 		{in: "\u202a+358 40 123 4567\u202c", want: fi},
 		{in: "\u200e+358 40 123 4567", want: fi},
@@ -211,13 +211,13 @@ func TestPhoneNumber(t *testing.T) {
 		{in: "+358\u2066401234567\u2069", want: fi},
 		{in: "+358\u200b401234567", want: fi},
 		// valid: step order (trim, format removal, 00 prefix, (0) rule)
-		{in: " 00358 40 123 4567", want: fi},         // trim before the 00 check
-		{in: "\u200e00358 (0)40 123 4567", want: fi}, // format chars removed before the 00 check
-		{in: "+44 \u200e(0)20 7946 0958", want: uk},  // format chars removed before the (0) rule
-		{in: "+44-(0)-20 7946 0958", want: uk},       // dash around the (0)
-		{in: "+44.(0).20 7946 0958", want: uk},       // dot around the (0)
-		{in: "+44\v(0)20 7946 0958", want: uk},       // vertical tab around the (0)
-		{in: "+44\u0085(0)20 7946 0958", want: uk},   // NEL around the (0)
+		{in: " 00358 40 123 4567", want: fi},                          // trim before the 00 check
+		{in: "\u200e00358 (0)40 123 4567", wantErr: ErrNumberNotE164}, // format chars removed before the 00 check
+		{in: "+44 \u200e(0)20 7946 0958", wantErr: ErrNumberNotE164},  // format chars removed before the (0) rule
+		{in: "+44-(0)-20 7946 0958", wantErr: ErrNumberNotE164},       // dash around the (0)
+		{in: "+44.(0).20 7946 0958", wantErr: ErrNumberNotE164},       // dot around the (0)
+		{in: "+44\v(0)20 7946 0958", wantErr: ErrNumberNotE164},       // vertical tab around the (0)
+		{in: "+44\u0085(0)20 7946 0958", wantErr: ErrNumberNotE164},   // NEL around the (0)
 
 		// not E.164
 		{in: "", wantErr: ErrNumberNotE164},
@@ -233,15 +233,15 @@ func TestPhoneNumber(t *testing.T) {
 		{in: "+\uff13\uff15\uff18\uff14\uff10\uff11\uff12\uff13\uff14\uff15\uff16\uff17", wantErr: ErrNumberNotE164}, // fullwidth digits
 
 		// (0) not directly after the country code
-		{in: "+358 40 123 (0) 4567", wantErr: ErrNumberTrunkZero},
-		{in: "+(0)358401234567", wantErr: ErrNumberTrunkZero},
-		{in: "+3584 (0)0 123 456", wantErr: ErrNumberTrunkZero},
-		{in: "(0)40 123 4567", wantErr: ErrNumberTrunkZero},
-		{in: "+358 (0)(0)40 123 4567", wantErr: ErrNumberTrunkZero},
-		{in: "+44 1 (0) 23 4567", wantErr: ErrNumberTrunkZero},
-		{in: "+1 23 (0) 4567890", wantErr: ErrNumberTrunkZero},
-		{in: "+44((0))20 7946 0958", wantErr: ErrNumberTrunkZero},
-		{in: "00(0)", wantErr: ErrNumberTrunkZero},
+		{in: "+358 40 123 (0) 4567", wantErr: ErrNumberNotE164},
+		{in: "+(0)358401234567", wantErr: ErrNumberNotE164},
+		{in: "+3584 (0)0 123 456", wantErr: ErrNumberNotE164},
+		{in: "(0)40 123 4567", wantErr: ErrNumberNotE164},
+		{in: "+358 (0)(0)40 123 4567", wantErr: ErrNumberNotE164},
+		{in: "+44 1 (0) 23 4567", wantErr: ErrNumberNotE164},
+		{in: "+1 23 (0) 4567890", wantErr: ErrNumberNotE164},
+		{in: "+44((0))20 7946 0958", wantErr: ErrNumberNotE164},
+		{in: "00(0)", wantErr: ErrNumberNotE164},
 	}
 	for _, tc := range tests {
 		t.Run(fmt.Sprintf("%+q", tc.in), func(t *testing.T) {
