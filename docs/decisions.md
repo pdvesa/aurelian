@@ -565,16 +565,15 @@ without a charset, 413 (D06), RFC 3339 timestamps.
 
 ## Planned order
 
-Updated 2026-12-10. **Done:** decisions (#19), `chore/remove-dead-code` (#20), S17/S01
+Updated 2026-12-14. **Done:** decisions (#19), `chore/remove-dead-code` (#20), S17/S01
 notes (#21), `refactor/d01-contact` (#22), `refactor/d01-group` (#23), lead notes (#24),
-`chore/ui-track` (#25), `chore/makefile` (#26). **Waiting for a PR:**
-`fix/contact-validation`, `fix/group-validation`, `fix/graceful-shutdown`,
-`docs/d07-design`, `docs/d03-types`.
+`chore/ui-track` (#25), `chore/makefile` (#26), D05 shared rules `feat/input-rules`
+(#27), fuzz tests `test/validate-fuzz` (#28). **Waiting for a PR:** `fix/contact-input`
+and `fix/group-input` (D05 parts 2 and 3, in that order), `fix/graceful-shutdown`
+(D13 HTTP part, D14), `docs/d07-design`, `docs/d03-types`.
 
 1. **Open decisions:** none.
 2. **Can start now, no shared code files (about 3 at a time):**
-   - `fix/contact-validation`, `fix/group-validation` (D05; un-skip the whitespace tests)
-   - `fix/graceful-shutdown` (D13 HTTP part, D14 server settings: `cmd/main.go`, `cmd/api.go`)
    - `fix/db-pool-timeouts` (D15 pool settings and `statement_timeout`:
      `internal/repository/repository.go`)
    - `feat/log-status` (S17: `internal/middleware`)
@@ -582,11 +581,11 @@ notes (#21), `refactor/d01-contact` (#22), `refactor/d01-group` (#23), lead note
      `client_max_body_size 64k`; nginx only)
    - `fix/sender-delete-restrict` (D12, as the next migration)
 3. **Then, one after another where they share files:**
-   - `refactor/dto-rename` after the D05 branches (D03 names: `group.Member`,
+   - `refactor/dto-rename` after `fix/contact-input` and `fix/group-input` (D03 names: `group.Member`,
      `contact.GroupRef`; contact and group `handlers.go`, `service.go`, `repository.go`
      and the integration tests). Not at the same time as `fix/http-conformance` (same
      `handlers.go`); either order.
-   - `fix/http-conformance` after the D05 branches (D21 items 1–3 and the D21 mapping
+   - `fix/http-conformance` after `fix/contact-input` and `fix/group-input` (D21 items 1–3 and the D21 mapping
      tests: contact and group `handlers.go`, `error.go` and a unit test file each; the sms
      side ships with D07)
    - `feat/body-limit` after `fix/http-conformance` and `fix/graceful-shutdown` (D06 body
@@ -597,5 +596,5 @@ notes (#21), `refactor/d01-contact` (#22), `refactor/d01-group` (#23), lead note
      request deadline: `internal/middleware`, `cmd/api.go`)
    - the router JSON wrapper (D21 item 5) after `feat/body-limit` (`cmd/api.go`)
 4. **SMS:** D11 config refactor (including the `NewConfig` debug log) → D10 gateway and
-   dry-run → D07 design doc → D07 branches (D16 included; needs `chore/ui-track` merged).
+   dry-run → D07 branches (design doc: `docs/d07-design`, waiting; D16 included).
 5. **Later, low priority:** D08 (then JWT if wanted), the D17 items, D19, D20.
