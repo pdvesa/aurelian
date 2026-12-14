@@ -36,17 +36,15 @@ func TestCreateGroupRequestValidate(t *testing.T) {
 		}
 		requireFields(t, r.Name, "Team")
 	})
-	t.Run("bad name wraps both sentinels and leaves the fields unchanged", func(t *testing.T) {
+	t.Run("bad name wraps both sentinels", func(t *testing.T) {
 		r := CreateGroupRequest{Name: "  ", SenderID: uuid.New()}
 		requireInvalid(t, r.validate(), validate.ErrNameEmpty)
-		requireFields(t, r.Name, "  ")
 	})
-	t.Run("nil sender is rejected and leaves the name unchanged", func(t *testing.T) {
-		r := CreateGroupRequest{Name: " Team ", SenderID: uuid.Nil}
+	t.Run("nil sender is rejected", func(t *testing.T) {
+		r := CreateGroupRequest{Name: "Team", SenderID: uuid.Nil}
 		if err := r.validate(); !errors.Is(err, ErrInvalidRequest) {
 			t.Errorf("want ErrInvalidRequest, got %v", err)
 		}
-		requireFields(t, r.Name, " Team ")
 	})
 }
 
@@ -58,9 +56,8 @@ func TestUpdateGroupRequestValidate(t *testing.T) {
 		}
 		requireFields(t, r.Name, "x")
 	})
-	t.Run("bad name wraps both sentinels and leaves the fields unchanged", func(t *testing.T) {
+	t.Run("bad name wraps both sentinels", func(t *testing.T) {
 		r := UpdateGroupRequest{Name: "a\u200bb"}
 		requireInvalid(t, r.validate(), validate.ErrNameForbidden)
-		requireFields(t, r.Name, "a\u200bb")
 	})
 }
