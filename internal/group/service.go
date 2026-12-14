@@ -2,10 +2,10 @@ package group
 
 import (
 	"aurelian/internal/logging"
+	"aurelian/internal/validate"
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/google/uuid"
 )
@@ -37,6 +37,29 @@ type UpdateGroupRequest struct {
 	Name string `json:"name"`
 }
 
+// validate normalizes the request in place, then checks it (D05).
+func (r *CreateGroupRequest) validate() error {
+	name, err := validate.Name(r.Name)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidRequest, err)
+	}
+	if r.SenderID == uuid.Nil {
+		return fmt.Errorf("%w: sender_id: missing", ErrInvalidRequest)
+	}
+	r.Name = name
+	return nil
+}
+
+// validate normalizes the request in place, then checks it (D05).
+func (r *UpdateGroupRequest) validate() error {
+	name, err := validate.Name(r.Name)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidRequest, err)
+	}
+	r.Name = name
+	return nil
+}
+
 func NewService(r repository, l logging.Logger) service {
 	if r == nil || l == nil {
 		panic("no nils please")
@@ -48,13 +71,13 @@ func NewService(r repository, l logging.Logger) service {
 }
 
 func (s *svc) createGroup(ctx context.Context, req CreateGroupRequest) (Group, error) {
+	err := req.validate()
+	if err != nil {
+		return Group{}, err
+	}
+
 	s.log.Debug("create group request", "req", req)
 
-	// other input checks like mojis etc?
-	// could blacklist names but EH
-	req.Name = strings.TrimSpace(req.Name)
-
-	// uuid gets checked at decoding
 	group, err := s.repo.createGroup(ctx, req)
 	if err != nil {
 		// sender key check
@@ -131,9 +154,12 @@ func (s *svc) deleteGroup(ctx context.Context, id uuid.UUID) error {
 }
 
 func (s *svc) updateGroup(ctx context.Context, id uuid.UUID, req UpdateGroupRequest) (Group, error) {
-	s.log.Debug("update group request", "req", req)
+	err := req.validate()
+	if err != nil {
+		return Group{}, err
+	}
 
-	req.Name = strings.TrimSpace(req.Name)
+	s.log.Debug("update group request", "req", req)
 
 	group, err := s.repo.updateGroup(ctx, id, req)
 	if err != nil {
