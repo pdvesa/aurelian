@@ -186,7 +186,7 @@ func FuzzPhoneNumber(f *testing.F) {
 		"+358\u00a040\u2009123\u202f4567", "+358\t40\n123\v4567", "+358\u008540 123 4567",
 		"\u202a+358 40 123 4567\u202c", "\u200e+358\u00ad40 123\u200b4567",
 		"+" + strings.Repeat("1", 15), "+" + strings.Repeat("1", 16),
-		fi + strings.Repeat(" ", 128-len(fi)), fi + strings.Repeat(" ", 129-len(fi)),
+		fi + strings.Repeat(" ", maxNumberInputBytes-len(fi)), fi + strings.Repeat(" ", maxNumberInputBytes+1-len(fi)),
 		"", "   ", "040 123 4567", "+0123", "+358 40 ABC", "+44 (0)20 7946 0958",
 		"+00358401234567", "+", "00", "+\uff13\uff15\uff18\uff14\uff10", "+358/40 123 4567",
 	}
@@ -195,8 +195,8 @@ func FuzzPhoneNumber(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, in string) {
 		got, err := PhoneNumber(in)
-		if len(in) > 128 && !errors.Is(err, ErrNumberNotE164) {
-			t.Fatalf("input over 128 bytes accepted: len=%d err=%v", len(in), err)
+		if len(in) > maxNumberInputBytes && !errors.Is(err, ErrNumberNotE164) {
+			t.Fatalf("input over maxNumberInputBytes accepted: len=%d err=%v", len(in), err)
 		}
 		if err != nil {
 			// Not checked: that a rejected input really wasn't a valid number (a false
@@ -207,8 +207,8 @@ func FuzzPhoneNumber(f *testing.F) {
 			}
 			return
 		}
-		if !e164Re.MatchString(got) {
-			t.Fatalf("%+q -> %q is not E.164", in, got)
+		if !e164Re.MatchString(got) || len(got) > MaxNumberLength {
+			t.Fatalf("%+q -> %q is not E.164 (shape, or longer than MaxNumberLength=%d)", in, got, MaxNumberLength)
 		}
 		again, err := PhoneNumber(got)
 		if err != nil || again != got {
