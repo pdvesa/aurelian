@@ -199,6 +199,14 @@ and are unit-tested once, there:
   click letters `ǀ ǃ`. They allow visual spoofing between names and data-quality slips
   (`Soﬁa` pasted from a PDF won't match `Sofia`). Both are accepted as low risk for a
   contact list scoped per sender (D08), in exchange for a one-line rule.
+
+  **Deliberately not the strictest rule** (owner, 2026-12-14). Any printable ASCII is
+  allowed, including `=`, `+`, `-` or `@` as the first character and `< > " ; | $`
+  anywhere. That's safe for every output we have: SQL placeholders, JSON responses,
+  `textContent` in the console, and the JSON logger. A stricter rule was considered and
+  deferred: a Latin letter first, and only digits, space and `. , ' ’ & -` besides
+  letters (`^\p{Latin}[\p{Latin}0-9 .,'\x{2019}&-]*$`). Adopt it if names ever reach a
+  CSV export (formula injection, CWE-1236), a shell command or unescaped HTML.
 - Phone numbers: **international notation only** (owner, 2026-12-14; replaces the `(0)`
   rule of 2026-12-11), a `+` or `00` followed by the country code and number:
   1. Remove formatting: every format character (`unicode.Cf`: bidi marks, LRM, ZWSP,
