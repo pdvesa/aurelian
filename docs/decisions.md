@@ -166,28 +166,15 @@ and are unit-tested once, there:
   of:
   - printable ASCII, U+0020–U+007E: letters, digits, space and punctuation. Group names
     use punctuation, and the tests use `_`.
-  - a Latin letter with or without precomposed accents (`unicode.Latin` and `Lu`/`Ll`):
-    ä ö å é ü ñ ß ẞ ø æ ł ő ə, Vietnamese. Excluded, because they imitate ASCII letters
-    or punctuation and real alphabets don't need them (amended after review, owner,
-    2026-12-11):
-    - letterlike symbols U+2100–U+214F (the Kelvin sign looks like `K`) and fullwidth
-      forms U+FF00–U+FFEF;
-    - ligatures U+FB00–U+FB06 (`ﬁ`; PDF copy-paste produces `Soﬁa`, which never matches
-      `Sofia`) and single-character digraphs U+0132–U+0133, U+01C4–U+01CC,
-      U+01F1–U+01F3 (`ĳ`, `ǈ`). Croatian and Dutch type these as two letters. This is
-      also why titlecase (`Lt`) isn't in the rule: all four Latin `Lt` letters are such
-      digraphs.
-    - the saltillo U+A78B–U+A78C (`ꞌ`, looks like `'`);
-    - small capitals and phonetic letters: U+1D00–U+1DBF, U+1DF00–U+1DFFF, U+A730–U+A731
-      (`ᴀʟɪᴄᴇ` from "fancy text" generators), and the small capitals inside the IPA block:
-      U+0262, U+026A, U+0274, U+0276, U+0280, U+0281, U+028F, U+0299, U+029B, U+029C,
-      U+029F (`ʙɪʟʟʏ`). The rest of the IPA block U+0250–U+02AF stays allowed: real
-      alphabets use letters from it (Azerbaijani `ə`, `ɛ` and `ɔ` in African languages).
+  - any character of the Latin script (`\p{Latin}`): ä ö å é ü ñ ß ẞ ø æ ł ő ə,
+    Vietnamese.
   - the typographic apostrophe `’` (U+2019), since phones auto-correct `O'Neil`.
 
-  Anything else is `validate.ErrNameForbidden` ("name: character not allowed"): control
-  characters, every invisible or formatting character, NBSP inside a name, emoji, other
-  scripts, combining accents (`e` + U+0301; the precomposed `é` works), invalid UTF-8.
+  As one regex after trimming: `^[\x20-\x7E\x{2019}\p{Latin}]+$`. The ASCII range is
+  needed because digits and punctuation aren't Latin script. Anything else is
+  `validate.ErrNameForbidden` ("name: character not allowed"): control characters, every
+  invisible or formatting character, NBSP inside a name, emoji, other scripts, combining
+  accents (`e` + U+0301; the precomposed `é` works), invalid UTF-8.
 
   This replaces the forbidden list of 2026-12-10/11. Two review rounds each found
   invisible characters missing from that list, and an allowlist has no such gap. It also
@@ -195,31 +182,35 @@ and are unit-tested once, there:
   names in Cyrillic, Greek, Arabic, CJK and other scripts must be entered transliterated,
   and group names can't have emoji. The list can be widened later if a real need appears.
   Existing rows aren't rewritten.
-- Phone numbers (rewritten 2026-12-11, owner; steps 1–3 amended after review the same
-  day), in this order:
-  1. Remove every format character (`unicode.Cf`: bidi marks, LRM, ZWSP, soft hyphen).
-     WhatsApp, Outlook and right-to-left pages wrap copied numbers in them.
-  2. Trim, then a leading `00` becomes `+`.
-  3. The `(0)` rule runs **before** separators are removed, so the written country code
-     marks where the national number starts. A `(0)` is removed only when it directly
-     follows `+` and a country code of 1–3 digits written together. Separators and one
-     pair of parentheses around the country code are allowed (`+44 (0)20 …`,
-     `+358(0)40 …`, `(+44) (0)20 …`, `00 358 (0)40 …`). Any other `(0)` is rejected
-     (`validate.ErrNumberTrunkZero`), because dropping it would silently change the
-     number: `+358 40 123 (0) 4567`, `+44 1 (0) 23 4567`, `+(0)358…`. Without a country
-     code table, 1–3 digits written together count as the country code, so `+441(0)23`
-     and `+35(0)8…` are accepted. That's harmless.
-  4. Remove every whitespace character (`unicode.IsSpace`, so also NBSP, narrow NBSP,
-     thin space), every dash (`unicode.Pd`: `-`, `‐`, `‑`, `–`, `—`, ... plus the minus
-     sign U+2212) and `.`. Numbers copied from web pages, PDFs, Word and macOS contain
-     these. The result must still be strict E.164, so this only removes formatting.
-     It can't detect digits that don't belong to the number, such as an extension
-     written after a space (`+1 555 123 4567 1234`); neither could the old rule.
-  5. Remaining `(` and `)` are removed (`+1 (555) 123-4567`).
 
-  The result must be E.164 (`+`, then 2–15 digits, first digit 1–9) and is stored
-  normalized. Numbers in national format (`040…`) are rejected, since there's no
-  default country.
+  **Why all of `\p{Latin}`** (owner, 2026-12-14; replaces the per-range exclusions of
+  2026-12-11). The lead checked all 1,481 characters of Go's Latin table: none is
+  invisible, a control or format character, a combining mark or whitespace, so the set
+  carries none of the threats above (hidden text, bidi reordering, log injection). What
+  it adds beyond plain letters are lookalikes: fullwidth `Ａ`, Roman numerals `Ⅰ`, small
+  capitals `ᴀ`, superscripts `ʰ`, ligatures `ﬁ`, digraphs `ǅ`, the Kelvin sign, and the
+  click letters `ǀ ǃ`. They allow visual spoofing between names and data-quality slips
+  (`Soﬁa` pasted from a PDF won't match `Sofia`). Both are accepted as low risk for a
+  contact list scoped per sender (D08), in exchange for a one-line rule.
+- Phone numbers: **international notation only** (owner, 2026-12-14; replaces the `(0)`
+  rule of 2026-12-11), a `+` or `00` followed by the country code and number:
+  1. Remove formatting: every format character (`unicode.Cf`: bidi marks, LRM, ZWSP,
+     soft hyphen), every whitespace character (`unicode.IsSpace`, so also NBSP, narrow
+     NBSP, thin space), every dash (`unicode.Pd`: `-`, `‐`, `‑`, `–`, `—`, ... plus the
+     minus sign U+2212) and `.`. Numbers copied from web pages, PDFs, Word, WhatsApp and
+     macOS contain these.
+  2. A leading `00` becomes `+` (`00358 40 …`, the international prefix used in Finland
+     and most of Europe).
+  3. The result must be E.164: `+`, then 2–15 digits, first digit 1–9, so at most 16
+     characters, which fits `contacts.number VARCHAR(30)`. It's stored normalized.
+
+  Everything else is rejected (`validate.ErrNumberNotE164`): national format (`040…`),
+  since there's no default country, and **any parenthesis**. Parentheses aren't part of
+  international notation (ITU-T E.123). They're how national parts sneak into a number:
+  `+44 (0)20 …` and `+44 (020) …` would otherwise keep or drop a trunk zero. US-style
+  `+1 (555) 123-4567` must be written `+1 555 123 4567`. Removing formatting can't
+  detect digits that don't belong to the number, such as an extension written after a
+  space (`+1 555 123 4567 1234`).
 - `message`: not trimmed; not whitespace-only; ≤ 1028 characters; control characters
   allowed only for `\n` and `\r` (a NUL byte would otherwise reach Postgres and fail with
   500; a tab isn't in GSM-7 and would force UCS-2, see D19).
