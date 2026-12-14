@@ -11,6 +11,8 @@ linters:
     - govet
     - staticcheck
     - exhaustive
+    - bidichk
+    - asciicheck
   settings:
     errcheck:
       check-type-assertions: true
