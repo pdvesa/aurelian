@@ -43,6 +43,10 @@ func (r *CreateGroupRequest) validate() error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidRequest, err)
 	}
+	// sender_id is checked in three places, all 400: the JSON decode rejects a
+	// malformed UUID, this check a missing, null or zero UUID, and the foreign key
+	// (createGroup) an unknown sender. The foreign key would also catch the zero
+	// UUID; this check keeps the field explicitly required and skips the DB call.
 	if r.SenderID == uuid.Nil {
 		return fmt.Errorf("%w: sender_id: missing", ErrInvalidRequest)
 	}
