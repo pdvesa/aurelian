@@ -133,6 +133,9 @@ func TestPhoneNumber(t *testing.T) {
 		{in: "\u200e+358\u00ad40 123\u200b4567", want: fi}, // LRM, soft hyphen, ZWSP
 		// valid: length boundary
 		{in: max, want: max},
+		// input cap: at most 128 bytes before normalization (no huge inputs)
+		{in: fi + strings.Repeat(" ", 128-len(fi)), want: fi},
+		{in: fi + strings.Repeat(" ", 129-len(fi)), wantErr: ErrNumberNotE164}, // would normalize to a valid number
 
 		// not E.164
 		{in: "", wantErr: ErrNumberNotE164},

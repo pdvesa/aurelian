@@ -208,7 +208,9 @@ and are unit-tested once, there:
   letters (`^\p{Latin}[\p{Latin}0-9 .,'\x{2019}&-]*$`). Adopt it if names ever reach a
   CSV export (formula injection, CWE-1236), a shell command or unescaped HTML.
 - Phone numbers: **international notation only** (owner, 2026-12-14; replaces the `(0)`
-  rule of 2026-12-11), a `+` or `00` followed by the country code and number:
+  rule of 2026-12-11), a `+` or `00` followed by the country code and number. Inputs
+  longer than 128 bytes are rejected before anything else, so huge inputs aren't copied
+  around (owner, 2026-12-14). A real formatted number is far shorter.
   1. Remove formatting: every format character (`unicode.Cf`: bidi marks, LRM, ZWSP,
      soft hyphen), every whitespace character (`unicode.IsSpace`, so also NBSP, narrow
      NBSP, thin space), every dash (`unicode.Pd`: `-`, `‐`, `‑`, `–`, `—`, ... plus the
