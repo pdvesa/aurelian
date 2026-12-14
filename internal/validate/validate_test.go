@@ -110,7 +110,7 @@ func TestName(t *testing.T) {
 
 func TestPhoneNumber(t *testing.T) {
 	const fi = "+358401234567"
-	max := "+" + strings.Repeat("1", 15)
+	max := "+" + strings.Repeat("1", MaxNumberDigits)
 	tests := []struct {
 		in      string
 		want    string // expected result when wantErr is nil
@@ -135,9 +135,9 @@ func TestPhoneNumber(t *testing.T) {
 		{in: "\u200e+358\u00ad40 123\u200b4567", want: fi}, // LRM, soft hyphen, ZWSP
 		// valid: length boundary
 		{in: max, want: max},
-		// input cap: at most 128 bytes before normalization (no huge inputs)
-		{in: fi + strings.Repeat(" ", 128-len(fi)), want: fi},
-		{in: fi + strings.Repeat(" ", 129-len(fi)), wantErr: ErrNumberNotE164}, // would normalize to a valid number
+		// input cap: at most maxNumberInputBytes bytes before normalization (no huge inputs)
+		{in: fi + strings.Repeat(" ", maxNumberInputBytes-len(fi)), want: fi},
+		{in: fi + strings.Repeat(" ", maxNumberInputBytes+1-len(fi)), wantErr: ErrNumberNotE164}, // would normalize to a valid number
 
 		// not E.164
 		{in: "", wantErr: ErrNumberNotE164},

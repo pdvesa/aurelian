@@ -6,6 +6,7 @@ import (
 	"aurelian/internal/contact"
 	"aurelian/internal/logging"
 	"aurelian/internal/testutil"
+	"aurelian/internal/validate"
 	"context"
 	"encoding/json"
 	"flag"
@@ -22,9 +23,7 @@ import (
 
 /*
 	random notes:
-	- phone numbers are basically not verified at all
-	- make func to do some phonenumber sanitychecks and unit_test it
-	- error json not tested
+	- input validation (D05) is unit tested in internal/validate and internal/httpjson; this file checks it over HTTP
 	- likely should have used some testing library :)
 	- add test for half updates
 */
@@ -262,7 +261,7 @@ func TestCreateContact(t *testing.T) {
 	})
 
 	t.Run("number exceeds max length returns 400", func(t *testing.T) {
-		number := strings.Repeat("1", contact.MaxPhonenumberLength+1)
+		number := "+" + strings.Repeat("1", validate.MaxNumberDigits+1)
 		body := fmt.Sprintf(`{"name":"Keisari","number":"%s"}`, number)
 		response, err := http.Post(testServer.URL+"/contacts", "application/json", strings.NewReader(body))
 		if err != nil {
@@ -873,9 +872,9 @@ func TestContactTrimmingAndBoundaries(t *testing.T) {
 		}
 	})
 
-	t.Run("name and number at exactly max length return 201", func(t *testing.T) {
+	t.Run("name at max length and number at E.164 max length return 201", func(t *testing.T) {
 		name := strings.Repeat("a", contact.MaxUsernameLength)
-		number := strings.Repeat("1", contact.MaxPhonenumberLength)
+		number := "+" + strings.Repeat("1", validate.MaxNumberDigits)
 		body := fmt.Sprintf(`{"name":%q,"number":%q}`, name, number)
 
 		response := sendJSON(t, http.MethodPost, testServer.URL+"/contacts", body)
@@ -883,6 +882,39 @@ func TestContactTrimmingAndBoundaries(t *testing.T) {
 
 		assertStatus(t, response, http.StatusCreated)
 		assertJSONContentType(t, response)
+	})
+
+	t.Run("create normalizes the number before storing it", func(t *testing.T) {
+		truncate(t)
+
+		response := sendJSON(t, http.MethodPost, testServer.URL+"/contacts", `{"name":"Norm","number":"+358 40-123 4567"}`)
+		defer response.Body.Close()
+
+		assertStatus(t, response, http.StatusCreated)
+		assertJSONContentType(t, response)
+
+		var createdID uuid.UUID
+		err := json.NewDecoder(response.Body).Decode(&createdID)
+		if err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+
+		got, err := http.Get(fmt.Sprintf("%s/contacts/%s", testServer.URL, createdID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer got.Body.Close()
+
+		assertStatus(t, got, http.StatusOK)
+
+		var stored contact.Contact
+		err = json.NewDecoder(got.Body).Decode(&stored)
+		if err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if stored.Number != "+358401234567" {
+			t.Errorf("stored number: got %q, want +358401234567", stored.Number)
+		}
 	})
 
 	whitespaceCases := []struct {
@@ -895,8 +927,6 @@ func TestContactTrimmingAndBoundaries(t *testing.T) {
 
 	for _, tc := range whitespaceCases {
 		t.Run("create with "+tc.name+" returns 400", func(t *testing.T) {
-			t.Skip("BUG: whitespace-only name/number passes validation and is stored empty")
-
 			response := sendJSON(t, http.MethodPost, testServer.URL+"/contacts", tc.body)
 			defer response.Body.Close()
 
@@ -904,8 +934,6 @@ func TestContactTrimmingAndBoundaries(t *testing.T) {
 		})
 
 		t.Run("update with "+tc.name+" returns 400", func(t *testing.T) {
-			t.Skip("BUG: whitespace-only name/number passes validation and is stored empty")
-
 			id := mustCreateContact(t, "Keisari", "+123456789")
 
 			response := sendJSON(t, http.MethodPut, fmt.Sprintf("%s/contacts/%s", testServer.URL, id), tc.body)
@@ -939,3 +967,119 @@ func TestDeleteContactCascadesMembership(t *testing.T) {
 }
 
 /* TESTS END */
+
+func TestContactValidationOverHTTP(t *testing.T) {
+	truncate(t)
+
+	countContacts := func(t *testing.T) int {
+		t.Helper()
+		var n int
+		err := testPool.QueryRow(context.Background(), `SELECT COUNT(*) FROM contacts`).Scan(&n)
+		if err != nil {
+			t.Fatalf("count contacts: %v", err)
+		}
+		return n
+	}
+
+	t.Run("padded 255 rune name is trimmed before the length check", func(t *testing.T) {
+		truncate(t)
+		want := strings.Repeat("ä", 255)
+		body := fmt.Sprintf(`{"name":%q,"number":"+1234"}`, "  "+want+"  ")
+
+		response := sendJSON(t, http.MethodPost, testServer.URL+"/contacts", body)
+		defer response.Body.Close()
+
+		assertStatus(t, response, http.StatusCreated)
+		assertJSONContentType(t, response)
+
+		var id uuid.UUID
+		err := json.NewDecoder(response.Body).Decode(&id)
+		if err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+
+		got, err := http.Get(fmt.Sprintf("%s/contacts/%s", testServer.URL, id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer got.Body.Close()
+		assertStatus(t, got, http.StatusOK)
+
+		var stored contact.Contact
+		err = json.NewDecoder(got.Body).Decode(&stored)
+		if err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if stored.Name != want {
+			t.Errorf("stored name: got %d runes, want 255 x ä", len([]rune(stored.Name)))
+		}
+	})
+
+	t.Run("create with unknown field returns 400 and stores nothing", func(t *testing.T) {
+		truncate(t)
+		body := fmt.Sprintf(`{"name":"a","number":"+1234","id":%q}`, uuid.New())
+
+		response := sendJSON(t, http.MethodPost, testServer.URL+"/contacts", body)
+		defer response.Body.Close()
+
+		assertErrorBody(t, response, http.StatusBadRequest, contact.ErrInvalidJSON.Error())
+		if n := countContacts(t); n != 0 {
+			t.Errorf("contacts stored: got %d, want 0", n)
+		}
+	})
+
+	t.Run("update with trailing data returns 400 and leaves the contact unchanged", func(t *testing.T) {
+		truncate(t)
+		id := mustCreateContact(t, "Keisari", "+123456789")
+
+		response := sendJSON(t, http.MethodPut, fmt.Sprintf("%s/contacts/%s", testServer.URL, id),
+			`{"name":"b","number":"+1234"}{}`)
+		defer response.Body.Close()
+
+		assertErrorBody(t, response, http.StatusBadRequest, contact.ErrInvalidJSON.Error())
+
+		var name, number string
+		err := testPool.QueryRow(context.Background(),
+			`SELECT name, number FROM contacts WHERE id = $1`, id).Scan(&name, &number)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if name != "Keisari" || number != "+123456789" {
+			t.Errorf("contact changed: got %q %q", name, number)
+		}
+	})
+
+	t.Run("en dash and spaces are stripped from the stored number", func(t *testing.T) {
+		truncate(t)
+
+		response := sendJSON(t, http.MethodPost, testServer.URL+"/contacts",
+			`{"name":"Dash","number":"+358 40\u2013123 4567"}`)
+		defer response.Body.Close()
+
+		assertStatus(t, response, http.StatusCreated)
+		assertJSONContentType(t, response)
+
+		var number string
+		err := testPool.QueryRow(context.Background(),
+			`SELECT number FROM contacts WHERE name = 'Dash'`).Scan(&number)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if number != "+358401234567" {
+			t.Errorf("stored number: got %q, want +358401234567", number)
+		}
+	})
+
+	t.Run("number with parentheses returns 400 and stores nothing", func(t *testing.T) {
+		truncate(t)
+
+		response := sendJSON(t, http.MethodPost, testServer.URL+"/contacts",
+			`{"name":"Paren","number":"+44 (0)20 7946 0958"}`)
+		defer response.Body.Close()
+
+		assertErrorBody(t, response, http.StatusBadRequest, contact.ErrInvalidRequest.Error())
+		if n := countContacts(t); n != 0 {
+			t.Errorf("contacts stored: got %d, want 0", n)
+		}
+	})
+}
