@@ -37,9 +37,8 @@ test:
 	go test -race -count=1 -cover -v -p 1 -tags integration ./...
 
 test-debug:
-	go test -count=1 -cover -v -p 1 -tags integration ./... -args -debug
+	go test -race -count=1 -cover -v -p 1 -tags integration ./... -args -debug
 
-# fuzz tests for internal/validate, $(FUZZTIME) each; no db needed, not part of check
 FUZZTIME ?= 30s
 fuzz:
 	go test -run '^$$' -fuzz='^FuzzPhoneNumber$$' -fuzztime=$(FUZZTIME) ./internal/validate/
