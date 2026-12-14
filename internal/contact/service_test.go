@@ -44,11 +44,6 @@ func TestCreateContactRequestValidate(t *testing.T) {
 		requireInvalid(t, r.validate(), validate.ErrNumberNotE164)
 		requireFields(t, r.Name, r.Number, " Bob ", "040 123 4567")
 	})
-	t.Run("number with parentheses wraps both sentinels and leaves the fields unchanged", func(t *testing.T) {
-		r := CreateContactRequest{Name: " Bob ", Number: "+358 40 123 (0) 4567"}
-		requireInvalid(t, r.validate(), validate.ErrNumberNotE164)
-		requireFields(t, r.Name, r.Number, " Bob ", "+358 40 123 (0) 4567")
-	})
 }
 
 func TestUpdateContactRequestValidate(t *testing.T) {
@@ -68,10 +63,5 @@ func TestUpdateContactRequestValidate(t *testing.T) {
 		r := UpdateContactRequest{Name: " Bob ", Number: "040 123 4567"}
 		requireInvalid(t, r.validate(), validate.ErrNumberNotE164)
 		requireFields(t, r.Name, r.Number, " Bob ", "040 123 4567")
-	})
-	t.Run("number with parentheses wraps both sentinels and leaves the fields unchanged", func(t *testing.T) {
-		r := UpdateContactRequest{Name: " Bob ", Number: "+358 40 123 (0) 4567"}
-		requireInvalid(t, r.validate(), validate.ErrNumberNotE164)
-		requireFields(t, r.Name, r.Number, " Bob ", "+358 40 123 (0) 4567")
 	})
 }

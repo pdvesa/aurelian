@@ -25,7 +25,6 @@ import (
 	random notes:
 	- input validation (D05) is unit tested in internal/validate and internal/httpjson; this file checks it over HTTP
 	- likely should have used some testing library :)
-	- add test for half updates
 */
 
 var (
@@ -167,11 +166,11 @@ func assertErrorBody(t *testing.T, response *http.Response, status int, message 
 	}
 }
 
-func countRows(t *testing.T, query string, arg uuid.UUID) int {
+func countRows(t *testing.T, query string, args ...any) int {
 	t.Helper()
 
 	var n int
-	err := testPool.QueryRow(context.Background(), query, arg).Scan(&n)
+	err := testPool.QueryRow(context.Background(), query, args...).Scan(&n)
 	if err != nil {
 		t.Fatalf("countRows: %v", err)
 	}
@@ -195,6 +194,33 @@ func sendJSON(t *testing.T, method, url, body string) *http.Response {
 	}
 
 	return response
+}
+
+// storedContact returns the name and number stored for a contact.
+func storedContact(t *testing.T, id uuid.UUID) (string, string) {
+	t.Helper()
+
+	var name, number string
+	err := testPool.QueryRow(context.Background(),
+		`SELECT name, number FROM contacts WHERE id = $1`, id).Scan(&name, &number)
+	if err != nil {
+		t.Fatalf("select contact: %v", err)
+	}
+
+	return name, number
+}
+
+// createdID decodes the id from a create response body.
+func createdID(t *testing.T, response *http.Response) uuid.UUID {
+	t.Helper()
+
+	var id uuid.UUID
+	err := json.NewDecoder(response.Body).Decode(&id)
+	if err != nil {
+		t.Fatalf("decode id: %v", err)
+	}
+
+	return id
 }
 
 /* HELPERS END */
@@ -624,42 +650,11 @@ func TestDeleteContactCascadesMembership(t *testing.T) {
 	}
 }
 
-/* TESTS END */
-
 // TestContactInputWiring checks that the HTTP layer and the DB are wired to the shared
 // input rules. The rules themselves are unit-tested in internal/validate and
 // service_test.go; each case here is one path through handler, service and SQL.
 func TestContactInputWiring(t *testing.T) {
 	truncate(t)
-
-	storedContact := func(t *testing.T, id uuid.UUID) (string, string) {
-		t.Helper()
-		var name, number string
-		err := testPool.QueryRow(context.Background(),
-			`SELECT name, number FROM contacts WHERE id = $1`, id).Scan(&name, &number)
-		if err != nil {
-			t.Fatalf("select contact: %v", err)
-		}
-		return name, number
-	}
-	countContacts := func(t *testing.T) int {
-		t.Helper()
-		var n int
-		err := testPool.QueryRow(context.Background(), `SELECT COUNT(*) FROM contacts`).Scan(&n)
-		if err != nil {
-			t.Fatalf("count contacts: %v", err)
-		}
-		return n
-	}
-	createdID := func(t *testing.T, response *http.Response) uuid.UUID {
-		t.Helper()
-		var id uuid.UUID
-		err := json.NewDecoder(response.Body).Decode(&id)
-		if err != nil {
-			t.Fatalf("decode id: %v", err)
-		}
-		return id
-	}
 
 	t.Run("create with an unknown field returns 400 and stores nothing", func(t *testing.T) {
 		truncate(t)
@@ -669,7 +664,7 @@ func TestContactInputWiring(t *testing.T) {
 		defer response.Body.Close()
 
 		assertErrorBody(t, response, http.StatusBadRequest, contact.ErrInvalidJSON.Error())
-		if n := countContacts(t); n != 0 {
+		if n := countRows(t, `SELECT count(*) FROM contacts`); n != 0 {
 			t.Errorf("contacts stored: got %d, want 0", n)
 		}
 	})
@@ -697,7 +692,7 @@ func TestContactInputWiring(t *testing.T) {
 		defer response.Body.Close()
 
 		assertErrorBody(t, response, http.StatusBadRequest, contact.ErrInvalidRequest.Error())
-		if n := countContacts(t); n != 0 {
+		if n := countRows(t, `SELECT count(*) FROM contacts`); n != 0 {
 			t.Errorf("contacts stored: got %d, want 0", n)
 		}
 	})
@@ -781,3 +776,5 @@ func TestContactInputWiring(t *testing.T) {
 		}
 	})
 }
+
+/* TESTS END */
