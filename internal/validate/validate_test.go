@@ -185,7 +185,7 @@ func FuzzPhoneNumber(f *testing.F) {
 		"+358\u201040\u2011123\u20134567", "+358\u201440\u2015123\u22124567",
 		"+358\u00a040\u2009123\u202f4567", "+358\t40\n123\v4567", "+358\u008540 123 4567",
 		"\u202a+358 40 123 4567\u202c", "\u200e+358\u00ad40 123\u200b4567",
-		"+" + strings.Repeat("1", 15), "+" + strings.Repeat("1", 16),
+		"+" + strings.Repeat("1", MaxNumberDigits), "+" + strings.Repeat("1", MaxNumberDigits+1),
 		fi + strings.Repeat(" ", maxNumberInputBytes-len(fi)), fi + strings.Repeat(" ", maxNumberInputBytes+1-len(fi)),
 		"", "   ", "040 123 4567", "+0123", "+358 40 ABC", "+44 (0)20 7946 0958",
 		"+00358401234567", "+", "00", "+\uff13\uff15\uff18\uff14\uff10", "+358/40 123 4567",
