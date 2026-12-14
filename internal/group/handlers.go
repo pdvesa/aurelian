@@ -4,16 +4,11 @@ package group
 import (
 	"aurelian/internal/httpjson"
 	"aurelian/internal/logging"
-	"aurelian/internal/validate"
 	"encoding/json"
 	"errors"
 	"net/http"
 
 	"github.com/google/uuid"
-)
-
-const (
-	MaxUsernameLength = validate.MaxNameLength
 )
 
 type handler struct {
@@ -41,8 +36,7 @@ func NewHandler(s service, l logging.Logger) *handler {
 //	@Produce		json
 //	@Param			request	body		CreateGroupRequest	true	"Group details"
 //	@Success		201		{string}	string				"Group UUID"
-//	@Failure		400		{object}	ErrorResponse		"Invalid JSON (unknown fields or trailing data rejected), or an invalid name or sender_id"
-//	@Failure		404		{object}	ErrorResponse		"Sender UUID does not exist"
+//	@Failure		400		{object}	ErrorResponse		"Invalid JSON (unknown fields or trailing data rejected), an invalid name, or a missing or unknown sender_id"
 //	@Failure		500		{object}	ErrorResponse		"Internal server error"
 //	@Router			/groups [post]
 func (h *handler) CreateGroup(w http.ResponseWriter, r *http.Request) {
