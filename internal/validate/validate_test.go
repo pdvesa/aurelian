@@ -137,22 +137,22 @@ func TestPhoneNumber(t *testing.T) {
 		{in: max, want: max},
 		// input cap: at most maxNumberInputBytes bytes before normalization (no huge inputs)
 		{in: fi + strings.Repeat(" ", maxNumberInputBytes-len(fi)), want: fi},
-		{in: fi + strings.Repeat(" ", maxNumberInputBytes+1-len(fi)), wantErr: ErrNumberNotE164}, // would normalize to a valid number
 
 		// not E.164
 		{in: "", wantErr: ErrNumberNotE164},
 		{in: "   ", wantErr: ErrNumberNotE164},
-		{in: "040 123 4567", wantErr: ErrNumberNotE164},                    // national format
-		{in: "+0123", wantErr: ErrNumberNotE164},                           // country code starts with 0
-		{in: max + "1", wantErr: ErrNumberNotE164},                         // 16 digits
-		{in: "+358 40 ABC", wantErr: ErrNumberNotE164},                     // letters
-		{in: "+44 (0)20 7946 0958", wantErr: ErrNumberNotE164},             // parentheses are always rejected
-		{in: "+1 (555) 123-4567", wantErr: ErrNumberNotE164},               // parentheses are always rejected
-		{in: "+00358401234567", wantErr: ErrNumberNotE164},                 // + and 00 together
-		{in: "+", wantErr: ErrNumberNotE164},                               // no digits
-		{in: "00", wantErr: ErrNumberNotE164},                              // prefix only
-		{in: "+\uff13\uff15\uff18\uff14\uff10", wantErr: ErrNumberNotE164}, // fullwidth digits
-		{in: "+358/40 123 4567", wantErr: ErrNumberNotE164},                // slash is not formatting
+		{in: "040 123 4567", wantErr: ErrNumberNotE164},                                          // national format
+		{in: "+0123", wantErr: ErrNumberNotE164},                                                 // country code starts with 0
+		{in: max + "1", wantErr: ErrNumberNotE164},                                               // 16 digits
+		{in: "+358 40 ABC", wantErr: ErrNumberNotE164},                                           // letters
+		{in: "+44 (0)20 7946 0958", wantErr: ErrNumberNotE164},                                   // parentheses are always rejected
+		{in: "+1 (555) 123-4567", wantErr: ErrNumberNotE164},                                     // parentheses are always rejected
+		{in: "+00358401234567", wantErr: ErrNumberNotE164},                                       // + and 00 together
+		{in: "+", wantErr: ErrNumberNotE164},                                                     // no digits
+		{in: "00", wantErr: ErrNumberNotE164},                                                    // prefix only
+		{in: "+\uff13\uff15\uff18\uff14\uff10", wantErr: ErrNumberNotE164},                       // fullwidth digits
+		{in: "+358/40 123 4567", wantErr: ErrNumberNotE164},                                      // slash is not formatting
+		{in: fi + strings.Repeat(" ", maxNumberInputBytes+1-len(fi)), wantErr: ErrNumberNotE164}, // over max input
 	}
 	for _, tc := range tests {
 		t.Run(fmt.Sprintf("%+q", tc.in), func(t *testing.T) {
