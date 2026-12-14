@@ -236,12 +236,28 @@ and are unit-tested once, there:
   permanent per-recipient error (D07).
 - No validation library: stdlib is enough.
 
-Tests in the fix branch, besides un-skipping the 6 existing ones: padded value that fits
-after trimming → 201; 255 multi-byte characters → 201; tab/newline-only → 400; number
-normalization (`+358 40-123 4567` → `+358401234567`, `00358…` → `+358…`); NUL in a
-message → 400. The existing test "name and number at
-exactly max length return 201" sends 30 digits without `+`, which becomes invalid. The fix
-branch changes it to the E.164 limit (`+` and 15 digits → 201; 16 digits → 400).
+**Tests** (rewritten 2026-12-14, owner review; replaces the original list for the fix
+branches):
+- **Rules**, once, in `internal/validate/validate_test.go`: one table each for `Name` and
+  `PhoneNumber`, plus `FuzzName` and `FuzzPhoneNumber`. Boundaries fixed by a standard
+  are written as literals (E.164: 15 digits valid, 16 rejected), so a wrong constant
+  fails the test. Limits we chose ourselves (the 128-byte input cap) use their constant.
+- **Wiring**, per domain in `service_test.go`: `TestCreate<Entity>RequestValidate` and
+  `TestUpdate<Entity>RequestValidate`. They check that `validate()` writes the normalized
+  values back, wraps `ErrInvalidRequest` plus the `validate` sentinel, and leaves fields
+  unchanged on error, plus request-specific rules (`sender_id`). No rule details.
+- **HTTP and database**, per domain in `Test<Entity>InputWiring`, the same seven cases in
+  the same order:
+  - strict decoding on create (an unknown field) and on update (trailing data);
+  - an invalid name on create and on update → 400 with the database unchanged;
+  - normalized values stored on create and on update;
+  - the maximum lengths stored intact. This one uses the `validate` constants, so a limit
+    raised past the column fails.
+
+  Rule details are not repeated over HTTP. The original six `t.Skip("BUG: whitespace-only
+  ...")` cases are now unit tests in `internal/validate`; the HTTP wiring cases keep a
+  whitespace-only name.
+- Message validation tests come with D07.
 
 ## D06: Request size and fan-out limits (ACCEPTED)
 

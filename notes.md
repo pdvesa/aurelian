@@ -38,6 +38,10 @@ Design decisions live in [`docs/decisions.md`](docs/decisions.md) (D01–D18, re
   (201/200 instead of 400). Fix: trim before validating, both in the service (**D05**). Covered by 6 skipped tests
   (`t.Skip("BUG: whitespace-only ...")`) in `TestContactTrimmingAndBoundaries` and
   `TestGroupTrimmingAndBoundaries`; un-skip them with the fix.
+  **Fixed** by the D05 series: shared rules in `internal/validate` (#27), contact (`fix/contact-input-v2`),
+  group (`fix/group-input-v2`). The skipped cases were replaced, not un-skipped: whitespace rules are unit
+  tests in `internal/validate`, and `TestContactInputWiring` / `TestGroupInputWiring` keep one whitespace-only
+  name case per handler over HTTP (D05 › Tests).
 
 - **`POST /send_sms` with an unknown `sender_id` returns 500, not the documented 404** (`internal/sms/service.go:181`
   vs `:199`): `createMessage` runs before `getSenderNumber`, so the FK on `messages.sender_id`
@@ -69,6 +73,7 @@ Design decisions live in [`docs/decisions.md`](docs/decisions.md) (D01–D18, re
 - **`CreateGroup` Swagger says 404 for an unknown sender, code returns 400**
   (`internal/group/handlers.go:44` vs `internal/group/service.go:64`). Doc nit. The code is
   right per D21 (400 for an ID in the body); fix the comment in `fix/http-conformance`.
+  **Fixed** in `fix/group-input-v2` (the 404 line is gone; the 400 line names a missing or unknown sender_id).
 
 ---
 
@@ -109,6 +114,8 @@ Benefits: no `type` string for callers to know or get wrong, no switch in servic
 - Input validation is minimal — expand checks or introduce a validation library. Emojis, special characters, and international number formats are not handled. (`internal/contact/handlers.go`, `internal/group/handlers.go`)
   **Note: this is intentional.** Focus has not been  writing validators. Both config validation (`config/config.go`) and request validation in handlers are barebones placeholders.
   **Decided: D05** (requests, no library) and **D11** (config).
+  Requests: **done** (names and numbers in `internal/validate`, strict JSON in `internal/httpjson`, #27; contact
+  and group use them via `fix/contact-input-v2` and `fix/group-input-v2`). Config: still D11.
 - `UpdateContact` / `UpdateGroup` are full-replace only; add support for partial updates (PATCH) in the future. (`internal/contact/handlers.go`) → **D17** (deferred until after D08).
 - `ErrNonExisting` in group errors doesn't tell the client which foreign key failed (group or contact). (`internal/group/error.go`) Still open. After D01 the repo can tell them apart via `PgError.ConstraintName` (`fk_cgm_group_id` vs `fk_cgm_contact_id`).
 - **Bulk membership operations** — implement `POST /groups/{id}/contacts/bulk` and `DELETE /groups/{id}/contacts/bulk`. Routes are already stubbed (commented out) in `cmd/api.go`; handler methods `AddContactToGroupBulk` / `RemoveContactFromGroupBulk` need to be written. Request body would be `{ "contact_ids": ["uuid", ...] }`. The repo already uses pgx batch for recipients in SMS — same pattern applies here. Update and find do not need bulk versions. → **D17** (deferred until after D08; capped).
@@ -329,6 +336,12 @@ The send flow is: parse request → split into contactIDs/groupIDs → fetch pho
 - [S21] Test briefs led to suites that duplicate integration coverage (agent setup; impact: med; effort: S)
   Why: on the D01 branches the stub-repo handler suites (312 and 389 lines) repeated cases the integration suite already covers and started an `httptest` server; they were removed by owner decision 2026-12-10. The lead's briefs caused it (every route listed, the integration `TestMain` given as the pattern).
   Proposal: add to `.claude/agents/test-engineer.md` › "What to write": "Unit tests cover only what the integration suite can't reach (timeouts, unexpected errors, pure logic). Test handlers in-process with `httptest.NewRecorder` or by calling the handler with `req.SetPathValue`; never start a server in a unit test." Lead briefs follow this from now on. Owner-only change.
+- [S22] Phone number edge cases E.164 can't catch (validation; impact: low; effort: S)
+  Why: found in the D05 review (2026-12-11), updated for the "international notation only" rule (2026-12-14). `00` → `+` assumes the international prefix is exactly `00`, so other prefixes become another country (`009 1 212 555 1234` → `+91…`, `0011 44 20…` → `+1144…`). A trunk zero written without parentheses is kept (`+44 020 7946 0958` → `+4402079460958`); it can't be rejected in general (Italy keeps its `0`). A bare country code passes (`+44`, since E.164 allows 2 digits).
+  Proposal: raise the minimum length to about 7 digits; leave other international prefixes to the D06 allowlist. Owner's call.
+- [S23] Names can visually reorder the number shown next to them in the console (UI; impact: low; effort: S)
+  Why: `ui/index.html:502,513` renders `${c.name} (${c.number})`. Right-to-left letters and RLM in a name can flip how the number next to it is displayed. New names can't contain them since the D05 allowlist (2026-12-11), but rows created before it aren't rewritten.
+  Proposal: wrap the name in an isolate (`<bdi>` or FSI…PDI) when rendering. Trivial lane.
 - [S24] Switch `httpjson.Decode` to `encoding/json/v2` when it's stable (JSON; impact: low; effort: S)
   Why: `encoding/json` v1 accepts duplicate keys (last one wins) and matches keys case-insensitively, so `{"name":"Bob","name":"Bobby"}` and `{"NAME":"Bob"}` are accepted (D05 › JSON, known gap). The owner's test row for it is commented out in `internal/httpjson/httpjson_test.go`. In Go 1.26, `encoding/json/v2` exists only with `GOEXPERIMENT=jsonv2`, which would have to be set in the Makefile, Dockerfile, CI and the editor, and its API can still change.
   Proposal: when a Go release ships `encoding/json/v2` without the experiment flag, use it in `httpjson.Decode` (it rejects duplicate names and is case-sensitive by default), un-comment the test row, and drop the gap from D05. Until then, an alternative is a stdlib token walk that rejects duplicate keys (~35 lines); not chosen.
