@@ -48,6 +48,7 @@ not in a `make run` terminal.
 | `make nuke` | Remove this project's containers, volumes and built images | **deleted** |
 | `make test` | All tests incl. integration, with `-race` (needs db) | tables truncated |
 | `make test-debug` | Same with debug logging, without `-race` | tables truncated |
+| `make fuzz` | Fuzz `PhoneNumber` and `Name` for `FUZZTIME` each (default 30s, e.g. `make fuzz FUZZTIME=5m`); no db | – |
 | `make fmt-check` / `make vet` / `make lint` | One check each | – |
 | `make check` | `fmt-check`, `vet`, `lint` and `test` (needs db) | tables truncated |
 
