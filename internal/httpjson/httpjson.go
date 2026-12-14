@@ -9,8 +9,12 @@ import (
 	"net/http"
 )
 
-// errTrailingData means the body had more data after the first JSON value.
-var errTrailingData = errors.New("unexpected trailing data")
+var (
+	// errTrailingJSON means the body had another complete JSON value after the first one.
+	errTrailingJSON = errors.New("unexpected trailing JSON")
+	// errTrailingData means the body had data after the first JSON value that isn't valid JSON.
+	errTrailingData = errors.New("unexpected trailing data")
+)
 
 // Decode decodes a single JSON value of type T from r's body, rejecting unknown
 // fields and trailing data. On error it returns the zero value of T.
@@ -26,7 +30,7 @@ func Decode[T any](r *http.Request) (T, error) {
 		return v, nil
 	}
 	if err == nil {
-		return zero, errTrailingData
+		return zero, errTrailingJSON
 	}
 	return zero, fmt.Errorf("%w: %w", errTrailingData, err)
 }

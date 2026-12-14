@@ -15,16 +15,17 @@ type body struct {
 
 func TestDecode(t *testing.T) {
 	tests := []struct {
-		name         string
-		body         string
-		wantErr      bool
-		wantTrailing bool
+		name                string
+		body                string
+		wantErr             bool
+		wantTrailingJSON    bool
+		wantTrailingGarbage bool
 	}{
 		{name: "valid", body: `{"name":"Bob"}`},
 		{name: "valid with trailing newline", body: "{\"name\":\"Bob\"}\n"},
 		{name: "unknown field", body: `{"name":"Bob","extra":1}`, wantErr: true},
-		{name: "trailing object", body: `{"name":"Bob"}{}`, wantErr: true, wantTrailing: true},
-		{name: "trailing garbage", body: `{"name":"Bob"}x`, wantErr: true, wantTrailing: true},
+		{name: "trailing object", body: `{"name":"Bob"}{}`, wantErr: true, wantTrailingJSON: true},
+		{name: "trailing garbage", body: `{"name":"Bob"}x`, wantErr: true, wantTrailingGarbage: true},
 		{name: "empty body", body: ``, wantErr: true},
 		{name: "malformed", body: `{bad`, wantErr: true},
 	}
@@ -36,8 +37,11 @@ func TestDecode(t *testing.T) {
 				if err == nil {
 					t.Fatal("expected error")
 				}
-				if got := errors.Is(err, errTrailingData); got != tt.wantTrailing {
-					t.Errorf("errors.Is(err, errTrailingData) = %v, want %v (err: %v)", got, tt.wantTrailing, err)
+				if got := errors.Is(err, errTrailingJSON); got != tt.wantTrailingJSON {
+					t.Errorf("errors.Is(err, errTrailingJSON) = %v, want %v (err: %v)", got, tt.wantTrailingJSON, err)
+				}
+				if got := errors.Is(err, errTrailingData); got != tt.wantTrailingGarbage {
+					t.Errorf("errors.Is(err, errTrailingData) = %v, want %v (err: %v)", got, tt.wantTrailingGarbage, err)
 				}
 				if got != (body{}) {
 					t.Errorf("got %+v, want zero value on error", got)
