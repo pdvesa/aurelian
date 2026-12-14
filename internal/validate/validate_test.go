@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"unicode"
+	"unicode/utf8"
 )
 
 // marker is put in rows that must fail so the leak check can find it in the error text.
@@ -174,4 +176,100 @@ func TestPhoneNumber(t *testing.T) {
 			}
 		})
 	}
+}
+
+func FuzzPhoneNumber(f *testing.F) {
+	const fi = "+358401234567"
+	seeds := []string{
+		"+358 40 123 4567", "00358 40 123 4567", "+358.40-123-4567", " +358 40 123 4567 ",
+		"+358\u201040\u2011123\u20134567", "+358\u201440\u2015123\u22124567",
+		"+358\u00a040\u2009123\u202f4567", "+358\t40\n123\v4567", "+358\u008540 123 4567",
+		"\u202a+358 40 123 4567\u202c", "\u200e+358\u00ad40 123\u200b4567",
+		"+" + strings.Repeat("1", 15), "+" + strings.Repeat("1", 16),
+		fi + strings.Repeat(" ", 128-len(fi)), fi + strings.Repeat(" ", 129-len(fi)),
+		"", "   ", "040 123 4567", "+0123", "+358 40 ABC", "+44 (0)20 7946 0958",
+		"+00358401234567", "+", "00", "+\uff13\uff15\uff18\uff14\uff10", "+358/40 123 4567",
+	}
+	for _, s := range seeds {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, in string) {
+		got, err := PhoneNumber(in)
+		if len(in) > 128 && !errors.Is(err, ErrNumberNotE164) {
+			t.Fatalf("input over 128 bytes accepted: len=%d err=%v", len(in), err)
+		}
+		if err != nil {
+			// Not checked: that a rejected input really wasn't a valid number (a false
+			// rejection). Random input can't tell; it needs a generator that builds
+			// valid numbers (S26, low priority).
+			if !errors.Is(err, ErrNumberNotE164) {
+				t.Fatalf("unexpected error for %+q: %v", in, err)
+			}
+			return
+		}
+		if !e164Re.MatchString(got) {
+			t.Fatalf("%+q -> %q is not E.164", in, got)
+		}
+		again, err := PhoneNumber(got)
+		if err != nil || again != got {
+			t.Fatalf("not idempotent: %+q -> %q -> %q (%v)", in, got, again, err)
+		}
+		var digits []byte
+		for i := 0; i < len(in); i++ {
+			if in[i] >= '0' && in[i] <= '9' {
+				digits = append(digits, in[i])
+			}
+		}
+		if strings.HasPrefix(strings.Map(dropFormatting, in), "00") {
+			if len(digits) < 2 {
+				t.Fatalf("%+q: 00 prefix but fewer than 2 digits", in)
+			}
+			digits = digits[2:]
+		}
+		if got[1:] != string(digits) {
+			t.Fatalf("digits changed: %+q -> %q, input digits %q", in, got, digits)
+		}
+	})
+}
+
+func FuzzName(f *testing.F) {
+	seeds := []string{
+		"  Bob  ", "\t \u00a0Bob\u3000\n", "a" + printableASCII() + "b", "O\u2019Neil",
+		"J\u00e4\u00e4karhu \u00d6\u00f6 \u00c5\u00e5", "Stra\u00dfe \u1e9e",
+		"Nguy\u1ec5n V\u0103n \u0110\u1ea1t", "So\ufb01a \uff21lice \u1d00 \u2160 \u212a",
+		strings.Repeat("\u00e4", 255), strings.Repeat("\u00e4", 256),
+		"", "   ", "\t\n", "a\x00b", "a\tb", "a\u007fb", "a\u0080b", "a\u200bb", "a\u202eb",
+		"a\ufe0fb", "Jose\u0301", "a\u00a0b", "\U0001F600", "\u4e2d", "\u0410lice",
+		"\u2018x", "a\xffb",
+	}
+	for _, s := range seeds {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, in string) {
+		got, err := Name(in)
+		if err != nil {
+			// Not checked: that a rejected input really wasn't a valid name (a false
+			// rejection). Random input can't tell; it needs a generator that builds
+			// valid names (S26, low priority).
+			if !errors.Is(err, ErrNameEmpty) && !errors.Is(err, ErrNameTooLong) && !errors.Is(err, ErrNameForbidden) {
+				t.Fatalf("unexpected error for %+q: %v", in, err)
+			}
+			return
+		}
+		if got != strings.TrimSpace(in) {
+			t.Fatalf("result is not the trimmed input: %+q -> %+q", in, got)
+		}
+		if got == "" || !utf8.ValidString(got) || utf8.RuneCountInString(got) > MaxNameLength {
+			t.Fatalf("bad result %+q for %+q", got, in)
+		}
+		for _, r := range got {
+			if (r < 0x20 || r > 0x7E) && r != '\u2019' && !unicode.Is(unicode.Latin, r) {
+				t.Fatalf("forbidden rune %+q in result %+q", r, got)
+			}
+		}
+		again, err := Name(got)
+		if err != nil || again != got {
+			t.Fatalf("not idempotent: %+q -> %+q (%v)", got, again, err)
+		}
+	})
 }

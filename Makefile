@@ -8,7 +8,7 @@ DB_URL=postgres://$(DB_USER):$(DB_PASS)@localhost:$(DB_PORT)/$(DB_NAME)?sslmode=
 WAIT_DB=for i in $$(seq 1 30); do pg_isready -q -h localhost -p $(DB_PORT) -U $(DB_USER) && exit 0; sleep 1; done; echo "Postgres not ready after 30s"; exit 1
 
 .PHONY: run debug db-up db-down db-migrate-down db-reset test test-debug \
-	fmt-check vet lint check full-build full-up full-down ui-up nuke
+	fuzz fmt-check vet lint check full-build full-up full-down ui-up nuke
 
 run:
 	go run ./cmd
@@ -37,7 +37,12 @@ test:
 	go test -race -count=1 -cover -v -p 1 -tags integration ./...
 
 test-debug:
-	go test -count=1 -cover -v -p 1 -tags integration ./... -args -debug
+	go test -race -count=1 -cover -v -p 1 -tags integration ./... -args -debug
+
+FUZZTIME ?= 30s
+fuzz:
+	go test -run '^$$' -fuzz='^FuzzPhoneNumber$$' -fuzztime=$(FUZZTIME) ./internal/validate/
+	go test -run '^$$' -fuzz='^FuzzName$$' -fuzztime=$(FUZZTIME) ./internal/validate/
 
 # skips hidden folders (.git, .claude/worktrees); fails on unformatted or unparsable files
 fmt-check:
