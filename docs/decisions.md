@@ -160,7 +160,14 @@ and are unit-tested once, there:
 
 **Rules.**
 - JSON: `DisallowUnknownFields`, and trailing data after the object is rejected (400
-  `ErrInvalidJSON`).
+  `ErrInvalidJSON`). **Known gap** (owner, 2026-12-14): `encoding/json` v1 accepts
+  duplicate keys and keeps the last one (`{"name":"Bob","name":"Bobby"}` → `Bobby`), and
+  matches keys case-insensitively (`{"NAME":"Bob"}`, `{"name":"a","NAME":"b"}`). Accepted
+  for now: no second parser reads our JSON, so there's no parser-differential risk. The
+  test row for it is commented out in `internal/httpjson/httpjson_test.go`. Fix: switch
+  `httpjson.Decode` to `encoding/json/v2` once it's stable. It rejects duplicate names
+  and matches case-sensitively by default. In Go 1.26 it still needs
+  `GOEXPERIMENT=jsonv2` (S24).
 - Names (contact, group), an **allowlist** (owner, 2026-12-11): trim (`strings.TrimSpace`);
   not empty; ≤ 255 characters (`utf8.RuneCountInString`); and every character must be one
   of:
