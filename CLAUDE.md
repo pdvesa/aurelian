@@ -39,19 +39,23 @@ short and factual. Design decisions live in `docs/decisions.md`, provider facts 
 cmd/                 main.go (startup), api.go (wiring + routes)
 config/              env-based config
 internal/<domain>/   contact, group, sms. Each has:
-    handlers.go      HTTP: decode, validate, call service, encode, handleError
-    service.go       business logic + service interface + request types
+    handlers.go      HTTP: decode the body, parse path IDs, call service, encode, handleError
+    service.go       business logic + service interface + request types with validate() (D05)
     repository.go    SQL via pgx + repository interface + row types
     error.go         domain sentinel errors, ErrorResponse, handleError
     <domain>_integration_test.go  integration tests (build tag `integration`, package <domain>_test)
-    *_test.go        unit tests, no build tag (package <domain> when they need unexported types)
+    <file>_test.go   unit tests next to the file they cover (service_test.go, handlers_test.go),
+                     no build tag (package <domain> when they need unexported types)
 internal/sms/        also gateway.go (gateway interface + implementations)
+internal/validate    shared input rules: Name, PhoneNumber + sentinels (D05, D02)
+internal/httpjson    strict JSON request decoding: Decode[T] (D05, D02)
+internal/logging     Logger interface + slog setup (tint in debug, JSON otherwise)
 internal/repository  pgx pool setup
 internal/testutil    test pool + Truncate helper
 internal/middleware  HTTP middleware (request logging)
 migrations/          golang-migrate, NNN_name.up.sql / .down.sql pairs
 ui/                  test console: static HTML/CSS/vanilla JS served by nginx (D09)
-nginx/, Dockerfile, docker-compose.yml, .github/workflows/   infra and CI
+Makefile, nginx/, Dockerfile, docker-compose.yml, .github/workflows/   build targets (listed in README.md), infra and CI
 notes.md             backlog, known bugs, suggestions (source of truth for TODOs)
 docs/decisions.md    design decisions (lead-owned)
 docs/providers/      per-provider API facts (send, webhook, auth, config), lead-owned

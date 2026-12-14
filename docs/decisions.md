@@ -75,7 +75,8 @@ rewrite. Lint enforcement (depguard) is suggestion S04 and needs the owner.
 
 - `contact`, `group` and `sms` never import each other. Shared code lives only in
   non-domain packages: `config`, `internal/logging`, `internal/repository`,
-  `internal/middleware`, `internal/testutil`.
+  `internal/middleware`, `internal/testutil`, and since 2026-12-11 `internal/validate`
+  (name and phone number rules) and `internal/httpjson` (strict JSON decoding), both D05.
 - A domain may keep its own read model of another domain's table (`group.ContactDTO`,
   `contact.GroupDTO`, `sms.Contact`). We accept this duplication. When a column changes,
   grep all domains.
@@ -120,7 +121,8 @@ rewrite. Lint enforcement (depguard) is suggestion S04 and needs the owner.
 - **Rejected for now:** a shared `ApiError` type, handlers that return `error` plus error
   middleware (the commented-out `middleware.Error`), and a map instead of the switch.
   Reason: with three packages the switch is readable and Swagger gets a named schema.
-  Revisit when a fourth domain (senders/auth, D08) lands.
+  Revisit when a fourth domain (senders/auth, D08) lands. A shared error response type,
+  if it comes then, goes in `internal/httpjson` next to `Decode`.
 - Delete the scratch code: `internal/error/` and the commented-out `middleware.Error`
   prototype (S02).
 - Remove sentinels that are never returned: `ErrDatabaseTimeout` (contact, group) and
@@ -140,14 +142,92 @@ whitespace bug came from splitting this work: handlers check, the service trims,
 wrong order. Keeping both in the service makes it one step, in the right order, for every
 caller (including non-HTTP ones), and it can be unit-tested without HTTP.
 
+**Shared rules** (owner, 2026-12-11). The rules live once, in non-domain packages (D02),
+and are unit-tested once, there:
+- `internal/validate`: `validate.Name(s) (string, error)` and
+  `validate.PhoneNumber(s) (string, error)` normalize, check, and return the value or a
+  sentinel of that package (`validate.ErrNameEmpty`, `validate.ErrNumberNotE164`, ...).
+  The sentinels never contain the input. A domain's `validate()` wraps them in its own
+  sentinel: `fmt.Errorf("%w: %w", ErrInvalidRequest, err)`. The text stays
+  `invalid request parameter(s): name: empty`, and clients still see only the sentinel
+  message.
+- `internal/httpjson`: `httpjson.Decode[T any](r) (T, error)` with the JSON rules below.
+  Handlers call it directly (`httpjson.Decode[CreateGroupRequest](r)`); there is no
+  per-package wrapper or type list (owner, 2026-12-11).
+- Domain tests cover only the wiring: `validate()` wraps the right sentinels and writes
+  the normalized values back, plus request-specific rules (`sender_id`). Integration tests
+  check each handler once over HTTP.
+
 **Rules.**
 - JSON: `DisallowUnknownFields`, and trailing data after the object is rejected (400
-  `ErrInvalidJSON`).
-- Names (contact, group): trim; not empty; ≤ 255 characters (`utf8.RuneCountInString`); no
-  control characters (`unicode.IsControl`).
-- Phone numbers: remove spaces, `-`, `.`, `(`, `)`; a leading `00` becomes `+`. The result
-  must be E.164 (`+`, then 2–15 digits, first digit 1–9) and is stored normalized. Numbers
-  in national format (`040…`) are rejected, since there's no default country.
+  `ErrInvalidJSON`). **Known gap** (owner, 2026-12-14): `encoding/json` v1 accepts
+  duplicate keys and keeps the last one (`{"name":"Bob","name":"Bobby"}` → `Bobby`), and
+  matches keys case-insensitively (`{"NAME":"Bob"}`, `{"name":"a","NAME":"b"}`). Accepted
+  for now: no second parser reads our JSON, so there's no parser-differential risk. The
+  test row for it is commented out in `internal/httpjson/httpjson_test.go`. Fix: switch
+  `httpjson.Decode` to `encoding/json/v2` once it's stable. It rejects duplicate names
+  and matches case-sensitively by default. In Go 1.26 it still needs
+  `GOEXPERIMENT=jsonv2` (S24).
+- Names (contact, group), an **allowlist** (owner, 2026-12-11): trim (`strings.TrimSpace`);
+  not empty; ≤ 255 characters (`utf8.RuneCountInString`); and every character must be one
+  of:
+  - printable ASCII, U+0020–U+007E: letters, digits, space and punctuation. Group names
+    use punctuation, and the tests use `_`.
+  - any character of the Latin script (`\p{Latin}`): ä ö å é ü ñ ß ẞ ø æ ł ő ə,
+    Vietnamese.
+  - the typographic apostrophe `’` (U+2019), since phones auto-correct `O'Neil`.
+
+  As one regex after trimming: `^[\x20-\x7E\x{2019}\p{Latin}]+$`. The ASCII range is
+  needed because digits and punctuation aren't Latin script. Anything else is
+  `validate.ErrNameForbidden` ("name: character not allowed"): control characters, every
+  invisible or formatting character, NBSP inside a name, emoji, other scripts, combining
+  accents (`e` + U+0301; the precomposed `é` works), invalid UTF-8.
+
+  This replaces the forbidden list of 2026-12-10/11. Two review rounds each found
+  invisible characters missing from that list, and an allowlist has no such gap. It also
+  blocks lookalike letters from other scripts (a Cyrillic `а` in `Аlice`). The cost:
+  names in Cyrillic, Greek, Arabic, CJK and other scripts must be entered transliterated,
+  and group names can't have emoji. The list can be widened later if a real need appears.
+  Existing rows aren't rewritten.
+
+  **Why all of `\p{Latin}`** (owner, 2026-12-14; replaces the per-range exclusions of
+  2026-12-11). The lead checked all 1,481 characters of Go's Latin table: none is
+  invisible, a control or format character, a combining mark or whitespace, so the set
+  carries none of the threats above (hidden text, bidi reordering, log injection). What
+  it adds beyond plain letters are lookalikes: fullwidth `Ａ`, Roman numerals `Ⅰ`, small
+  capitals `ᴀ`, superscripts `ʰ`, ligatures `ﬁ`, digraphs `ǅ`, the Kelvin sign, and the
+  click letters `ǀ ǃ`. They allow visual spoofing between names and data-quality slips
+  (`Soﬁa` pasted from a PDF won't match `Sofia`). Both are accepted as low risk for a
+  contact list scoped per sender (D08), in exchange for a one-line rule.
+
+  **Deliberately not the strictest rule** (owner, 2026-12-14). Any printable ASCII is
+  allowed, including `=`, `+`, `-` or `@` as the first character and `< > " ; | $`
+  anywhere. That's safe for every output we have: SQL placeholders, JSON responses,
+  `textContent` in the console, and the JSON logger. A stricter rule was considered and
+  deferred: a Latin letter first, and only digits, space and `. , ' ’ & -` besides
+  letters (`^\p{Latin}[\p{Latin}0-9 .,'\x{2019}&-]*$`). Adopt it if names ever reach a
+  CSV export (formula injection, CWE-1236), a shell command or unescaped HTML.
+- Phone numbers: **international notation only** (owner, 2026-12-14; replaces the `(0)`
+  rule of 2026-12-11), a `+` or `00` followed by the country code and number. Inputs
+  longer than 128 bytes are rejected before anything else, so huge inputs aren't copied
+  around (owner, 2026-12-14). A real formatted number is far shorter.
+  1. Remove formatting: every format character (`unicode.Cf`: bidi marks, LRM, ZWSP,
+     soft hyphen), every whitespace character (`unicode.IsSpace`, so also NBSP, narrow
+     NBSP, thin space), every dash (`unicode.Pd`: `-`, `‐`, `‑`, `–`, `—`, ... plus the
+     minus sign U+2212) and `.`. Numbers copied from web pages, PDFs, Word, WhatsApp and
+     macOS contain these.
+  2. A leading `00` becomes `+` (`00358 40 …`, the international prefix used in Finland
+     and most of Europe).
+  3. The result must be E.164: `+`, then 2–15 digits, first digit 1–9, so at most 16
+     characters, which fits `contacts.number VARCHAR(30)`. It's stored normalized.
+
+  Everything else is rejected (`validate.ErrNumberNotE164`): national format (`040…`),
+  since there's no default country, and **any parenthesis**. Parentheses aren't part of
+  international notation (ITU-T E.123). They're how national parts sneak into a number:
+  `+44 (0)20 …` and `+44 (020) …` would otherwise keep or drop a trunk zero. US-style
+  `+1 (555) 123-4567` must be written `+1 555 123 4567`. Removing formatting can't
+  detect digits that don't belong to the number, such as an extension written after a
+  space (`+1 555 123 4567 1234`).
 - `message`: not trimmed; not whitespace-only; ≤ 1028 characters; control characters
   allowed only for `\n` and `\r` (a NUL byte would otherwise reach Postgres and fail with
   500; a tab isn't in GSM-7 and would force UCS-2, see D19).
