@@ -4,17 +4,11 @@ package contact
 import (
 	"aurelian/internal/httpjson"
 	"aurelian/internal/logging"
-	"aurelian/internal/validate"
 	"encoding/json"
 	"errors"
 	"net/http"
 
 	"github.com/google/uuid"
-)
-
-const (
-	MaxUsernameLength    = validate.MaxNameLength
-	MaxPhonenumberLength = validate.MaxNumberLength
 )
 
 type handler struct {

@@ -762,7 +762,7 @@ func TestContactInputWiring(t *testing.T) {
 
 	t.Run("max-length name and number fit the DB columns intact", func(t *testing.T) {
 		truncate(t)
-		wantName := strings.Repeat("\u00e4", contact.MaxUsernameLength)
+		wantName := strings.Repeat("\u00e4", validate.MaxNameLength)
 		wantNumber := "+" + strings.Repeat("1", validate.MaxNumberDigits)
 
 		response := sendJSON(t, http.MethodPost, testServer.URL+"/contacts",
@@ -774,7 +774,7 @@ func TestContactInputWiring(t *testing.T) {
 
 		name, number := storedContact(t, createdID(t, response))
 		if name != wantName {
-			t.Errorf("stored name: got %d runes, want %d", len([]rune(name)), contact.MaxUsernameLength)
+			t.Errorf("stored name: got %d runes, want %d", len([]rune(name)), validate.MaxNameLength)
 		}
 		if number != wantNumber {
 			t.Errorf("stored number: got %q, want %q", number, wantNumber)
