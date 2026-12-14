@@ -6,6 +6,7 @@ import (
 	"aurelian/internal/group"
 	"aurelian/internal/logging"
 	"aurelian/internal/testutil"
+	"aurelian/internal/validate"
 	"context"
 	"encoding/json"
 	"flag"
@@ -809,21 +810,18 @@ func TestListContactsForGroup(t *testing.T) {
 }
 
 func TestGroupInputWiring(t *testing.T) {
-	truncate(t)
-	truncateContacts(t)
-
 	createURL := testServer.URL + "/groups"
 
-	t.Run("create with a malformed sender_id returns 400 and stores nothing", func(t *testing.T) {
+	t.Run("create with an unknown field returns 400 and stores nothing", func(t *testing.T) {
 		truncate(t)
-		before := countRows(t, `SELECT count(*) FROM contact_groups`)
+		body := fmt.Sprintf(`{"sender_id":"%s","name":"x","id":%q}`, defaultSenderID, uuid.New())
 
-		response := sendJSON(t, http.MethodPost, createURL, `{"sender_id":"not-a-uuid","name":"x"}`)
+		response := sendJSON(t, http.MethodPost, createURL, body)
 		defer response.Body.Close()
 
 		assertErrorBody(t, response, http.StatusBadRequest, group.ErrInvalidJSON.Error())
-		if after := countRows(t, `SELECT count(*) FROM contact_groups`); after != before {
-			t.Errorf("group count: got %d, want %d", after, before)
+		if n := countRows(t, `SELECT count(*) FROM contact_groups`); n != 0 {
+			t.Errorf("group count: got %d, want 0", n)
 		}
 	})
 
@@ -913,7 +911,7 @@ func TestGroupInputWiring(t *testing.T) {
 
 	t.Run("max-length name fits the DB column intact", func(t *testing.T) {
 		truncate(t)
-		name := strings.Repeat("ä", 255)
+		name := strings.Repeat("\u00e4", validate.MaxNameLength)
 		body := fmt.Sprintf(`{"sender_id":"%s","name":%q}`, defaultSenderID, name)
 
 		response := sendJSON(t, http.MethodPost, createURL, body)
