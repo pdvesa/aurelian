@@ -199,6 +199,9 @@ func FuzzPhoneNumber(f *testing.F) {
 			t.Fatalf("input over 128 bytes accepted: len=%d err=%v", len(in), err)
 		}
 		if err != nil {
+			// Not checked: that a rejected input really wasn't a valid number (a false
+			// rejection). Random input can't tell; it needs a generator that builds
+			// valid numbers (S26, low priority).
 			if !errors.Is(err, ErrNumberNotE164) {
 				t.Fatalf("unexpected error for %+q: %v", in, err)
 			}
@@ -245,6 +248,9 @@ func FuzzName(f *testing.F) {
 	f.Fuzz(func(t *testing.T, in string) {
 		got, err := Name(in)
 		if err != nil {
+			// Not checked: that a rejected input really wasn't a valid name (a false
+			// rejection). Random input can't tell; it needs a generator that builds
+			// valid names (S26, low priority).
 			if !errors.Is(err, ErrNameEmpty) && !errors.Is(err, ErrNameTooLong) && !errors.Is(err, ErrNameForbidden) {
 				t.Fatalf("unexpected error for %+q: %v", in, err)
 			}
