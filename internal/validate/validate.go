@@ -50,7 +50,11 @@ func Name(s string) (string, error) {
 // PhoneNumber normalizes s to E.164 (D05). Only international notation is
 // accepted: formatting is removed (see dropFormatting), a leading 00 becomes +,
 // and the result must be E.164. Parentheses and national format are rejected.
+// extra notes: some languages might break, same with some non european country prefixes
 func PhoneNumber(s string) (string, error) {
+	if len(s) > 128 {
+		return "", ErrNumberNotE164
+	}
 	s = strings.Map(dropFormatting, s)
 	if strings.HasPrefix(s, "00") {
 		s = "+" + s[2:]
