@@ -89,7 +89,7 @@ func (cfg Config) validate() error {
 	if cfg.HTTP.Port < 0 || cfg.HTTP.Port > 65535 {
 		return fmt.Errorf("invalid HTTP port")
 	}
-	if cfg.HTTP.Timeout < 0 {
+	if cfg.HTTP.Timeout <= 0 {
 		return fmt.Errorf("invalid HTTP timeout")
 	}
 	if cfg.HTTP.Timeout > timeoutNotify {

@@ -18,9 +18,9 @@ import (
 )
 
 // Server limits (D13, D14). Constants, not config: they don't differ between environments.
-// ReadTimeout and WriteTimeout do come from config (HTTP_TIMEOUT).
+// HTTP_TIMEOUT (config) is the limit per request; ReadTimeout and WriteTimeout follow from it.
 const (
-	requestTimeout    = 10 * time.Second  // per request, must stay below HTTP_TIMEOUT (D15)
+	writeMargin       = 5 * time.Second   // on top of HTTP_TIMEOUT, so the timeout error still reaches the client
 	readHeaderTimeout = 5 * time.Second   // slow or stuck clients
 	idleTimeout       = 120 * time.Second // unused keep-alive connections
 	maxHeaderBytes    = 16 << 10          // 16 KiB
@@ -84,7 +84,7 @@ func (a *api) setup() http.Handler {
 	mux.HandleFunc("POST /send_sms", smsHandler.SendSMS)
 
 	var handler http.Handler = mux
-	handler = middleware.Deadline(handler, requestTimeout)
+	handler = middleware.Deadline(handler, a.config.HTTP.Timeout)
 	handler = middleware.SameOrigin(handler, a.logger)
 	handler = middleware.Log(handler, a.logger)
 
@@ -96,7 +96,7 @@ func (a *api) newServer(h http.Handler) *http.Server {
 		Addr:              net.JoinHostPort(a.config.HTTP.Address, strconv.Itoa(a.config.HTTP.Port)),
 		Handler:           h,
 		ReadTimeout:       a.config.HTTP.Timeout,
-		WriteTimeout:      a.config.HTTP.Timeout,
+		WriteTimeout:      a.config.HTTP.Timeout + writeMargin,
 		IdleTimeout:       idleTimeout,
 		ReadHeaderTimeout: readHeaderTimeout,
 		MaxHeaderBytes:    maxHeaderBytes,
