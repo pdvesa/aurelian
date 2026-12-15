@@ -123,6 +123,8 @@ Benefits: no `type` string for callers to know or get wrong, no switch in servic
   anything inside an unexported field, so `%v`, `%+v`, `%#v` and the slog text handler print the raw value. JSON logs leave it out. Affected:
   `api.config` (`cmd/api.go`) and the gateways' `cfg` (`internal/sms/gateway.go`). Nothing logs them today: **don't log or print these structs.**
   Possible fix: keep the text behind a pointer inside a `Secret` struct (tested, doesn't leak; a struct with a plain string still does).
+- **Do in `feat/sms-gateway`: `HTTP_TIMEOUT` default 30 → 10** (owner, 2026-12-16; D15), in `config.go` and `.env_example`, plus a
+  `TestValidate` row "HTTP timeout 0" → `invalid HTTP timeout`. Left out of `feat/request-guards` to avoid a conflict with #34.
 - **Do in `feat/sms-gateway`: clean up `config/secret_test.go`** (owner, 2026-12-16; the branch edits `testConfig()` anyway).
   - `TestStructsDoNotLeak` only covers exported fields: rename it to `TestExportedFieldsDoNotLeak` and point to the known gap above.
   - Drop its separate `db` struct (`cfg` already contains a `DBConfig`) and the inner loop over four strings (all of them contain `rawSecret`).

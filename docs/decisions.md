@@ -414,15 +414,20 @@ Decided by the owner 2026-12-04.
 - Use `pgxpool.ParseConfig` instead of `pgxpool.New`: `MaxConns` 10,
   `MaxConnIdleTime` 5 min, `MaxConnLifetime` 1 h, and
   `ConnConfig.RuntimeParams["statement_timeout"] = "10s"` as a backstop against
-  runaway queries. This fixes the Known Bug "DB pool has no query timeout".
+  runaway queries. This fixes the Known Bug "DB pool has no query timeout". It must be longer
+  than `HTTP_TIMEOUT`, or it ends slow requests first and they become a 500; settle the value
+  in `fix/db-pool-timeouts`.
 - Connect and ping with a 5 s timeout context instead of `context.Background()`.
 - **Request deadline (improvement to be made, owner 2026-12-10).** Passing the request `ctx`
   everywhere is right, but nothing puts a deadline on it. `WriteTimeout` doesn't cancel it
   (verified); only a client disconnect does, which then aborts the query or the pool wait
   (verified). So a slow query or an exhausted pool lasts as long as the caller waits:
   through nginx 60 s and then an HTML 504, and a client without a timeout waits indefinitely.
-  Fix: a small middleware sets `context.WithTimeout` on every request (10 s, always below
-  `HTTP_TIMEOUT`, a constant next to the D14 values). Waiting for a connection and the
+  Fix: a small middleware sets `context.WithTimeout` on every request. **The limit is
+  `HTTP_TIMEOUT`** (owner, 2026-12-16), and the server's `WriteTimeout` is `HTTP_TIMEOUT` plus
+  a 5 s margin set in code. Two separate settings could contradict each other: with both at
+  10 s the client got an empty reply (tested). `HTTP_TIMEOUT` must be above 0; its default
+  goes from 30 to 10. Waiting for a connection and the
   query then end with `DeadlineExceeded`, which becomes 503 (D21). `statement_timeout`
   stays as the backstop for background work (the D07 worker), which has no client to
   disconnect. The comment at `internal/repository/repository.go:17-18` ("until the HTTP
