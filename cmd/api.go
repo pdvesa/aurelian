@@ -7,16 +7,31 @@ import (
 	"aurelian/internal/logging"
 	"aurelian/internal/middleware"
 	"aurelian/internal/sms"
+	"context"
 	"fmt"
+	"net"
 	"net/http"
+	"strconv"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// Server limits (D13, D14). Constants, not config: they don't differ between environments.
+// ReadTimeout and WriteTimeout do come from config (HTTP_TIMEOUT).
+const (
+	readHeaderTimeout = 5 * time.Second   // slow or stuck clients
+	idleTimeout       = 120 * time.Second // unused keep-alive connections
+	maxHeaderBytes    = 16 << 10          // 16 KiB
+	shutdownTimeout   = 15 * time.Second  // must fit in stop_grace_period (docker-compose.yml) THIS INTO HTTPCONFIG even if we keep it constant
 )
 
 type api struct {
 	config   config.Config
 	database *pgxpool.Pool
 	logger   logging.Logger
+
+	shutdownTimeout time.Duration
 }
 
 func (a *api) setup() http.Handler {
@@ -73,15 +88,43 @@ func (a *api) setup() http.Handler {
 	return handler
 }
 
-func (a *api) run(h http.Handler) error {
-	server := http.Server{
-		Addr:         fmt.Sprintf("%s:%d", a.config.HTTP.Address, a.config.HTTP.Port),
-		Handler:      h,
-		ReadTimeout:  a.config.HTTP.Timeout,
-		WriteTimeout: a.config.HTTP.Timeout,
-		IdleTimeout:  a.config.HTTP.Timeout,
+func (a *api) newServer(h http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              net.JoinHostPort(a.config.HTTP.Address, strconv.Itoa(a.config.HTTP.Port)),
+		Handler:           h,
+		ReadTimeout:       a.config.HTTP.Timeout,
+		WriteTimeout:      a.config.HTTP.Timeout,
+		IdleTimeout:       idleTimeout,
+		ReadHeaderTimeout: readHeaderTimeout,
+		MaxHeaderBytes:    maxHeaderBytes,
+	}
+}
+
+// run serves h until ctx is done, then shuts down gracefully: no new connections, and
+// up to a.shutdownTimeout for running requests. ListenAndServe returns as soon as Shutdown
+// is called, so it runs in a goroutine and run returns only when Shutdown has finished.
+func (a *api) run(ctx context.Context, h http.Handler) error {
+	srv := a.newServer(h)
+
+	errCh := make(chan error, 1)
+	go func() { errCh <- srv.ListenAndServe() }()
+	a.logger.Info("server starting at", "address", srv.Addr)
+
+	// could technically have race cond for logs
+	select {
+	case err := <-errCh: // couldn't start, e.g. port in use
+		return fmt.Errorf("listen: %w", err)
+	case <-ctx.Done():
 	}
 
-	a.logger.Info("server listening", "address", server.Addr)
-	return fmt.Errorf("ListenAndServe: %w", server.ListenAndServe())
+	a.logger.Info("shutting down")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), a.shutdownTimeout)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		// Shutdown doesn't cancel running requests. Close drops their connections, which
+		// cancels r.Context(), so pgx releases its connections and db.Close() returns.
+		_ = srv.Close()
+		return fmt.Errorf("server shutdown: %w", err)
+	}
+	return nil
 }
