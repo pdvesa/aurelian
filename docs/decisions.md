@@ -382,8 +382,11 @@ Decided by the owner 2026-12-04.
   (at most 20 s) → `db.Close()`. `http.ErrServerClosed` is the normal exit (code 0).
 - The HTTP part can ship before D07. The current goroutine sends will still be lost on
   shutdown until the D07 worker replaces them; that is accepted.
-- docker-compose `stop_grace_period: 40s` for `api` (separate infra change, needs the
-  brief to allow it).
+- docker-compose `stop_grace_period: 30s` for `api` (owner, 2026-12-15). Enough for HTTP
+  alone. **The worker branch must revisit it:** 15 s + 20 s is more than 30 s, so either the
+  worker's limit goes down or the grace period goes up.
+- The shutdown timeout moves from a constant to `HTTPConfig` (owner, 2026-12-15):
+  `HTTP_SHUTDOWN_TIMEOUT`, default `15s`, in `refactor/shutdown-timeout-config`.
 
 ## D14: HTTP server and router (ACCEPTED)
 
@@ -565,27 +568,34 @@ without a charset, 413 (D06), RFC 3339 timestamps.
 
 ## Planned order
 
-Updated 2026-12-14. **Done:** decisions (#19), `chore/remove-dead-code` (#20), S17/S01
-notes (#21), `refactor/d01-contact` (#22), `refactor/d01-group` (#23), lead notes (#24),
-`chore/ui-track` (#25), `chore/makefile` (#26), D05 shared rules `feat/input-rules`
-(#27), fuzz tests `test/validate-fuzz` (#28). **Waiting for a PR:** `fix/contact-input`
-and `fix/group-input` (D05 parts 2 and 3, in that order), `fix/graceful-shutdown`
-(D13 HTTP part, D14), `docs/d07-design`, `docs/d03-types`.
+Updated 2026-12-15. **SMS sending comes first, then the infra it needs** (owner, 2026-12-15).
+Everything else waits until real SMS work.
 
-1. **Open decisions:** none.
-2. **Can start now, no shared code files (about 3 at a time):**
-   - `fix/db-pool-timeouts` (D15 pool settings and `statement_timeout`:
-     `internal/repository/repository.go`)
+**Done:** #19-#28 (decisions, D01 for contact and group, console, Makefile, shared input
+rules, fuzz tests), D05 for group and contact (#29, #30), D05 follow-ups (#31), readable test
+names (#32). **Waiting for a PR:** `fix/graceful-shutdown`, `refactor/config` (D11),
+`docs/d07-design`, `docs/twilio-verified`, `docs/d03-types`.
+
+1. **SMS, in this order:**
+   - `fix/graceful-shutdown` and `refactor/config` (either order)
+   - `refactor/shutdown-timeout-config`: the shutdown timeout moves to config (D13)
+   - `feat/sms-gateway`: the D10 interface and the dry-run gateway
+   - the first real gateway. Provider **open**: Finnish operators block unregistered senders
+     since 2026-11-02, so Twilio needs a registered sender first. Candidate: SMSGate, an
+     Android app that sends from the owner's own SIM.
+   - `fix/db-pool-timeouts` (D15) before the worker, which has no client that could disconnect
+   - the D07 slices: schema, store, worker, `POST /send_message`
+2. **After SMS works, no shared code files (about 3 at a time):**
    - `feat/log-status` (S17: `internal/middleware`)
    - `chore/nginx-json-errors` (D21 item 6, plus nginx's outer body limit
      `client_max_body_size 64k`; nginx only)
    - `fix/sender-delete-restrict` (D12, as the next migration)
 3. **Then, one after another where they share files:**
-   - `refactor/dto-rename` after `fix/contact-input` and `fix/group-input` (D03 names: `group.Member`,
+   - `refactor/dto-rename` (D03 names: `group.Member`,
      `contact.GroupRef`; contact and group `handlers.go`, `service.go`, `repository.go`
      and the integration tests). Not at the same time as `fix/http-conformance` (same
      `handlers.go`); either order.
-   - `fix/http-conformance` after `fix/contact-input` and `fix/group-input` (D21 items 1–3 and the D21 mapping
+   - `fix/http-conformance` (D21 items 1–3 and the D21 mapping
      tests: contact and group `handlers.go`, `error.go` and a unit test file each; the sms
      side ships with D07)
    - `feat/body-limit` after `fix/http-conformance` and `fix/graceful-shutdown` (D06 body
@@ -595,6 +605,4 @@ and `fix/group-input` (D05 parts 2 and 3, in that order), `fix/graceful-shutdown
    - `feat/request-deadline` after `fix/graceful-shutdown` and `feat/log-status` (D15
      request deadline: `internal/middleware`, `cmd/api.go`)
    - the router JSON wrapper (D21 item 5) after `feat/body-limit` (`cmd/api.go`)
-4. **SMS:** D11 config refactor (including the `NewConfig` debug log) → D10 gateway and
-   dry-run → D07 branches (design doc: `docs/d07-design`, waiting; D16 included).
-5. **Later, low priority:** D08 (then JWT if wanted), the D17 items, D19, D20.
+4. **Later, low priority:** D08 (then JWT if wanted), the D17 items, D19, D20.

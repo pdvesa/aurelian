@@ -126,6 +126,8 @@ Benefits: no `type` string for callers to know or get wrong, no switch in servic
 ### Graceful Shutdown
 
 **Decided: D13** (shutdown order: HTTP, then worker, then DB). The text below is the original analysis.
+**HTTP part done** in `fix/graceful-shutdown`. Its tests were dropped on purpose (owner, 2026-12-15): unit
+and integration tests were mixed. Write them again with the D07 worker, which changes the shutdown anyway.
 
 Currently there is **no graceful shutdown**. `run()` in `cmd/api.go` calls `server.ListenAndServe()` which blocks forever, and `main()` has no signal handling. A `SIGTERM` (docker stop, systemd, Ctrl+C) immediately kills the process.
 
