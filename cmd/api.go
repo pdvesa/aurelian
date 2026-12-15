@@ -20,10 +20,10 @@ import (
 // Server limits (D13, D14). Constants, not config: they don't differ between environments.
 // ReadTimeout and WriteTimeout do come from config (HTTP_TIMEOUT).
 const (
+	requestTimeout    = 10 * time.Second  // per request, must stay below HTTP_TIMEOUT (D15)
 	readHeaderTimeout = 5 * time.Second   // slow or stuck clients
 	idleTimeout       = 120 * time.Second // unused keep-alive connections
 	maxHeaderBytes    = 16 << 10          // 16 KiB
-	requestTimeout    = 10 * time.Second  // per request, must stay below HTTP_TIMEOUT (D15)
 	shutdownTimeout   = 15 * time.Second  // must fit in stop_grace_period (docker-compose.yml) THIS INTO HTTPCONFIG even if we keep it constant
 )
 
