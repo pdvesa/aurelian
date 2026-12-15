@@ -80,6 +80,17 @@ func TestNewConfig(t *testing.T) {
 			t.Fatalf("got %+v", cfg.HTTP)
 		}
 	})
+	t.Run("address defaults to localhost", func(t *testing.T) {
+		setEnv(t)
+		t.Setenv("HTTP_ADDRESS", "")
+		cfg, err := NewConfig()
+		if err != nil {
+			t.Fatalf("NewConfig() error = %v", err)
+		}
+		if cfg.HTTP.Address != "localhost" {
+			t.Fatalf("Address = %q, want localhost", cfg.HTTP.Address)
+		}
+	})
 	t.Run("shutdown timeout defaults to 15 seconds", func(t *testing.T) {
 		setEnv(t)
 		cfg, err := NewConfig()
