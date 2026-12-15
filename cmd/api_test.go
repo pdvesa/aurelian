@@ -237,6 +237,7 @@ func TestNewServer(t *testing.T) {
 		got, want any
 	}{
 		{"Addr", srv.Addr, "127.0.0.1:0"},
+		{"Addr IPv6", (&api{config: config.Config{HTTP: config.HTTPConfig{Address: "::1", Port: 8080}}}).newServer(nil).Addr, "[::1]:8080"},
 		{"ReadHeaderTimeout", srv.ReadHeaderTimeout, 5 * time.Second},
 		{"ReadTimeout", srv.ReadTimeout, 7 * time.Second},
 		{"WriteTimeout", srv.WriteTimeout, 7 * time.Second},

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -86,7 +87,7 @@ func (a *api) setup() http.Handler {
 
 func (a *api) newServer(h http.Handler) *http.Server {
 	return &http.Server{
-		Addr:              fmt.Sprintf("%s:%d", a.config.HTTP.Address, a.config.HTTP.Port),
+		Addr:              net.JoinHostPort(a.config.HTTP.Address, strconv.Itoa(a.config.HTTP.Port)),
 		Handler:           h,
 		ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout:       a.config.HTTP.Timeout,
