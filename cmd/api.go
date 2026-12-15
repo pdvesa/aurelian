@@ -84,7 +84,7 @@ func (a *api) setup() http.Handler {
 	mux.HandleFunc("POST /send_sms", smsHandler.SendSMS)
 
 	var handler http.Handler = mux
-	handler = middleware.Deadline(handler, a.config.HTTP.Timeout)
+	handler = middleware.Deadline(handler, a.config.HTTP.Timeout, a.logger)
 	handler = middleware.SameOrigin(handler, a.logger)
 	handler = middleware.Log(handler, a.logger)
 
