@@ -6,6 +6,8 @@ import (
 	"time"
 )
 
+// as long as the validation is barebones there is not much to test
+
 func validConfig() Config {
 	return Config{
 		HTTP:    HTTPConfig{Address: "localhost", Port: 8080, Timeout: 30 * time.Second, ShutdownTimeout: 15 * time.Second},
