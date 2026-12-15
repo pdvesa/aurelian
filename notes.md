@@ -38,8 +38,8 @@ Design decisions live in [`docs/decisions.md`](docs/decisions.md) (D01–D18, re
   (201/200 instead of 400). Fix: trim before validating, both in the service (**D05**). Covered by 6 skipped tests
   (`t.Skip("BUG: whitespace-only ...")`) in `TestContactTrimmingAndBoundaries` and
   `TestGroupTrimmingAndBoundaries`; un-skip them with the fix.
-  **Fixed** by the D05 series: shared rules in `internal/validate` (#27), contact (`fix/contact-input-v2`),
-  group (`fix/group-input-v2`). The skipped cases were replaced, not un-skipped: whitespace rules are unit
+  **Fixed** by the D05 series: shared rules in `internal/validate` (#27), contact (#30),
+  group (#29). The skipped cases were replaced, not un-skipped: whitespace rules are unit
   tests in `internal/validate`, and `TestContactInputWiring` / `TestGroupInputWiring` keep one whitespace-only
   name case per handler over HTTP (D05 › Tests).
 
@@ -73,7 +73,7 @@ Design decisions live in [`docs/decisions.md`](docs/decisions.md) (D01–D18, re
 - **`CreateGroup` Swagger says 404 for an unknown sender, code returns 400**
   (`internal/group/handlers.go:44` vs `internal/group/service.go:64`). Doc nit. The code is
   right per D21 (400 for an ID in the body); fix the comment in `fix/http-conformance`.
-  **Fixed** in `fix/group-input-v2` (the 404 line is gone; the 400 line names a missing or unknown sender_id).
+  **Fixed** in #29 (the 404 line is gone; the 400 line names a missing or unknown sender_id).
 
 ---
 
@@ -115,7 +115,7 @@ Benefits: no `type` string for callers to know or get wrong, no switch in servic
   **Note: this is intentional.** Focus has not been  writing validators. Both config validation (`config/config.go`) and request validation in handlers are barebones placeholders.
   **Decided: D05** (requests, no library) and **D11** (config).
   Requests: **done** (names and numbers in `internal/validate`, strict JSON in `internal/httpjson`, #27; contact
-  and group use them via `fix/contact-input-v2` and `fix/group-input-v2`). Config: still D11.
+  and group use them via #30 and #29). Config: still D11.
 - `UpdateContact` / `UpdateGroup` are full-replace only; add support for partial updates (PATCH) in the future. (`internal/contact/handlers.go`) → **D17** (deferred until after D08).
 - `ErrNonExisting` in group errors doesn't tell the client which foreign key failed (group or contact). (`internal/group/error.go`) Still open. After D01 the repo can tell them apart via `PgError.ConstraintName` (`fk_cgm_group_id` vs `fk_cgm_contact_id`).
 - **Bulk membership operations** — implement `POST /groups/{id}/contacts/bulk` and `DELETE /groups/{id}/contacts/bulk`. Routes are already stubbed (commented out) in `cmd/api.go`; handler methods `AddContactToGroupBulk` / `RemoveContactFromGroupBulk` need to be written. Request body would be `{ "contact_ids": ["uuid", ...] }`. The repo already uses pgx batch for recipients in SMS — same pattern applies here. Update and find do not need bulk versions. → **D17** (deferred until after D08; capped).

@@ -241,7 +241,9 @@ branches):
 - **Rules**, once, in `internal/validate/validate_test.go`: one table each for `Name` and
   `PhoneNumber`, plus `FuzzName` and `FuzzPhoneNumber`. Boundaries fixed by a standard
   are written as literals (E.164: 15 digits valid, 16 rejected), so a wrong constant
-  fails the test. Limits we chose ourselves (the 128-byte input cap) use their constant.
+  fails the test. Limits we chose ourselves use their constant: the 128-byte input cap, and
+  `MaxNameLength`, whose 255 the integration capacity tests pin against the `VARCHAR(255)`
+  columns.
 - **Wiring**, per domain in `service_test.go`: `TestCreate<Entity>RequestValidate` and
   `TestUpdate<Entity>RequestValidate`. They check that `validate()` writes the normalized
   values back and wraps `ErrInvalidRequest` plus the `validate` sentinel, plus
