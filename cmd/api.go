@@ -23,6 +23,7 @@ const (
 	readHeaderTimeout = 5 * time.Second   // slow or stuck clients
 	idleTimeout       = 120 * time.Second // unused keep-alive connections
 	maxHeaderBytes    = 16 << 10          // 16 KiB
+	requestTimeout    = 10 * time.Second  // per request, must stay below HTTP_TIMEOUT (D15)
 	shutdownTimeout   = 15 * time.Second  // must fit in stop_grace_period (docker-compose.yml) THIS INTO HTTPCONFIG even if we keep it constant
 )
 
@@ -83,6 +84,8 @@ func (a *api) setup() http.Handler {
 	mux.HandleFunc("POST /send_sms", smsHandler.SendSMS)
 
 	var handler http.Handler = mux
+	handler = middleware.Deadline(handler, requestTimeout)
+	handler = middleware.SameOrigin(handler, a.logger)
 	handler = middleware.Log(handler, a.logger)
 
 	return handler
