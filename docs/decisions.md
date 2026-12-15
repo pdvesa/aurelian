@@ -341,9 +341,13 @@ this is low priority; details go in a short design note when it's scheduled.
   setting is a field, a `getEnv...` line and an `if` in `validate()`.
 - `HTTP_*` timeouts are whole seconds (`HTTP_TIMEOUT`, `HTTP_SHUTDOWN_TIMEOUT`). The `SMS_*`
   keys from the D07 design may need finer values; their format is decided with that branch.
-- Defaults are logged at Info, secrets never. The existing `DB_*` defaults stay. New provider
-  credentials (D10) get no default: a missing key must stop the start, not become a
-  placeholder. They use `config.Secret`.
+- Defaults are logged at Info, secrets never. `DB_USER`, `DB_PASS` and `DB_NAME` have no
+  defaults (owner, 2026-12-15): a forgotten login stops the start. The same goes for provider
+  credentials (D10), which are required only if `SMS_PROVIDER` selects that provider. They use
+  `config.Secret`. The `GATEWAY_*` placeholders stay until D10 deletes them.
+- With `SMS_PROVIDER` unset or `dryrun`, startup logs a warning that no messages will be sent,
+  and `docker-compose.yml` passes the `SMS_*` and provider variables to the container, so a
+  server can't run as dry-run unnoticed (D10 branch).
 - **Known gap in `config.Secret`** (owner, 2026-12-15): it only hides itself in exported
   fields. Never log or print a struct that holds a config or a secret in an unexported
   field (`api`, the gateways). See notes.md.
@@ -351,10 +355,11 @@ this is low priority; details go in a short design note when it's scheduled.
   struct per provider. `GATEWAY_*` and `GatewayConfig` go away with the generic gateway
   (D10). `.env_example` and the `api` environment in `docker-compose.yml` (today only
   `DB_*`, `HTTP_ADDRESS`, `HTTP_PORT`) are updated in the same branch.
-- **Debug log of the config (owner, 2026-12-10).** Put `slog.Debug("api config", "cfg", cfg)`
-  back at the end of `NewConfig` (#16 removed it). It's safe: `Secret` is redacted by tint
-  (the `-debug` handler), JSON and text alike (verified 2026-12-10). The branch adds two
-  tests: a tint case in `TestSlogDoesNotLeak`, and a reflection test that fails if any
+- **Debug log of the config (owner, 2026-12-10; added in `fix/shutdown-timeout-config`).**
+  `slog.Debug("api config", "cfg", cfg)` at the end of `NewConfig`. It's safe: `Secret` is redacted by tint
+  (the `-debug` handler), JSON and text alike (verified 2026-12-10). Tests: a
+  tint case in `TestSlogDoesNotLeak`, and, with the first provider credentials (D10), a
+  reflection test that fails if any
   `Config` field whose name contains `Pass`, `Token`, `Secret` or `Key` is not a
   `config.Secret`, so a new provider credential can't slip into the debug log as a plain
   string.
