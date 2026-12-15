@@ -77,13 +77,10 @@ func TestSameOriginLog(t *testing.T) {
 	h.ServeHTTP(httptest.NewRecorder(), req)
 
 	out := buf.String()
-	for _, want := range []string{"method=POST", "path=/groups"} {
+	for _, want := range []string{"method=POST", "path=/groups", "origin=https://evil.example"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("log %q misses %q", out, want)
 		}
-	}
-	if strings.Contains(out, "evil.example") {
-		t.Errorf("log contains the Origin value: %q", out)
 	}
 }
 
@@ -95,8 +92,9 @@ func TestDeadline(t *testing.T) {
 		next := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 			deadline, ok = r.Context().Deadline()
 		})
+		var buf bytes.Buffer
 		before := time.Now()
-		Deadline(next, d).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil))
+		Deadline(next, d, slog.New(slog.NewTextHandler(&buf, nil))).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil))
 
 		if !ok {
 			t.Fatal("context has no deadline")
@@ -105,10 +103,14 @@ func TestDeadline(t *testing.T) {
 		if deadline.Before(before.Add(d)) || deadline.After(after.Add(d)) {
 			t.Errorf("deadline %v not within %v..%v", deadline, before.Add(d), after.Add(d))
 		}
+		if buf.Len() != 0 {
+			t.Errorf("handler finished in time but log has %q", buf.String())
+		}
 	})
 
 	t.Run("expired deadline releases the handler", func(t *testing.T) {
 		var err error
+		var buf bytes.Buffer
 		next := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 			select {
 			case <-r.Context().Done():
@@ -116,10 +118,16 @@ func TestDeadline(t *testing.T) {
 			case <-time.After(5 * time.Second):
 			}
 		})
-		Deadline(next, time.Millisecond).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil))
+		h := Deadline(next, time.Millisecond, slog.New(slog.NewTextHandler(&buf, nil)))
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/groups", nil))
 
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("cause = %v, want DeadlineExceeded", err)
+		}
+		for _, want := range []string{"request hit its deadline", "path=/groups"} {
+			if !strings.Contains(buf.String(), want) {
+				t.Errorf("log %q misses %q", buf.String(), want)
+			}
 		}
 	})
 
@@ -129,7 +137,7 @@ func TestDeadline(t *testing.T) {
 		var err error
 		next := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { err = r.Context().Err() })
 		req := httptest.NewRequest("GET", "/", nil).WithContext(parent)
-		Deadline(next, time.Minute).ServeHTTP(httptest.NewRecorder(), req)
+		Deadline(next, time.Minute, slog.New(slog.DiscardHandler)).ServeHTTP(httptest.NewRecorder(), req)
 
 		if !errors.Is(err, context.Canceled) {
 			t.Errorf("err = %v, want Canceled", err)
