@@ -2,6 +2,7 @@ package main
 
 import (
 	"aurelian/config"
+	"aurelian/internal/logging"
 	"context"
 	"errors"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -49,21 +51,49 @@ func newTestClient() *http.Client {
 	}
 }
 
-func listen(t *testing.T) net.Listener {
+func freePort(t *testing.T) int {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	return ln
+	defer func() { _ = ln.Close() }()
+	tcpAddr, ok := ln.Addr().(*net.TCPAddr)
+	if !ok {
+		t.Fatalf("listener addr is %T, want *net.TCPAddr", ln.Addr())
+	}
+	return tcpAddr.Port
 }
 
-func startServe(ctx context.Context, h http.Handler, ln net.Listener, log *chanLogger) <-chan error {
+func newTestAPI(port int, shutdownTimeout time.Duration, log logging.Logger) *api {
+	return &api{
+		config:          config.Config{HTTP: config.HTTPConfig{Address: "127.0.0.1", Port: port, Timeout: guard}},
+		logger:          log,
+		shutdownTimeout: shutdownTimeout,
+	}
+}
+
+func startRun(ctx context.Context, a *api, h http.Handler) <-chan error {
 	done := make(chan error, 1)
-	go func() {
-		done <- serve(ctx, &http.Server{Handler: h, ReadHeaderTimeout: guard}, ln, log, testShutdownTimeout)
-	}()
+	go func() { done <- a.run(ctx, h) }()
 	return done
+}
+
+// waitListening dials until the server accepts, since run binds the port in a goroutine.
+func waitListening(t *testing.T, addr string) {
+	t.Helper()
+	deadline := time.Now().Add(guard)
+	for {
+		c, err := net.DialTimeout("tcp", addr, guard)
+		if err == nil {
+			_ = c.Close()
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("server did not start listening: %v", err)
+		}
+		runtime.Gosched()
+	}
 }
 
 func waitResult(t *testing.T, done <-chan error) error {
@@ -72,19 +102,27 @@ func waitResult(t *testing.T, done <-chan error) error {
 	case err := <-done:
 		return err
 	case <-time.After(guard):
-		t.Fatal("serve did not return in time")
+		t.Fatal("run did not return in time")
 		return nil
 	}
 }
 
-func TestServe_CleanShutdown(t *testing.T) {
-	ln := listen(t)
-	addr := ln.Addr().String()
+// startTestRun starts run on a free port and waits until it accepts connections.
+func startTestRun(t *testing.T, ctx context.Context, h http.Handler, shutdownTimeout time.Duration, log logging.Logger) (addr string, done <-chan error) {
+	t.Helper()
+	port := freePort(t)
+	addr = net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	done = startRun(ctx, newTestAPI(port, shutdownTimeout, log), h)
+	waitListening(t, addr)
+	return addr, done
+}
+
+func TestRun_CleanShutdown(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
-	done := startServe(ctx, h, ln, newChanLogger())
+	addr, done := startTestRun(t, ctx, h, testShutdownTimeout, newChanLogger())
 	client := newTestClient()
 
 	resp, err := client.Get("http://" + addr + "/")
@@ -98,7 +136,7 @@ func TestServe_CleanShutdown(t *testing.T) {
 
 	cancel()
 	if err := waitResult(t, done); err != nil {
-		t.Fatalf("serve returned %v, want nil", err)
+		t.Fatalf("run returned %v, want nil", err)
 	}
 
 	resp, err = client.Get("http://" + addr + "/")
@@ -108,27 +146,26 @@ func TestServe_CleanShutdown(t *testing.T) {
 	}
 }
 
-func TestServe_InFlightRequestCompletes(t *testing.T) {
-	ln := listen(t)
-	addr := ln.Addr().String()
+func TestRun_InFlightRequestCompletes(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	started := make(chan struct{})
 	release := make(chan struct{})
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		close(started)
-		<-release
-		w.WriteHeader(http.StatusOK)
-		if _, err := w.Write([]byte("done")); err != nil {
+		if r.URL.Path == "/slow" {
+			close(started)
+			<-release
+			w.WriteHeader(http.StatusOK)
+			if _, err := w.Write([]byte("done")); err != nil {
+				return
+			}
 			return
 		}
+		w.WriteHeader(http.StatusOK)
 	})
-	srv := &http.Server{Handler: h, ReadHeaderTimeout: guard}
-	shutdownStarted := make(chan struct{})
-	srv.RegisterOnShutdown(func() { close(shutdownStarted) })
-	done := make(chan error, 1)
-	go func() { done <- serve(ctx, srv, ln, newChanLogger(), testShutdownTimeout) }()
+	log := newChanLogger()
+	addr, done := startTestRun(t, ctx, h, testShutdownTimeout, log)
 
 	type result struct {
 		status int
@@ -137,7 +174,7 @@ func TestServe_InFlightRequestCompletes(t *testing.T) {
 	}
 	resCh := make(chan result, 1)
 	go func() {
-		resp, err := newTestClient().Get("http://" + addr + "/")
+		resp, err := newTestClient().Get("http://" + addr + "/slow")
 		if err != nil {
 			resCh <- result{err: err}
 			return
@@ -155,27 +192,20 @@ func TestServe_InFlightRequestCompletes(t *testing.T) {
 
 	cancel()
 	select {
-	case <-shutdownStarted:
+	case <-log.shutdownLogged:
 	case <-time.After(guard):
-		t.Fatal("srv.Shutdown was not called")
+		t.Fatal("shutdown was not started")
 	}
 
-	select {
-	case err := <-done:
-		t.Fatalf("serve returned (%v) while request still in flight", err)
-	default:
-	}
-
-	// Shutdown closes listeners right after running OnShutdown hooks, so poll
-	// (no sleep) until a new dial fails; the request is still in flight.
-	dialDeadline := time.Now().Add(guard)
+	// Shutdown closes the listener shortly after; poll (no sleep) until a dial fails.
+	deadline := time.Now().Add(guard)
 	for {
 		c, err := net.DialTimeout("tcp", addr, guard)
 		if err != nil {
 			break
 		}
 		_ = c.Close()
-		if time.Now().After(dialDeadline) {
+		if time.Now().After(deadline) {
 			t.Fatal("new connections still accepted after shutdown started")
 		}
 		runtime.Gosched()
@@ -183,7 +213,7 @@ func TestServe_InFlightRequestCompletes(t *testing.T) {
 
 	select {
 	case err := <-done:
-		t.Fatalf("serve returned (%v) while request still in flight", err)
+		t.Fatalf("run returned (%v) while request still in flight", err)
 	default:
 	}
 
@@ -202,23 +232,90 @@ func TestServe_InFlightRequestCompletes(t *testing.T) {
 	}
 
 	if err := waitResult(t, done); err != nil {
-		t.Fatalf("serve returned %v, want nil", err)
+		t.Fatalf("run returned %v, want nil", err)
 	}
 }
 
-func TestServe_ServeError(t *testing.T) {
-	ln := listen(t)
-	if err := ln.Close(); err != nil {
-		t.Fatalf("close listener: %v", err)
+func TestRun_ShutdownTimeoutForcesClose(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	started := make(chan struct{})
+	ctxDone := make(chan struct{})
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/slow" {
+			return
+		}
+		close(started)
+		select {
+		case <-r.Context().Done():
+			close(ctxDone)
+		case <-time.After(guard):
+		}
+	})
+	addr, done := startTestRun(t, ctx, h, 50*time.Millisecond, newChanLogger())
+
+	clientDone := make(chan struct{})
+	go func() {
+		defer close(clientDone)
+		resp, err := newTestClient().Get("http://" + addr + "/slow")
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(guard):
+		t.Fatal("handler did not start")
+	}
+	cancel()
+
+	err := waitResult(t, done)
+	if err == nil || !strings.Contains(err.Error(), "server shutdown:") {
+		t.Fatalf("error = %v, want it to contain \"server shutdown:\"", err)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("error = %v, want it to wrap context.DeadlineExceeded", err)
 	}
 
-	done := startServe(context.Background(), http.NotFoundHandler(), ln, newChanLogger())
-	err := waitResult(t, done)
-	if err == nil {
-		t.Fatal("serve returned nil, want error")
+	select {
+	case <-ctxDone:
+	case <-time.After(guard):
+		t.Fatal("handler context was not cancelled after forced close")
 	}
-	if !strings.Contains(err.Error(), "serve:") {
-		t.Fatalf("error = %q, want it to contain \"serve:\"", err)
+	select {
+	case <-clientDone:
+	case <-time.After(guard):
+		t.Fatal("client request hung")
+	}
+}
+
+func TestRun_AlreadyCancelledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	a := newTestAPI(freePort(t), testShutdownTimeout, newChanLogger())
+	if err := waitResult(t, startRun(ctx, a, http.NotFoundHandler())); err != nil {
+		t.Fatalf("run returned %v, want nil", err)
+	}
+}
+
+func TestRun_PortInUse(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer func() { _ = ln.Close() }()
+	tcpAddr, ok := ln.Addr().(*net.TCPAddr)
+	if !ok {
+		t.Fatalf("listener addr is %T, want *net.TCPAddr", ln.Addr())
+	}
+
+	a := newTestAPI(tcpAddr.Port, testShutdownTimeout, newChanLogger())
+	err = waitResult(t, startRun(context.Background(), a, http.NotFoundHandler()))
+	if err == nil || !strings.Contains(err.Error(), "listen:") {
+		t.Fatalf("error = %v, want it to contain \"listen:\"", err)
 	}
 	if errors.Is(err, http.ErrServerClosed) {
 		t.Fatalf("error wraps http.ErrServerClosed: %v", err)
@@ -253,94 +350,5 @@ func TestNewServer(t *testing.T) {
 	}
 	if srv.Handler == nil {
 		t.Error("Handler is nil")
-	}
-}
-
-func TestServe_ShutdownTimeoutForcesClose(t *testing.T) {
-	ln := listen(t)
-	addr := ln.Addr().String()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	started := make(chan struct{})
-	ctxDone := make(chan struct{})
-	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		close(started)
-		select {
-		case <-r.Context().Done():
-			close(ctxDone)
-		case <-time.After(guard):
-		}
-	})
-	done := make(chan error, 1)
-	go func() {
-		done <- serve(ctx, &http.Server{Handler: h, ReadHeaderTimeout: guard}, ln, newChanLogger(), 50*time.Millisecond)
-	}()
-
-	clientDone := make(chan struct{})
-	go func() {
-		defer close(clientDone)
-		resp, err := newTestClient().Get("http://" + addr + "/")
-		if err == nil {
-			_ = resp.Body.Close()
-		}
-	}()
-
-	select {
-	case <-started:
-	case <-time.After(guard):
-		t.Fatal("handler did not start")
-	}
-	cancel()
-
-	err := waitResult(t, done)
-	if err == nil || !strings.Contains(err.Error(), "server shutdown:") {
-		t.Fatalf("error = %v, want it to contain \"server shutdown:\"", err)
-	}
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("error = %v, want it to wrap context.DeadlineExceeded", err)
-	}
-	if strings.Contains(err.Error(), "serve:") {
-		t.Fatalf("error = %v, should not contain a serve error", err)
-	}
-
-	select {
-	case <-ctxDone:
-	case <-time.After(guard):
-		t.Fatal("handler context was not cancelled after forced close")
-	}
-	select {
-	case <-clientDone:
-	case <-time.After(guard):
-		t.Fatal("client request hung")
-	}
-}
-
-func TestServe_AlreadyCancelledContext(t *testing.T) {
-	ln := listen(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	done := startServe(ctx, http.NotFoundHandler(), ln, newChanLogger())
-	if err := waitResult(t, done); err != nil {
-		t.Fatalf("serve returned %v, want nil", err)
-	}
-}
-
-func TestRun_PortInUse(t *testing.T) {
-	ln := listen(t)
-	defer func() { _ = ln.Close() }()
-	tcpAddr, ok := ln.Addr().(*net.TCPAddr)
-	if !ok {
-		t.Fatalf("listener addr is %T, want *net.TCPAddr", ln.Addr())
-	}
-
-	a := &api{
-		config: config.Config{HTTP: config.HTTPConfig{Address: "127.0.0.1", Port: tcpAddr.Port, Timeout: time.Second}},
-		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
-	}
-	err := a.run(context.Background(), http.NotFoundHandler())
-	if err == nil || !strings.Contains(err.Error(), "listen:") {
-		t.Fatalf("error = %v, want it to contain \"listen:\"", err)
 	}
 }
