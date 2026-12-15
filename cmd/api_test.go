@@ -2,7 +2,6 @@ package main
 
 import (
 	"aurelian/config"
-	"aurelian/internal/logging"
 	"context"
 	"errors"
 	"io"
@@ -12,226 +11,156 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
 
 const guard = 5 * time.Second
 
-const testShutdownTimeout = 5 * time.Second
-
-// chanLogger closes shutdownLogged when "shutting down" is logged.
-type chanLogger struct {
-	once           sync.Once
-	shutdownLogged chan struct{}
-	discard        *slog.Logger
-}
-
-func newChanLogger() *chanLogger {
-	return &chanLogger{
-		shutdownLogged: make(chan struct{}),
-		discard:        slog.New(slog.NewTextHandler(io.Discard, nil)),
-	}
-}
-
-func (l *chanLogger) Info(msg string, args ...any) {
-	if msg == "shutting down" {
-		l.once.Do(func() { close(l.shutdownLogged) })
-	}
-}
-func (l *chanLogger) Warn(msg string, args ...any)  { l.discard.Warn(msg, args...) }
-func (l *chanLogger) Error(msg string, args ...any) { l.discard.Error(msg, args...) }
-func (l *chanLogger) Debug(msg string, args ...any) { l.discard.Debug(msg, args...) }
-
-func newTestClient() *http.Client {
-	return &http.Client{
-		Timeout:   guard,
-		Transport: &http.Transport{DisableKeepAlives: true},
-	}
-}
-
-func freePort(t *testing.T) int {
+// wait returns the next value from ch, or fails the test after guard.
+func wait[T any](t *testing.T, ch <-chan T, what string) T {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
-	defer func() { _ = ln.Close() }()
-	tcpAddr, ok := ln.Addr().(*net.TCPAddr)
-	if !ok {
-		t.Fatalf("listener addr is %T, want *net.TCPAddr", ln.Addr())
-	}
-	return tcpAddr.Port
-}
-
-func newTestAPI(port int, shutdownTimeout time.Duration, log logging.Logger) *api {
-	return &api{
-		config:          config.Config{HTTP: config.HTTPConfig{Address: "127.0.0.1", Port: port, Timeout: guard}},
-		logger:          log,
-		shutdownTimeout: shutdownTimeout,
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(guard):
+		t.Fatalf("timed out waiting for %s", what)
+		panic("unreachable")
 	}
 }
 
-func startRun(ctx context.Context, a *api, h http.Handler) <-chan error {
-	done := make(chan error, 1)
-	go func() { done <- a.run(ctx, h) }()
-	return done
-}
-
-// waitListening dials until the server accepts, since run binds the port in a goroutine.
-func waitListening(t *testing.T, addr string) {
+// waitDial polls until dialing addr succeeds (up) or fails (!up).
+func waitDial(t *testing.T, addr string, up bool) {
 	t.Helper()
 	deadline := time.Now().Add(guard)
 	for {
 		c, err := net.DialTimeout("tcp", addr, guard)
 		if err == nil {
 			_ = c.Close()
+		}
+		if (err == nil) == up {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("server did not start listening: %v", err)
+			t.Fatalf("dial %s: up=%v not reached in time (err=%v)", addr, up, err)
 		}
 		runtime.Gosched()
 	}
 }
 
-func waitResult(t *testing.T, done <-chan error) error {
+type result struct {
+	status int
+	body   string
+	err    error
+}
+
+// get starts a GET in the background and delivers its outcome on the returned channel.
+func get(addr, path string) <-chan result {
+	ch := make(chan result, 1)
+	go func() {
+		client := &http.Client{Timeout: 2 * guard, Transport: &http.Transport{DisableKeepAlives: true}}
+		resp, err := client.Get("http://" + addr + path)
+		if err != nil {
+			ch <- result{err: err}
+			return
+		}
+		defer func() { _ = resp.Body.Close() }()
+		b, err := io.ReadAll(resp.Body)
+		ch <- result{status: resp.StatusCode, body: string(b), err: err}
+	}()
+	return ch
+}
+
+func listen(t *testing.T) (net.Listener, int) {
 	t.Helper()
-	select {
-	case err := <-done:
-		return err
-	case <-time.After(guard):
-		t.Fatal("run did not return in time")
-		return nil
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	tcpAddr, ok := ln.Addr().(*net.TCPAddr)
+	if !ok {
+		t.Fatalf("listener addr is %T, want *net.TCPAddr", ln.Addr())
+	}
+	return ln, tcpAddr.Port
+}
+
+// freePort returns a port that was free a moment ago.
+func freePort(t *testing.T) int {
+	t.Helper()
+	ln, port := listen(t)
+	_ = ln.Close()
+	return port
+}
+
+func newTestAPI(port int, shutdownTimeout time.Duration) *api {
+	return &api{
+		config:          config.Config{HTTP: config.HTTPConfig{Address: "127.0.0.1", Port: port, Timeout: guard}},
+		logger:          slog.New(slog.NewTextHandler(io.Discard, nil)),
+		shutdownTimeout: shutdownTimeout,
 	}
 }
 
-// startTestRun starts run on a free port and waits until it accepts connections.
-func startTestRun(t *testing.T, ctx context.Context, h http.Handler, shutdownTimeout time.Duration, log logging.Logger) (addr string, done <-chan error) {
+// startTestRun runs the api in the background on a free port and waits until it accepts.
+func startTestRun(t *testing.T, ctx context.Context, h http.Handler, shutdownTimeout time.Duration) (string, <-chan error) {
 	t.Helper()
 	port := freePort(t)
-	addr = net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
-	done = startRun(ctx, newTestAPI(port, shutdownTimeout, log), h)
-	waitListening(t, addr)
+	done := make(chan error, 1)
+	go func() { done <- newTestAPI(port, shutdownTimeout).run(ctx, h) }()
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	waitDial(t, addr, true)
 	return addr, done
 }
 
 func TestRun_CleanShutdown(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	addr, done := startTestRun(t, ctx, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}), guard)
 
-	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
-	addr, done := startTestRun(t, ctx, h, testShutdownTimeout, newChanLogger())
-	client := newTestClient()
-
-	resp, err := client.Get("http://" + addr + "/")
-	if err != nil {
-		t.Fatalf("GET before shutdown: %v", err)
+	if r := wait(t, get(addr, "/"), "GET"); r.err != nil || r.status != http.StatusOK {
+		t.Fatalf("GET before shutdown = %d, %v, want 200", r.status, r.err)
 	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d, want 200", resp.StatusCode)
-	}
-
 	cancel()
-	if err := waitResult(t, done); err != nil {
+	if err := wait(t, done, "run to return"); err != nil {
 		t.Fatalf("run returned %v, want nil", err)
 	}
-
-	resp, err = client.Get("http://" + addr + "/")
-	if err == nil {
-		_ = resp.Body.Close()
-		t.Fatal("GET after shutdown succeeded, want connection error")
+	if r := wait(t, get(addr, "/"), "GET"); r.err == nil {
+		t.Fatalf("GET after shutdown = %d, want connection error", r.status)
 	}
 }
 
 func TestRun_InFlightRequestCompletes(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-
 	started := make(chan struct{})
 	release := make(chan struct{})
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/slow" {
-			close(started)
-			<-release
-			w.WriteHeader(http.StatusOK)
-			if _, err := w.Write([]byte("done")); err != nil {
-				return
-			}
+		if r.URL.Path != "/slow" {
 			return
 		}
-		w.WriteHeader(http.StatusOK)
+		close(started)
+		<-release
+		if _, err := w.Write([]byte("done")); err != nil {
+			return
+		}
 	})
-	log := newChanLogger()
-	addr, done := startTestRun(t, ctx, h, testShutdownTimeout, log)
+	addr, done := startTestRun(t, ctx, h, guard)
 
-	type result struct {
-		status int
-		body   string
-		err    error
-	}
-	resCh := make(chan result, 1)
-	go func() {
-		resp, err := newTestClient().Get("http://" + addr + "/slow")
-		if err != nil {
-			resCh <- result{err: err}
-			return
-		}
-		defer func() { _ = resp.Body.Close() }()
-		b, err := io.ReadAll(resp.Body)
-		resCh <- result{status: resp.StatusCode, body: string(b), err: err}
-	}()
-
-	select {
-	case <-started:
-	case <-time.After(guard):
-		t.Fatal("handler did not start")
-	}
-
+	res := get(addr, "/slow")
+	wait(t, started, "the handler to start")
 	cancel()
-	select {
-	case <-log.shutdownLogged:
-	case <-time.After(guard):
-		t.Fatal("shutdown was not started")
-	}
-
-	// Shutdown closes the listener shortly after; poll (no sleep) until a dial fails.
-	deadline := time.Now().Add(guard)
-	for {
-		c, err := net.DialTimeout("tcp", addr, guard)
-		if err != nil {
-			break
-		}
-		_ = c.Close()
-		if time.Now().After(deadline) {
-			t.Fatal("new connections still accepted after shutdown started")
-		}
-		runtime.Gosched()
-	}
+	waitDial(t, addr, false) // the listener is closed, the request is still running
 
 	select {
 	case err := <-done:
-		t.Fatalf("run returned (%v) while request still in flight", err)
-	default:
+		t.Fatalf("run returned (%v) while a request was still in flight", err)
+	case <-time.After(50 * time.Millisecond):
 	}
 
 	close(release)
-
-	select {
-	case r := <-resCh:
-		if r.err != nil {
-			t.Fatalf("in-flight request failed: %v", r.err)
-		}
-		if r.status != http.StatusOK || r.body != "done" {
-			t.Fatalf("got %d %q, want 200 \"done\"", r.status, r.body)
-		}
-	case <-time.After(guard):
-		t.Fatal("client got no response")
+	if r := wait(t, res, "the in-flight response"); r.err != nil || r.status != http.StatusOK || r.body != "done" {
+		t.Fatalf("got %d %q, %v, want 200 \"done\"", r.status, r.body, r.err)
 	}
-
-	if err := waitResult(t, done); err != nil {
+	if err := wait(t, done, "run to return"); err != nil {
 		t.Fatalf("run returned %v, want nil", err)
 	}
 }
@@ -239,7 +168,6 @@ func TestRun_InFlightRequestCompletes(t *testing.T) {
 func TestRun_ShutdownTimeoutForcesClose(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-
 	started := make(chan struct{})
 	ctxDone := make(chan struct{})
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -250,70 +178,39 @@ func TestRun_ShutdownTimeoutForcesClose(t *testing.T) {
 		select {
 		case <-r.Context().Done():
 			close(ctxDone)
-		case <-time.After(guard):
+		case <-time.After(2 * guard): // only reached if run never closes the connection
 		}
 	})
-	addr, done := startTestRun(t, ctx, h, 50*time.Millisecond, newChanLogger())
+	addr, done := startTestRun(t, ctx, h, 50*time.Millisecond)
 
-	clientDone := make(chan struct{})
-	go func() {
-		defer close(clientDone)
-		resp, err := newTestClient().Get("http://" + addr + "/slow")
-		if err == nil {
-			_ = resp.Body.Close()
-		}
-	}()
-
-	select {
-	case <-started:
-	case <-time.After(guard):
-		t.Fatal("handler did not start")
-	}
+	res := get(addr, "/slow")
+	wait(t, started, "the handler to start")
 	cancel()
 
-	err := waitResult(t, done)
+	err := wait(t, done, "run to return")
 	if err == nil || !strings.Contains(err.Error(), "server shutdown:") {
 		t.Fatalf("error = %v, want it to contain \"server shutdown:\"", err)
 	}
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("error = %v, want it to wrap context.DeadlineExceeded", err)
 	}
-
-	select {
-	case <-ctxDone:
-	case <-time.After(guard):
-		t.Fatal("handler context was not cancelled after forced close")
-	}
-	select {
-	case <-clientDone:
-	case <-time.After(guard):
-		t.Fatal("client request hung")
-	}
+	wait(t, ctxDone, "the handler context to be cancelled")
+	wait(t, res, "the client request to end")
 }
 
 func TestRun_AlreadyCancelledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-
-	a := newTestAPI(freePort(t), testShutdownTimeout, newChanLogger())
-	if err := waitResult(t, startRun(ctx, a, http.NotFoundHandler())); err != nil {
+	if err := newTestAPI(freePort(t), guard).run(ctx, http.NotFoundHandler()); err != nil {
 		t.Fatalf("run returned %v, want nil", err)
 	}
 }
 
 func TestRun_PortInUse(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
+	ln, port := listen(t)
 	defer func() { _ = ln.Close() }()
-	tcpAddr, ok := ln.Addr().(*net.TCPAddr)
-	if !ok {
-		t.Fatalf("listener addr is %T, want *net.TCPAddr", ln.Addr())
-	}
 
-	a := newTestAPI(tcpAddr.Port, testShutdownTimeout, newChanLogger())
-	err = waitResult(t, startRun(context.Background(), a, http.NotFoundHandler()))
+	err := newTestAPI(port, guard).run(context.Background(), http.NotFoundHandler())
 	if err == nil || !strings.Contains(err.Error(), "listen:") {
 		t.Fatalf("error = %v, want it to contain \"listen:\"", err)
 	}
