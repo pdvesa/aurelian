@@ -335,12 +335,15 @@ this is low priority; details go in a short design note when it's scheduled.
 ## D11: Configuration (ACCEPTED)
 
 **Loading.**
-- `getEnvInt` / `getEnvDuration` return `(value, error)`. `NewConfig` collects every
-  problem with `errors.Join` and reports them all at startup, each with its key name.
-- Existing keys keep their format (`HTTP_TIMEOUT` is in seconds). New duration keys use Go
-  duration strings (`1s`, `2m`).
-- Defaults exist only for non-secret keys and are logged at Info. Secrets have no defaults
-  and are never logged, not even in parse errors. They use `config.Secret`.
+- `NewConfig` collects every problem with `errors.Join` and reports them all at startup,
+  each with its key name. `getEnvInt` takes the error list, adds to it on a bad value and
+  returns the default, so the struct literal stays readable (owner, 2026-12-15).
+- Keep changes here small: the owner rejected a larger rewrite (2026-12-15).
+- `HTTP_*` timeouts are whole seconds (`HTTP_TIMEOUT`, `HTTP_SHUTDOWN_TIMEOUT`). The `SMS_*`
+  keys from the D07 design may need finer values; their format is decided with that branch.
+- Defaults exist only for non-secret keys and are logged at Info. `DB_USER`, `DB_NAME` and
+  secrets have no defaults. Secrets use `config.Secret` and are never logged, not even in
+  parse errors. (The old `GATEWAY_*` placeholders stay until D10 deletes them.)
 - Structs: `HTTPConfig`, `DBConfig`, `SMSConfig` (provider and worker settings), and one
   struct per provider. `GATEWAY_*` and `GatewayConfig` go away with the generic gateway
   (D10). `.env_example` and the `api` environment in `docker-compose.yml` (today only
@@ -353,10 +356,10 @@ this is low priority; details go in a short design note when it's scheduled.
   `config.Secret`, so a new provider credential can't slip into the debug log as a plain
   string.
 
-**Validation** (`validate()` is a pure function, unit-tested table-driven):
+**Validation** (`validate()` is a list of rules, one line each, and returns every broken one):
 - Ports (`HTTP_PORT`, `DB_PORT`): 1–65535. Today 0 is accepted.
-- `HTTP_ADDRESS`, `DB_HOST`: not empty and a bare host or IP (no scheme, no port).
-- `HTTP_TIMEOUT` > 0. Over 5 min only gets a warning (as now).
+- `HTTP_ADDRESS`, `DB_HOST`: not empty. No format check (owner, 2026-12-15).
+- `HTTP_TIMEOUT` and `HTTP_SHUTDOWN_TIMEOUT` > 0. Over 5 min only gets a warning (as now).
 - `DB_USER`, `DB_NAME`, `DB_PASS`: required and not empty. `DB_NAME` isn't checked today.
 - `SMS_PROVIDER`: one of the known names (D10). Unknown → startup fails. Only the
   selected provider's credentials are required; its base URL must parse and use `https`.
@@ -388,7 +391,7 @@ Decided by the owner 2026-12-04.
   alone. **The worker branch must revisit it:** 15 s + 20 s is more than 30 s, so either the
   worker's limit goes down or the grace period goes up.
 - The shutdown timeout moves from a constant to `HTTPConfig` (owner, 2026-12-15):
-  `HTTP_SHUTDOWN_TIMEOUT`, default `15s`, in `refactor/shutdown-timeout-config`.
+  `HTTP_SHUTDOWN_TIMEOUT`, whole seconds, default 15, in `fix/config-errors`.
 
 ## D14: HTTP server and router (ACCEPTED)
 
@@ -575,14 +578,14 @@ Everything else waits until real SMS work.
 
 **Done:** #19-#28 (decisions, D01 for contact and group, console, Makefile, shared input
 rules, fuzz tests), D05 for group and contact (#29, #30), D05 follow-ups (#31), readable test
-names (#32), graceful shutdown (#33). **Waiting for a PR:** `refactor/config` (D11),
+names (#32), graceful shutdown (#33). **Waiting for a PR:** `fix/config-errors` (D11),
 `docs/d07-design`, `docs/twilio-verified`, `docs/d03-types`.
 
 1. **SMS, in this order:**
-   - `refactor/config`
+   - `fix/config-errors`: all config errors at startup, shutdown timeout in config (D11, D13).
+     Replaces `refactor/config`.
    - `feat/request-guards`: the request deadline (D15) and the cross-origin check (D08), both
      middleware (owner, 2026-12-15). `feat/body-limit` (D06) follows right after.
-   - `refactor/shutdown-timeout-config`: the shutdown timeout moves to config (D13)
    - `feat/sms-gateway`: the D10 interface and the dry-run gateway
    - the first real gateway. Provider **open**: Finnish operators block unregistered senders
      since 2026-11-02, so Twilio needs a registered sender first. Candidate: SMSGate, an
