@@ -1,4 +1,5 @@
 // Package config loads and validates application configuration from environment variables.
+// Pretty barebones
 package config
 
 import (
@@ -63,9 +64,9 @@ func NewConfig() (Config, error) {
 		DB: DBConfig{
 			Address:  getEnv("DB_HOST", "localhost"),
 			Port:     getEnvInt("DB_PORT", 5432),
-			User:     os.Getenv("DB_USER"),
-			Password: Secret(os.Getenv("DB_PASS")),
-			Name:     os.Getenv("DB_NAME"),
+			User:     os.Getenv("DB_USER"),         // no defaults, fail here if wrong db
+			Password: Secret(os.Getenv("DB_PASS")), // no defaults, fail here if wrong db
+			Name:     os.Getenv("DB_NAME"),         // no defaults, fail here if wrong db
 		},
 		Gateway: GatewayConfig{
 			Address:   getEnv("GATEWAY_ADDRESS", "sms.real.gateway"),
