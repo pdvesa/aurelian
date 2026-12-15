@@ -5,6 +5,7 @@ import (
 	"aurelian/internal/logging"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 )
@@ -28,12 +29,17 @@ func Log(next http.Handler, log logging.Logger) http.Handler {
 
 // Deadline gives every request a deadline of d. It cancels the request context, so database
 // calls end; the handler still writes its own error response.
-func Deadline(next http.Handler, d time.Duration) http.Handler {
+func Deadline(next http.Handler, d time.Duration, log logging.Logger) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), d)
 		defer cancel()
 
 		next.ServeHTTP(w, r.WithContext(ctx))
+
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			// i know this gets called after the handler and not instantly when ctx fires
+			log.Warn("request hit its deadline", "method", r.Method, "path", r.URL.Path, "limit", d)
+		}
 	})
 }
 
@@ -46,21 +52,36 @@ type errorResponse struct {
 // requests without Sec-Fetch-Site and Origin headers (curl, servers) pass, and
 // GET/HEAD/OPTIONS always pass.
 func SameOrigin(next http.Handler, log logging.Logger) http.Handler {
+	const status = http.StatusForbidden
 	const msg = "cross-origin request rejected"
 
 	cop := http.NewCrossOriginProtection()
-	cop.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		log.Info(msg, "method", r.Method, "path", r.URL.Path)
 
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusForbidden)
-		err := json.NewEncoder(w).Encode(errorResponse{Status: http.StatusForbidden, Message: msg})
-		if err != nil {
-			log.Error("write response", "error", err)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := cop.Check(r); err != nil {
+			log.Info(msg,
+				"method", r.Method,
+				"path", r.URL.Path,
+				"origin", r.Header.Get("Origin"),
+				"sec_fetch_site", r.Header.Get("Sec-Fetch-Site"),
+				"reason", err,
+			)
+
+			response := errorResponse{
+				Status:  status,
+				Message: msg,
+			}
+
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+
+			if err = json.NewEncoder(w).Encode(response); err != nil {
+				log.Error("failed to encode json", "err", err)
+			}
+			return // leave before its too late
 		}
-	}))
-
-	return cop.Handler(next)
+		next.ServeHTTP(w, r)
+	})
 }
 
 // if more middleware use chi or some
