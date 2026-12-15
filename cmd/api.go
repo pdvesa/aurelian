@@ -23,7 +23,7 @@ const (
 	readHeaderTimeout = 5 * time.Second   // slow or stuck clients
 	idleTimeout       = 120 * time.Second // unused keep-alive connections
 	maxHeaderBytes    = 16 << 10          // 16 KiB
-	shutdownTimeout   = 15 * time.Second  // must fit in stop_grace_period (docker-compose.yml)
+	shutdownTimeout   = 15 * time.Second  // must fit in stop_grace_period (docker-compose.yml) THIS INTO HTTPCONFIG even if we keep it constant
 )
 
 type api struct {
@@ -92,10 +92,10 @@ func (a *api) newServer(h http.Handler) *http.Server {
 	return &http.Server{
 		Addr:              net.JoinHostPort(a.config.HTTP.Address, strconv.Itoa(a.config.HTTP.Port)),
 		Handler:           h,
-		ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout:       a.config.HTTP.Timeout,
 		WriteTimeout:      a.config.HTTP.Timeout,
 		IdleTimeout:       idleTimeout,
+		ReadHeaderTimeout: readHeaderTimeout,
 		MaxHeaderBytes:    maxHeaderBytes,
 	}
 }
@@ -108,8 +108,9 @@ func (a *api) run(ctx context.Context, h http.Handler) error {
 
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.ListenAndServe() }()
-	a.logger.Info("server listening", "address", srv.Addr)
+	a.logger.Info("server starting at", "address", srv.Addr)
 
+	// could technically have race cond for logs
 	select {
 	case err := <-errCh: // couldn't start, e.g. port in use
 		return fmt.Errorf("listen: %w", err)
