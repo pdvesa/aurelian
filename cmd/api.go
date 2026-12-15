@@ -17,11 +17,13 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// Server limits (D13, D14). Constants, not config: they don't differ between environments.
+// ReadTimeout and WriteTimeout do come from config (HTTP_TIMEOUT).
 const (
-	readHeaderTimeout = 5 * time.Second
-	idleTimeout       = 120 * time.Second
-	maxHeaderBytes    = 16 << 10
-	shutdownTimeout   = 15 * time.Second
+	readHeaderTimeout = 5 * time.Second   // slow or stuck clients
+	idleTimeout       = 120 * time.Second // unused keep-alive connections
+	maxHeaderBytes    = 16 << 10          // 16 KiB
+	shutdownTimeout   = 15 * time.Second  // must fit in stop_grace_period (docker-compose.yml)
 )
 
 type api struct {
