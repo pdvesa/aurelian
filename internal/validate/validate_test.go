@@ -146,13 +146,13 @@ func TestPhoneNumber(t *testing.T) {
 		{name: "country code starts with 0", in: "+0123", wantErr: ErrNumberNotE164},
 		{name: "16 digits (over E.164 maximum)", in: "+" + strings.Repeat("1", 16), wantErr: ErrNumberNotE164},
 		{name: "letters", in: "+358 40 ABC", wantErr: ErrNumberNotE164},
-		{name: "parentheses around trunk 0", in: "+44 (0)20 7946 0958", wantErr: ErrNumberNotE164},
-		{name: "parentheses around area code", in: "+1 (555) 123-4567", wantErr: ErrNumberNotE164},
+		{name: "parentheses around trunk 0", in: "+44 (0)20 7946 0958", wantErr: ErrNumberNotE164}, // parentheses are always rejected, no (0) rule (D05)
+		{name: "parentheses around area code", in: "+1 (555) 123-4567", wantErr: ErrNumberNotE164}, // parentheses are always rejected
 		{name: "+ and 00 together", in: "+00358401234567", wantErr: ErrNumberNotE164},
 		{name: "plus only", in: "+", wantErr: ErrNumberNotE164},
 		{name: "00 only", in: "00", wantErr: ErrNumberNotE164},
 		{name: "fullwidth digits", in: "+\uff13\uff15\uff18\uff14\uff10", wantErr: ErrNumberNotE164},
-		{name: "slash", in: "+358/40 123 4567", wantErr: ErrNumberNotE164},
+		{name: "slash", in: "+358/40 123 4567", wantErr: ErrNumberNotE164}, // slash is not a formatting character
 		{name: "one byte over the input cap", in: fi + strings.Repeat(" ", maxNumberInputBytes+1-len(fi)), wantErr: ErrNumberNotE164},
 	}
 	for _, tc := range tests {
