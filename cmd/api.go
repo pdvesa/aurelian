@@ -23,15 +23,12 @@ const (
 	readHeaderTimeout = 5 * time.Second   // slow or stuck clients
 	idleTimeout       = 120 * time.Second // unused keep-alive connections
 	maxHeaderBytes    = 16 << 10          // 16 KiB
-	shutdownTimeout   = 15 * time.Second  // must fit in stop_grace_period (docker-compose.yml) THIS INTO HTTPCONFIG even if we keep it constant
 )
 
 type api struct {
 	config   config.Config
 	database *pgxpool.Pool
 	logger   logging.Logger
-
-	shutdownTimeout time.Duration
 }
 
 func (a *api) setup() http.Handler {
@@ -101,7 +98,7 @@ func (a *api) newServer(h http.Handler) *http.Server {
 }
 
 // run serves h until ctx is done, then shuts down gracefully: no new connections, and
-// up to a.shutdownTimeout for running requests. ListenAndServe returns as soon as Shutdown
+// up to HTTP_SHUTDOWN_TIMEOUT for running requests. ListenAndServe returns as soon as Shutdown
 // is called, so it runs in a goroutine and run returns only when Shutdown has finished.
 func (a *api) run(ctx context.Context, h http.Handler) error {
 	srv := a.newServer(h)
@@ -118,7 +115,7 @@ func (a *api) run(ctx context.Context, h http.Handler) error {
 	}
 
 	a.logger.Info("shutting down")
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), a.shutdownTimeout)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), a.config.HTTP.ShutdownTimeout)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		// Shutdown doesn't cancel running requests. Close drops their connections, which

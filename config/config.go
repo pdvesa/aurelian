@@ -21,9 +21,10 @@ type Config struct {
 }
 
 type HTTPConfig struct {
-	Address string
-	Port    int
-	Timeout time.Duration
+	Address         string
+	Port            int
+	Timeout         time.Duration
+	ShutdownTimeout time.Duration // must fit in stop_grace_period (docker-compose.yml)
 }
 
 type DBConfig struct {
@@ -54,9 +55,10 @@ type GatewayConfig struct {
 func NewConfig() (Config, error) {
 	cfg := Config{
 		HTTP: HTTPConfig{
-			Address: getEnv("HTTP_ADDRESS", "localhost"),
-			Port:    getEnvInt("HTTP_PORT", 8080),
-			Timeout: time.Duration(getEnvInt("HTTP_TIMEOUT", 30)) * time.Second,
+			Address:         getEnv("HTTP_ADDRESS", "localhost"),
+			Port:            getEnvInt("HTTP_PORT", 8080),
+			Timeout:         time.Duration(getEnvInt("HTTP_TIMEOUT", 30)) * time.Second,
+			ShutdownTimeout: time.Duration(getEnvInt("HTTP_SHUTDOWN_TIMEOUT", 15)) * time.Second,
 		},
 		DB: DBConfig{
 			Address:  getEnv("DB_HOST", "localhost"),
@@ -91,6 +93,9 @@ func (cfg Config) validate() error {
 	}
 	if cfg.HTTP.Timeout < 0 {
 		return fmt.Errorf("invalid HTTP timeout")
+	}
+	if cfg.HTTP.ShutdownTimeout <= 0 {
+		return fmt.Errorf("invalid HTTP shutdown timeout")
 	}
 	if cfg.HTTP.Timeout > timeoutNotify {
 		slog.Warn("timeout set over 5 minutes", "timeout", cfg.HTTP.Timeout)
