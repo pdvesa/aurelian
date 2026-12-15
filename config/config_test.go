@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -13,16 +14,14 @@ func validConfig() Config {
 	}
 }
 
-// setEnv sets every key NewConfig reads, so the owner's real variables never leak in.
-func setEnv(t *testing.T, overrides map[string]string) {
+// setEnv sets every key NewConfig reads to a fake value, so the real environment never leaks in;
+// tests override single keys with t.Setenv afterwards.
+func setEnv(t *testing.T) {
 	t.Helper()
 	env := map[string]string{
 		"HTTP_ADDRESS": "fake-host", "HTTP_PORT": "9090", "HTTP_TIMEOUT": "20", "HTTP_SHUTDOWN_TIMEOUT": "",
 		"DB_HOST": "fake-db", "DB_PORT": "5555", "DB_USER": "fake-user", "DB_PASS": "fake-pass", "DB_NAME": "fake-name",
 		"GATEWAY_ADDRESS": "fake-gw", "GATEWAY_USER": "fake-user", "GATEWAY_PASS": "fake-pass", "GATEWAY_TOKEN": "fake-token",
-	}
-	for k, v := range overrides {
-		env[k] = v
 	}
 	for k, v := range env {
 		t.Setenv(k, v)
@@ -46,6 +45,7 @@ func TestValidate(t *testing.T) {
 		{"empty HTTP address", func(c *Config) { c.HTTP.Address = "" }, "empty HTTP address"},
 		{"empty DB address", func(c *Config) { c.DB.Address = "" }, "empty db address"},
 		{"empty DB user", func(c *Config) { c.DB.User = "" }, "empty db user"},
+		{"empty DB name", func(c *Config) { c.DB.Name = "" }, "empty db name"},
 		{"empty DB password", func(c *Config) { c.DB.Password = "" }, "empty db password"},
 	}
 	for _, tt := range tests {
@@ -66,7 +66,10 @@ func TestValidate(t *testing.T) {
 
 func TestNewConfig(t *testing.T) {
 	t.Run("values from env", func(t *testing.T) {
-		setEnv(t, map[string]string{"HTTP_PORT": "9001", "HTTP_TIMEOUT": "20", "HTTP_SHUTDOWN_TIMEOUT": "7"})
+		setEnv(t)
+		t.Setenv("HTTP_PORT", "9001")
+		t.Setenv("HTTP_TIMEOUT", "20")
+		t.Setenv("HTTP_SHUTDOWN_TIMEOUT", "7")
 		cfg, err := NewConfig()
 		if err != nil {
 			t.Fatalf("NewConfig() error = %v", err)
@@ -76,7 +79,7 @@ func TestNewConfig(t *testing.T) {
 		}
 	})
 	t.Run("shutdown timeout defaults to 15 seconds", func(t *testing.T) {
-		setEnv(t, nil)
+		setEnv(t)
 		cfg, err := NewConfig()
 		if err != nil {
 			t.Fatalf("NewConfig() error = %v", err)
@@ -86,10 +89,34 @@ func TestNewConfig(t *testing.T) {
 		}
 	})
 	t.Run("number that isn't one", func(t *testing.T) {
-		setEnv(t, map[string]string{"HTTP_SHUTDOWN_TIMEOUT": "abc"})
+		setEnv(t)
+		t.Setenv("HTTP_SHUTDOWN_TIMEOUT", "abc")
 		_, err := NewConfig()
 		if err == nil || err.Error() != "invalid HTTP shutdown timeout" {
 			t.Fatalf("NewConfig() error = %v, want invalid HTTP shutdown timeout", err)
+		}
+	})
+	t.Run("missing database login", func(t *testing.T) {
+		setEnv(t)
+		t.Setenv("DB_USER", "")
+		t.Setenv("DB_PASS", "")
+		t.Setenv("DB_NAME", "")
+		_, err := NewConfig()
+		if err == nil || err.Error() != "empty db user" {
+			t.Fatalf("NewConfig() error = %v, want empty db user", err)
+		}
+	})
+	t.Run("debug log hides the password", func(t *testing.T) {
+		const marker = "pw-Zq7-distinct"
+		setEnv(t)
+		t.Setenv("DB_PASS", marker)
+		buf := captureDefaultLog(t)
+		if _, err := NewConfig(); err != nil {
+			t.Fatalf("NewConfig() error = %v", err)
+		}
+		out := buf.String()
+		if !strings.Contains(out, "api config") || !strings.Contains(out, "[REDACTED]") || strings.Contains(out, marker) {
+			t.Fatalf("unexpected log: %s", out)
 		}
 	})
 }
