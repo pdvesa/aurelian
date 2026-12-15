@@ -126,7 +126,7 @@ Benefits: no `type` string for callers to know or get wrong, no switch in servic
 - SMS gateway: in reality multiple providers would be configured and selected from config. `routerGateway` stub exists but does nothing. (`internal/sms/gateway.go`, `cmd/api.go`) → **D10**: one provider chosen by `SMS_PROVIDER`; the router stub is deleted; routing is deferred.
 - `GatewayConfig` holds both user/pass and token fields — some providers use one, some the other. Consider a typed secret wrapper that doesn't print to logs. (`config/config.go`) Secret wrapper done (`config.Secret`, fix/secret-redaction). → **D11**: `GatewayConfig` is replaced by one struct per provider.
 - `getEnvInt` returns `-1` on parse failure to signal `validate()` of a bad value — this is fragile. Consider returning `(int, error)` instead. (`config/config.go`) → **D11**.
-- Put back the `NewConfig` debug log of the whole config (`slog.Debug("api config", "cfg", cfg)`, removed in #16); `Secret` makes it safe. → **D11**. Done in `fix/shutdown-timeout-config`. The secret-field guard test comes with the first provider credentials (D10).
+- Put back the `NewConfig` debug log of the whole config (`slog.Debug("api config", "cfg", cfg)`, removed in #16); `Secret` makes it safe. → **D11** (with a tint test and a secret-field guard test).
 - HTTP timeout is the same value for Read, Write, and Idle — consider splitting these. (`cmd/api.go`) → **D14**.
 
 ### Graceful Shutdown
