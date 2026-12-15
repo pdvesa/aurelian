@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+
+	"github.com/lmittmann/tint"
 )
 
 const rawSecret = "s3cr3t-value"
@@ -73,6 +75,7 @@ func TestSlogDoesNotLeak(t *testing.T) {
 	}{
 		{"text", func(b *bytes.Buffer) slog.Handler { return slog.NewTextHandler(b, nil) }},
 		{"json", func(b *bytes.Buffer) slog.Handler { return slog.NewJSONHandler(b, nil) }},
+		{"tint", func(b *bytes.Buffer) slog.Handler { return tint.NewHandler(b, &tint.Options{NoColor: true}) }},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -218,6 +221,8 @@ func TestGetEnvSecret(t *testing.T) {
 
 func TestNewConfigSecrets(t *testing.T) {
 	buf := captureDefaultLog(t)
+	t.Setenv("DB_USER", "u")
+	t.Setenv("DB_NAME", "n")
 	t.Setenv("DB_PASS", "dbpass-xyz1")
 	t.Setenv("GATEWAY_PASS", "gwpass-xyz2")
 	t.Setenv("GATEWAY_TOKEN", "gwtoken-xyz3")

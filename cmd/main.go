@@ -47,7 +47,7 @@ func main() {
 	defer stop()
 	context.AfterFunc(ctx, stop) // after the first signal, a second one exits immediately
 
-	api := api{config: cfg, database: db, logger: log, shutdownTimeout: shutdownTimeout}
+	api := api{config: cfg, database: db, logger: log}
 	if err = api.run(ctx, api.setup()); err != nil {
 		log.Error("server stopped", "error", err)
 		stop()

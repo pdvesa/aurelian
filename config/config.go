@@ -1,4 +1,5 @@
 // Package config loads and validates application configuration from environment variables.
+// Pretty barebones
 package config
 
 import (
@@ -21,9 +22,10 @@ type Config struct {
 }
 
 type HTTPConfig struct {
-	Address string
-	Port    int
-	Timeout time.Duration
+	Address         string
+	Port            int
+	Timeout         time.Duration
+	ShutdownTimeout time.Duration // must fit in stop_grace_period (docker-compose.yml)
 }
 
 type DBConfig struct {
@@ -54,16 +56,17 @@ type GatewayConfig struct {
 func NewConfig() (Config, error) {
 	cfg := Config{
 		HTTP: HTTPConfig{
-			Address: getEnv("HTTP_ADDRESS", "localhost"),
-			Port:    getEnvInt("HTTP_PORT", 8080),
-			Timeout: time.Duration(getEnvInt("HTTP_TIMEOUT", 30)) * time.Second,
+			Address:         getEnv("HTTP_ADDRESS", "localhost"),
+			Port:            getEnvInt("HTTP_PORT", 8080),
+			Timeout:         time.Duration(getEnvInt("HTTP_TIMEOUT", 30)) * time.Second,
+			ShutdownTimeout: time.Duration(getEnvInt("HTTP_SHUTDOWN_TIMEOUT", 15)) * time.Second,
 		},
 		DB: DBConfig{
 			Address:  getEnv("DB_HOST", "localhost"),
 			Port:     getEnvInt("DB_PORT", 5432),
-			User:     getEnv("DB_USER", "user"),
-			Password: getEnvSecret("DB_PASS", "pass"),
-			Name:     getEnv("DB_NAME", "db"),
+			User:     os.Getenv("DB_USER"),         // no defaults, fail here if wrong db
+			Password: Secret(os.Getenv("DB_PASS")), // no defaults, fail here if wrong db
+			Name:     os.Getenv("DB_NAME"),         // no defaults, fail here if wrong db
 		},
 		Gateway: GatewayConfig{
 			Address:   getEnv("GATEWAY_ADDRESS", "sms.real.gateway"),
@@ -78,6 +81,8 @@ func NewConfig() (Config, error) {
 		return Config{}, err
 	}
 
+	slog.Debug("api config", "cfg", cfg)
+
 	return cfg, nil
 }
 
@@ -91,6 +96,9 @@ func (cfg Config) validate() error {
 	}
 	if cfg.HTTP.Timeout < 0 {
 		return fmt.Errorf("invalid HTTP timeout")
+	}
+	if cfg.HTTP.ShutdownTimeout <= 0 {
+		return fmt.Errorf("invalid HTTP shutdown timeout")
 	}
 	if cfg.HTTP.Timeout > timeoutNotify {
 		slog.Warn("timeout set over 5 minutes", "timeout", cfg.HTTP.Timeout)
@@ -108,6 +116,9 @@ func (cfg Config) validate() error {
 	}
 	if cfg.DB.Password == "" {
 		return fmt.Errorf("empty db password")
+	}
+	if cfg.DB.Name == "" {
+		return fmt.Errorf("empty db name")
 	}
 
 	// gateway stuff
