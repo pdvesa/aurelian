@@ -123,7 +123,7 @@ Benefits: no `type` string for callers to know or get wrong, no switch in servic
   anything inside an unexported field, so `%v`, `%+v`, `%#v` and the slog text handler print the raw value. JSON logs leave it out. Affected:
   `api.config` (`cmd/api.go`) and the gateways' `cfg` (`internal/sms/gateway.go`). Nothing logs them today: **don't log or print these structs.**
   Possible fix: keep the text behind a pointer inside a `Secret` struct (tested, doesn't leak; a struct with a plain string still does).
-- Put back the `NewConfig` debug log of the whole config (`slog.Debug("api config", "cfg", cfg)`, removed in #16); `Secret` makes it safe. → **D11** (with a tint test and a secret-field guard test).
+- Put back the `NewConfig` debug log of the whole config (`slog.Debug("api config", "cfg", cfg)`, removed in #16); `Secret` makes it safe. → **D11**. **Done** in `fix/shutdown-timeout-config`; the secret-field guard test comes with the first provider credentials (D10).
 - HTTP timeout is the same value for Read, Write, and Idle — consider splitting these. (`cmd/api.go`) → **D14**.
 - **Reminder: request body limit** (owner, 2026-12-11; D06). Not done yet: Go has no limit and nginx's default is 1 MB. Add the 64 KiB `http.MaxBytesReader` middleware (413 `request body too large`) right after `feat/request-guards`. nginx can also get `client_max_body_size 64k;` as an outer limit in `chore/nginx-json-errors`.
 
