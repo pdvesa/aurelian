@@ -112,7 +112,7 @@ func TestName(t *testing.T) {
 
 func TestPhoneNumber(t *testing.T) {
 	const fi = "+358401234567"
-	max := "+" + strings.Repeat("1", 15)
+	max := "+" + strings.Repeat("1", 15) // E.164: at most 15 digits
 	tests := []struct {
 		in      string
 		want    string // expected result when wantErr is nil
@@ -137,24 +137,24 @@ func TestPhoneNumber(t *testing.T) {
 		{in: "\u200e+358\u00ad40 123\u200b4567", want: fi}, // LRM, soft hyphen, ZWSP
 		// valid: length boundary
 		{in: max, want: max},
-		// input cap: at most 128 bytes before normalization (no huge inputs)
-		{in: fi + strings.Repeat(" ", 128-len(fi)), want: fi},
-		{in: fi + strings.Repeat(" ", 129-len(fi)), wantErr: ErrNumberNotE164}, // would normalize to a valid number
+		// input cap: at most maxNumberInputBytes bytes before normalization (no huge inputs)
+		{in: fi + strings.Repeat(" ", maxNumberInputBytes-len(fi)), want: fi},
 
 		// not E.164
 		{in: "", wantErr: ErrNumberNotE164},
 		{in: "   ", wantErr: ErrNumberNotE164},
-		{in: "040 123 4567", wantErr: ErrNumberNotE164},                    // national format
-		{in: "+0123", wantErr: ErrNumberNotE164},                           // country code starts with 0
-		{in: max + "1", wantErr: ErrNumberNotE164},                         // 16 digits
-		{in: "+358 40 ABC", wantErr: ErrNumberNotE164},                     // letters
-		{in: "+44 (0)20 7946 0958", wantErr: ErrNumberNotE164},             // parentheses are always rejected
-		{in: "+1 (555) 123-4567", wantErr: ErrNumberNotE164},               // parentheses are always rejected
-		{in: "+00358401234567", wantErr: ErrNumberNotE164},                 // + and 00 together
-		{in: "+", wantErr: ErrNumberNotE164},                               // no digits
-		{in: "00", wantErr: ErrNumberNotE164},                              // prefix only
-		{in: "+\uff13\uff15\uff18\uff14\uff10", wantErr: ErrNumberNotE164}, // fullwidth digits
-		{in: "+358/40 123 4567", wantErr: ErrNumberNotE164},                // slash is not formatting
+		{in: "040 123 4567", wantErr: ErrNumberNotE164},                                          // national format
+		{in: "+0123", wantErr: ErrNumberNotE164},                                                 // country code starts with 0
+		{in: "+" + strings.Repeat("1", 16), wantErr: ErrNumberNotE164},                           // E.164: at most 15 digits
+		{in: "+358 40 ABC", wantErr: ErrNumberNotE164},                                           // letters
+		{in: "+44 (0)20 7946 0958", wantErr: ErrNumberNotE164},                                   // parentheses are always rejected
+		{in: "+1 (555) 123-4567", wantErr: ErrNumberNotE164},                                     // parentheses are always rejected
+		{in: "+00358401234567", wantErr: ErrNumberNotE164},                                       // + and 00 together
+		{in: "+", wantErr: ErrNumberNotE164},                                                     // no digits
+		{in: "00", wantErr: ErrNumberNotE164},                                                    // prefix only
+		{in: "+\uff13\uff15\uff18\uff14\uff10", wantErr: ErrNumberNotE164},                       // fullwidth digits
+		{in: "+358/40 123 4567", wantErr: ErrNumberNotE164},                                      // slash is not formatting
+		{in: fi + strings.Repeat(" ", maxNumberInputBytes+1-len(fi)), wantErr: ErrNumberNotE164}, // over max input
 	}
 	for _, tc := range tests {
 		t.Run(fmt.Sprintf("%+q", tc.in), func(t *testing.T) {
@@ -187,8 +187,8 @@ func FuzzPhoneNumber(f *testing.F) {
 		"+358\u201040\u2011123\u20134567", "+358\u201440\u2015123\u22124567",
 		"+358\u00a040\u2009123\u202f4567", "+358\t40\n123\v4567", "+358\u008540 123 4567",
 		"\u202a+358 40 123 4567\u202c", "\u200e+358\u00ad40 123\u200b4567",
-		"+" + strings.Repeat("1", 15), "+" + strings.Repeat("1", 16),
-		fi + strings.Repeat(" ", 128-len(fi)), fi + strings.Repeat(" ", 129-len(fi)),
+		"+" + strings.Repeat("1", 15), "+" + strings.Repeat("1", 16), // E.164: at most 15 digits
+		fi + strings.Repeat(" ", maxNumberInputBytes-len(fi)), fi + strings.Repeat(" ", maxNumberInputBytes+1-len(fi)),
 		"", "   ", "040 123 4567", "+0123", "+358 40 ABC", "+44 (0)20 7946 0958",
 		"+00358401234567", "+", "00", "+\uff13\uff15\uff18\uff14\uff10", "+358/40 123 4567",
 	}
@@ -197,8 +197,8 @@ func FuzzPhoneNumber(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, in string) {
 		got, err := PhoneNumber(in)
-		if len(in) > 128 && !errors.Is(err, ErrNumberNotE164) {
-			t.Fatalf("input over 128 bytes accepted: len=%d err=%v", len(in), err)
+		if len(in) > maxNumberInputBytes && !errors.Is(err, ErrNumberNotE164) {
+			t.Fatalf("input over maxNumberInputBytes accepted: len=%d err=%v", len(in), err)
 		}
 		if err != nil {
 			// Not checked: that a rejected input really wasn't a valid number (a false
@@ -209,8 +209,8 @@ func FuzzPhoneNumber(f *testing.F) {
 			}
 			return
 		}
-		if !e164Re.MatchString(got) {
-			t.Fatalf("%+q -> %q is not E.164", in, got)
+		if !e164Re.MatchString(got) || len(got) > MaxNumberLength {
+			t.Fatalf("%+q -> %q is not E.164 (shape, or longer than MaxNumberLength=%d)", in, got, MaxNumberLength)
 		}
 		again, err := PhoneNumber(got)
 		if err != nil || again != got {

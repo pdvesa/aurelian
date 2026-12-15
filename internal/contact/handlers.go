@@ -2,17 +2,13 @@
 package contact
 
 import (
+	"aurelian/internal/httpjson"
 	"aurelian/internal/logging"
 	"encoding/json"
 	"errors"
 	"net/http"
 
 	"github.com/google/uuid"
-)
-
-const (
-	MaxPhonenumberLength = 30  // from migrations
-	MaxUsernameLength    = 255 // from migrations
 )
 
 type handler struct {
@@ -34,31 +30,21 @@ func NewHandler(s service, l logging.Logger) *handler {
 // CreateContact godoc
 //
 //	@Summary		Create a contact
-//	@Description	Creates a new contact with a name and phone number. Returns the new contact's UUID.
+//	@Description	Creates a new contact with a name and phone number. Returns the new contact's UUID. The number must be in international notation (+ or 00): invisible formatting, whitespace, dashes and dots are removed and a leading 00 becomes +; parentheses and national format are rejected. Names are trimmed and may contain only printable ASCII, Latin-script letters and the apostrophe U+2019.
 //	@Tags			contacts
 //	@Accept			json
 //	@Produce		json
 //	@Param			request	body		CreateContactRequest	true	"Contact details"
 //	@Success		201		{string}	string					"Contact UUID"
-//	@Failure		400		{object}	ErrorResponse			"Invalid request body or missing/oversized fields"
+//	@Failure		400		{object}	ErrorResponse			"Invalid JSON (unknown fields or trailing data rejected), or an invalid name or number"
 //	@Failure		500		{object}	ErrorResponse			"Internal server error"
 //	@Router			/contacts [post]
 func (h *handler) CreateContact(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
-	var req CreateContactRequest
-	err := json.NewDecoder(r.Body).Decode(&req)
+	req, err := httpjson.Decode[CreateContactRequest](r)
 	if err != nil {
 		h.handleError(w, errors.Join(ErrInvalidJSON, err))
-		return
-	}
-
-	// very basic input check, expand and move (or use lib)
-	if req.Name == "" ||
-		req.Number == "" ||
-		len(req.Name) > MaxUsernameLength ||
-		len(req.Number) > MaxPhonenumberLength {
-		h.handleError(w, ErrInvalidRequest)
 		return
 	}
 
@@ -170,14 +156,14 @@ func (h *handler) DeleteContact(w http.ResponseWriter, r *http.Request) {
 // UpdateContact godoc
 //
 //	@Summary		Update a contact
-//	@Description	Full replacement of name and phone number for the given contact UUID.
+//	@Description	Full replacement of name and phone number for the given contact UUID. The number must be in international notation (+ or 00): invisible formatting, whitespace, dashes and dots are removed and a leading 00 becomes +; parentheses and national format are rejected. Names are trimmed and may contain only printable ASCII, Latin-script letters and the apostrophe U+2019.
 //	@Tags			contacts
 //	@Accept			json
 //	@Produce		json
 //	@Param			id		path		string				true	"Contact UUID"
 //	@Param			request	body		UpdateContactRequest	true	"Updated contact fields"
 //	@Success		200		{object}	Contact				"Updated contact"
-//	@Failure		400		{object}	ErrorResponse		"Invalid UUID, body, or field values"
+//	@Failure		400		{object}	ErrorResponse		"Invalid UUID, invalid JSON (unknown fields or trailing data rejected), or an invalid name or number"
 //	@Failure		404		{object}	ErrorResponse		"Contact not found"
 //	@Failure		500		{object}	ErrorResponse		"Internal server error"
 //	@Router			/contacts/{id} [put]
@@ -190,19 +176,9 @@ func (h *handler) UpdateContact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req UpdateContactRequest
-	err = json.NewDecoder(r.Body).Decode(&req)
+	req, err := httpjson.Decode[UpdateContactRequest](r)
 	if err != nil {
 		h.handleError(w, errors.Join(ErrInvalidJSON, err))
-		return
-	}
-
-	// full update; partial updates (PATCH) not yet supported
-	if req.Name == "" ||
-		req.Number == "" ||
-		len(req.Name) > MaxUsernameLength ||
-		len(req.Number) > MaxPhonenumberLength {
-		h.handleError(w, ErrInvalidRequest)
 		return
 	}
 

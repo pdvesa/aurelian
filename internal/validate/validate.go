@@ -13,8 +13,18 @@ import (
 	"unicode/utf8"
 )
 
-// MaxNameLength is the longest allowed name in characters (VARCHAR(255) in the migrations).
-const MaxNameLength = 255
+const (
+	// MaxNameLength is the longest allowed name in characters (VARCHAR(255) in the migrations).
+	MaxNameLength = 255
+	// MaxNumberDigits is the most digits an E.164 number has, country code included.
+	MaxNumberDigits = 15
+	// MaxNumberLength is the longest normalized number: "+" and MaxNumberDigits
+	// digits. It fits contacts.number VARCHAR(30) (migration 003).
+	MaxNumberLength = 1 + MaxNumberDigits
+	// maxNumberInputBytes caps the raw input before normalization, so huge inputs
+	// aren't copied around. A real formatted number is far shorter.
+	maxNumberInputBytes = 128
+)
 
 var (
 	ErrNameEmpty     = errors.New("name: empty")
@@ -28,9 +38,9 @@ var (
 	// any Latin-script character. Digits and punctuation are in the ASCII range
 	// because they aren't Latin script.
 	nameRe = regexp.MustCompile(`^[\x20-\x7E\x{2019}\p{Latin}]+$`)
-	// e164Re is E.164: "+", then 2-15 digits, the first one 1-9. That is at most
-	// 16 characters, which fits contacts.number VARCHAR(30) (migration 003).
-	e164Re = regexp.MustCompile(`^\+[1-9][0-9]{1,14}$`)
+	// e164Re is the shape of a normalized number: "+", then at least two digits,
+	// the first one 1-9. The length limit is checked against MaxNumberLength.
+	e164Re = regexp.MustCompile(`^\+[1-9][0-9]+$`)
 )
 
 // Name trims s, then checks it (D05): not empty, at most MaxNameLength characters,
@@ -53,14 +63,14 @@ func Name(s string) (string, error) {
 // and the result must be E.164. Parentheses and national format are rejected.
 // extra notes: some languages might break, same with some non european country prefixes
 func PhoneNumber(s string) (string, error) {
-	if len(s) > 128 {
+	if len(s) > maxNumberInputBytes {
 		return "", ErrNumberNotE164
 	}
 	s = strings.Map(dropFormatting, s)
 	if strings.HasPrefix(s, "00") {
 		s = "+" + s[2:]
 	}
-	if !e164Re.MatchString(s) {
+	if !e164Re.MatchString(s) || len(s) > MaxNumberLength {
 		return "", ErrNumberNotE164
 	}
 	return s, nil

@@ -6,6 +6,7 @@ import (
 	"aurelian/internal/contact"
 	"aurelian/internal/logging"
 	"aurelian/internal/testutil"
+	"aurelian/internal/validate"
 	"context"
 	"encoding/json"
 	"flag"
@@ -22,11 +23,8 @@ import (
 
 /*
 	random notes:
-	- phone numbers are basically not verified at all
-	- make func to do some phonenumber sanitychecks and unit_test it
-	- error json not tested
+	- input validation (D05) is unit tested in internal/validate and internal/httpjson; this file checks it over HTTP
 	- likely should have used some testing library :)
-	- add test for half updates
 */
 
 var (
@@ -83,6 +81,8 @@ func truncateGroups(t *testing.T) {
 	testutil.Truncate(t, testPool, "contact_groups")
 }
 
+const defaultSenderID = "11111111-1111-1111-1111-111111111111"
+
 /*
 THESE COULD BE JUST CALLING ENDPOINTS, MAYBE INTEGRATIONS COULD BE MOVED TO STAY AT CMD LEVEL
 and leave the currently non existing unit tests reside in package level
@@ -101,8 +101,6 @@ func mustCreateContact(t *testing.T, name, number string) uuid.UUID {
 
 	return id
 }
-
-const defaultSenderID = "11111111-1111-1111-1111-111111111111"
 
 func mustCreateGroup(t *testing.T, name string) uuid.UUID {
 	t.Helper()
@@ -168,11 +166,11 @@ func assertErrorBody(t *testing.T, response *http.Response, status int, message 
 	}
 }
 
-func countRows(t *testing.T, query string, arg uuid.UUID) int {
+func countRows(t *testing.T, query string, args ...any) int {
 	t.Helper()
 
 	var n int
-	err := testPool.QueryRow(context.Background(), query, arg).Scan(&n)
+	err := testPool.QueryRow(context.Background(), query, args...).Scan(&n)
 	if err != nil {
 		t.Fatalf("countRows: %v", err)
 	}
@@ -196,6 +194,33 @@ func sendJSON(t *testing.T, method, url, body string) *http.Response {
 	}
 
 	return response
+}
+
+// storedContact returns the name and number stored for a contact.
+func storedContact(t *testing.T, id uuid.UUID) (string, string) {
+	t.Helper()
+
+	var name, number string
+	err := testPool.QueryRow(context.Background(),
+		`SELECT name, number FROM contacts WHERE id = $1`, id).Scan(&name, &number)
+	if err != nil {
+		t.Fatalf("select contact: %v", err)
+	}
+
+	return name, number
+}
+
+// createdID decodes the id from a create response body.
+func createdID(t *testing.T, response *http.Response) uuid.UUID {
+	t.Helper()
+
+	var id uuid.UUID
+	err := json.NewDecoder(response.Body).Decode(&id)
+	if err != nil {
+		t.Fatalf("decode id: %v", err)
+	}
+
+	return id
 }
 
 /* HELPERS END */
@@ -225,84 +250,6 @@ func TestCreateContact(t *testing.T) {
 		if id == uuid.Nil {
 			t.Error("non-nil UUID expected")
 		}
-	})
-
-	t.Run("empty name returns 400", func(t *testing.T) {
-		body := `{"name":"","number":"+123456789"}`
-		response, err := http.Post(testServer.URL+"/contacts", "application/json", strings.NewReader(body))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer response.Body.Close()
-
-		assertErrorBody(t, response, http.StatusBadRequest, contact.ErrInvalidRequest.Error())
-	})
-
-	t.Run("empty number returns 400", func(t *testing.T) {
-		body := `{"name":"Keisari","number":""}`
-		response, err := http.Post(testServer.URL+"/contacts", "application/json", strings.NewReader(body))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer response.Body.Close()
-
-		assertErrorBody(t, response, http.StatusBadRequest, contact.ErrInvalidRequest.Error())
-	})
-
-	t.Run("name exceeds max length returns 400", func(t *testing.T) {
-		name := strings.Repeat("a", contact.MaxUsernameLength+1)
-		body := fmt.Sprintf(`{"name":"%s","number":"+123456789"}`, name)
-		response, err := http.Post(testServer.URL+"/contacts", "application/json", strings.NewReader(body))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer response.Body.Close()
-
-		assertErrorBody(t, response, http.StatusBadRequest, contact.ErrInvalidRequest.Error())
-	})
-
-	t.Run("number exceeds max length returns 400", func(t *testing.T) {
-		number := strings.Repeat("1", contact.MaxPhonenumberLength+1)
-		body := fmt.Sprintf(`{"name":"Keisari","number":"%s"}`, number)
-		response, err := http.Post(testServer.URL+"/contacts", "application/json", strings.NewReader(body))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer response.Body.Close()
-
-		assertErrorBody(t, response, http.StatusBadRequest, contact.ErrInvalidRequest.Error())
-	})
-
-	t.Run("missing name returns 400", func(t *testing.T) {
-		body := `{"number":"+123456789"}`
-		response, err := http.Post(testServer.URL+"/contacts", "application/json", strings.NewReader(body))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer response.Body.Close()
-
-		assertErrorBody(t, response, http.StatusBadRequest, contact.ErrInvalidRequest.Error())
-	})
-
-	t.Run("missing number returns 400", func(t *testing.T) {
-		body := `{"name":"Keisari"}`
-		response, err := http.Post(testServer.URL+"/contacts", "application/json", strings.NewReader(body))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer response.Body.Close()
-
-		assertErrorBody(t, response, http.StatusBadRequest, contact.ErrInvalidRequest.Error())
-	})
-
-	t.Run("malformed JSON returns 400", func(t *testing.T) {
-		response, err := http.Post(testServer.URL+"/contacts", "application/json", strings.NewReader(`{not json}`))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer response.Body.Close()
-
-		assertErrorBody(t, response, http.StatusBadRequest, contact.ErrInvalidJSON.Error())
 	})
 }
 
@@ -558,106 +505,6 @@ func TestUpdateContact(t *testing.T) {
 		assertErrorBody(t, response, http.StatusNotFound, contact.ErrContactNotFound.Error())
 	})
 
-	t.Run("empty name returns 400", func(t *testing.T) {
-		truncate(t)
-
-		id := mustCreateContact(t, "Keisari", "+123456789")
-		body := `{"name":"","number":"+9999"}`
-
-		request, err := http.NewRequest(http.MethodPut, fmt.Sprintf("%s/contacts/%s", testServer.URL, id), strings.NewReader(body))
-		if err != nil {
-			t.Fatal(err)
-		}
-		request.Header.Set("Content-Type", "application/json")
-
-		response, err := http.DefaultClient.Do(request)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		assertErrorBody(t, response, http.StatusBadRequest, contact.ErrInvalidRequest.Error())
-
-		response.Body.Close()
-
-		response, err = http.Get(fmt.Sprintf("%s/contacts/%s", testServer.URL, id))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer response.Body.Close()
-
-		assertStatus(t, response, http.StatusOK)
-		assertJSONContentType(t, response)
-
-		// check if half overwrites
-		var c contact.Contact
-		err = json.NewDecoder(response.Body).Decode(&c)
-		if err != nil {
-			t.Fatalf("decode: %v", err)
-		}
-
-		if c.ID != id {
-			t.Errorf("id: got %v, want %v", c.ID, id)
-		}
-
-		if c.Name != "Keisari" {
-			t.Errorf("name: got %q, want %q", c.Name, "Keisari")
-		}
-
-		if c.Number != "+123456789" {
-			t.Errorf("number: got %q, want %q", c.Number, "+123456789")
-		}
-	})
-
-	t.Run("empty number returns 400", func(t *testing.T) {
-		truncate(t)
-
-		id := mustCreateContact(t, "Keisari", "+123456789")
-		body := `{"name":"Apina","number":""}`
-
-		request, err := http.NewRequest(http.MethodPut, fmt.Sprintf("%s/contacts/%s", testServer.URL, id), strings.NewReader(body))
-		if err != nil {
-			t.Fatal(err)
-		}
-		request.Header.Set("Content-Type", "application/json")
-
-		response, err := http.DefaultClient.Do(request)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		assertErrorBody(t, response, http.StatusBadRequest, contact.ErrInvalidRequest.Error())
-
-		response.Body.Close()
-
-		response, err = http.Get(fmt.Sprintf("%s/contacts/%s", testServer.URL, id))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer response.Body.Close()
-
-		assertStatus(t, response, http.StatusOK)
-		assertJSONContentType(t, response)
-
-		// check if half overwrites
-		var c contact.Contact
-		err = json.NewDecoder(response.Body).Decode(&c)
-		if err != nil {
-			t.Fatalf("decode: %v", err)
-		}
-
-		if c.ID != id {
-			t.Errorf("id: got %v, want %v", c.ID, id)
-		}
-
-		if c.Name != "Keisari" {
-			t.Errorf("name: got %q, want %q", c.Name, "Keisari")
-		}
-
-		if c.Number != "+123456789" {
-			t.Errorf("number: got %q, want %q", c.Number, "+123456789")
-		}
-	})
-
 	t.Run("invalid UUID returns 400", func(t *testing.T) {
 		truncate(t)
 
@@ -676,26 +523,6 @@ func TestUpdateContact(t *testing.T) {
 		defer response.Body.Close()
 
 		assertErrorBody(t, response, http.StatusBadRequest, contact.ErrInvalidContactID.Error())
-	})
-
-	t.Run("malformed JSON returns 400", func(t *testing.T) {
-		truncate(t)
-
-		id := mustCreateContact(t, "Keisari", "+123456789")
-
-		request, err := http.NewRequest(http.MethodPut, fmt.Sprintf("%s/contacts/%s", testServer.URL, id), strings.NewReader(`{not json}`))
-		if err != nil {
-			t.Fatal(err)
-		}
-		request.Header.Set("Content-Type", "application/json")
-
-		response, err := http.DefaultClient.Do(request)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer response.Body.Close()
-
-		assertErrorBody(t, response, http.StatusBadRequest, contact.ErrInvalidJSON.Error())
 	})
 }
 
@@ -801,121 +628,6 @@ func TestListGroupsForContact(t *testing.T) {
 	})
 }
 
-func TestContactTrimmingAndBoundaries(t *testing.T) {
-	truncate(t)
-
-	t.Run("create trims whitespace from name and number", func(t *testing.T) {
-		response := sendJSON(t, http.MethodPost, testServer.URL+"/contacts", `{"name":"  Alice  ","number":" +358401234567 "}`)
-		defer response.Body.Close()
-
-		assertStatus(t, response, http.StatusCreated)
-		assertJSONContentType(t, response)
-
-		var id uuid.UUID
-		err := json.NewDecoder(response.Body).Decode(&id)
-		if err != nil {
-			t.Fatalf("decode id: %v", err)
-		}
-
-		got, err := http.Get(fmt.Sprintf("%s/contacts/%s", testServer.URL, id))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer got.Body.Close()
-
-		assertStatus(t, got, http.StatusOK)
-		assertJSONContentType(t, got)
-
-		var c contact.Contact
-		err = json.NewDecoder(got.Body).Decode(&c)
-		if err != nil {
-			t.Fatalf("decode: %v", err)
-		}
-		if c.Name != "Alice" {
-			t.Errorf("name: got %q, want %q", c.Name, "Alice")
-		}
-		if c.Number != "+358401234567" {
-			t.Errorf("number: got %q, want %q", c.Number, "+358401234567")
-		}
-	})
-
-	t.Run("update trims whitespace from name and number", func(t *testing.T) {
-		id := mustCreateContact(t, "Keisari", "+123456789")
-
-		response := sendJSON(t, http.MethodPut, fmt.Sprintf("%s/contacts/%s", testServer.URL, id), `{"name":"  Bob  ","number":" +358409999 "}`)
-		defer response.Body.Close()
-
-		assertStatus(t, response, http.StatusOK)
-		assertJSONContentType(t, response)
-
-		var c contact.Contact
-		err := json.NewDecoder(response.Body).Decode(&c)
-		if err != nil {
-			t.Fatalf("decode: %v", err)
-		}
-		if c.Name != "Bob" || c.Number != "+358409999" {
-			t.Errorf("returned: got %q/%q, want Bob/+358409999", c.Name, c.Number)
-		}
-
-		got, err := http.Get(fmt.Sprintf("%s/contacts/%s", testServer.URL, id))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer got.Body.Close()
-
-		var stored contact.Contact
-		err = json.NewDecoder(got.Body).Decode(&stored)
-		if err != nil {
-			t.Fatalf("decode: %v", err)
-		}
-		if stored.Name != "Bob" || stored.Number != "+358409999" {
-			t.Errorf("stored: got %q/%q, want Bob/+358409999", stored.Name, stored.Number)
-		}
-	})
-
-	t.Run("name and number at exactly max length return 201", func(t *testing.T) {
-		name := strings.Repeat("a", contact.MaxUsernameLength)
-		number := strings.Repeat("1", contact.MaxPhonenumberLength)
-		body := fmt.Sprintf(`{"name":%q,"number":%q}`, name, number)
-
-		response := sendJSON(t, http.MethodPost, testServer.URL+"/contacts", body)
-		defer response.Body.Close()
-
-		assertStatus(t, response, http.StatusCreated)
-		assertJSONContentType(t, response)
-	})
-
-	whitespaceCases := []struct {
-		name string
-		body string
-	}{
-		{"whitespace-only name", `{"name":"   ","number":"+123456789"}`},
-		{"whitespace-only number", `{"name":"Keisari","number":"   "}`},
-	}
-
-	for _, tc := range whitespaceCases {
-		t.Run("create with "+tc.name+" returns 400", func(t *testing.T) {
-			t.Skip("BUG: whitespace-only name/number passes validation and is stored empty")
-
-			response := sendJSON(t, http.MethodPost, testServer.URL+"/contacts", tc.body)
-			defer response.Body.Close()
-
-			assertErrorBody(t, response, http.StatusBadRequest, contact.ErrInvalidRequest.Error())
-		})
-
-		t.Run("update with "+tc.name+" returns 400", func(t *testing.T) {
-			t.Skip("BUG: whitespace-only name/number passes validation and is stored empty")
-
-			id := mustCreateContact(t, "Keisari", "+123456789")
-
-			response := sendJSON(t, http.MethodPut, fmt.Sprintf("%s/contacts/%s", testServer.URL, id), tc.body)
-			defer response.Body.Close()
-
-			assertErrorBody(t, response, http.StatusBadRequest, contact.ErrInvalidRequest.Error())
-		})
-	}
-}
-
 func TestDeleteContactCascadesMembership(t *testing.T) {
 	truncate(t)
 	truncateGroups(t)
@@ -936,6 +648,162 @@ func TestDeleteContactCascadesMembership(t *testing.T) {
 	if n := countRows(t, `SELECT count(*) FROM contact_groups WHERE id = $1`, groupID); n != 1 {
 		t.Errorf("group rows after contact delete: got %d, want 1", n)
 	}
+}
+
+// TestContactInput checks that the HTTP layer and the DB are wired to the shared
+// input rules. The rules themselves are unit-tested in internal/validate and
+// service_test.go; each case here is one path through handler, service and SQL.
+// Same in groups, can't be bothered to copy this to get merge conflict
+func TestContactInput(t *testing.T) {
+	truncate(t)
+
+	t.Run("create with an unknown field returns 400 and stores nothing", func(t *testing.T) {
+		truncate(t)
+		body := fmt.Sprintf(`{"name":"a","number":"+1234","id":%q}`, uuid.New())
+
+		response := sendJSON(t, http.MethodPost, testServer.URL+"/contacts", body)
+		defer response.Body.Close()
+
+		assertErrorBody(t, response, http.StatusBadRequest, contact.ErrInvalidJSON.Error())
+		if n := countRows(t, `SELECT count(*) FROM contacts`); n != 0 {
+			t.Errorf("contacts stored: got %d, want 0", n)
+		}
+	})
+
+	t.Run("update with trailing data returns 400 and leaves the contact unchanged", func(t *testing.T) {
+		truncate(t)
+		id := mustCreateContact(t, "Keisari", "+123456789")
+
+		response := sendJSON(t, http.MethodPut, fmt.Sprintf("%s/contacts/%s", testServer.URL, id),
+			`{"name":"b","number":"+1234"}{}`)
+		defer response.Body.Close()
+
+		assertErrorBody(t, response, http.StatusBadRequest, contact.ErrInvalidJSON.Error())
+
+		name, number := storedContact(t, id)
+		if name != "Keisari" || number != "+123456789" {
+			t.Errorf("contact changed: got %q %q", name, number)
+		}
+	})
+
+	t.Run("create with a whitespace-only name returns 400 and stores nothing", func(t *testing.T) {
+		truncate(t)
+
+		response := sendJSON(t, http.MethodPost, testServer.URL+"/contacts", `{"name":"   ","number":"+123456789"}`)
+		defer response.Body.Close()
+
+		assertErrorBody(t, response, http.StatusBadRequest, contact.ErrInvalidRequest.Error())
+		if n := countRows(t, `SELECT count(*) FROM contacts`); n != 0 {
+			t.Errorf("contacts stored: got %d, want 0", n)
+		}
+	})
+
+	t.Run("update with a whitespace-only name returns 400 and leaves the contact unchanged", func(t *testing.T) {
+		truncate(t)
+		id := mustCreateContact(t, "Keisari", "+123456789")
+
+		response := sendJSON(t, http.MethodPut, fmt.Sprintf("%s/contacts/%s", testServer.URL, id),
+			`{"name":"   ","number":"+9999"}`)
+		defer response.Body.Close()
+
+		assertErrorBody(t, response, http.StatusBadRequest, contact.ErrInvalidRequest.Error())
+
+		name, number := storedContact(t, id)
+		if name != "Keisari" || number != "+123456789" {
+			t.Errorf("contact changed: got %q %q", name, number)
+		}
+	})
+
+	t.Run("create with a illegal number returns 400 and stores nothing", func(t *testing.T) {
+		truncate(t)
+
+		response := sendJSON(t, http.MethodPost, testServer.URL+"/contacts", `{"name":"   ","number":"+123456789123456789"}`)
+		defer response.Body.Close()
+
+		assertErrorBody(t, response, http.StatusBadRequest, contact.ErrInvalidRequest.Error())
+		if n := countRows(t, `SELECT count(*) FROM contacts`); n != 0 {
+			t.Errorf("contacts stored: got %d, want 0", n)
+		}
+	})
+
+	t.Run("update with a illegal number returns 400 and leaves the contact unchanged", func(t *testing.T) {
+		truncate(t)
+		id := mustCreateContact(t, "Keisari", "+123456789")
+
+		response := sendJSON(t, http.MethodPut, fmt.Sprintf("%s/contacts/%s", testServer.URL, id),
+			`{"name":"K","number":"+9"}`)
+		defer response.Body.Close()
+
+		assertErrorBody(t, response, http.StatusBadRequest, contact.ErrInvalidRequest.Error())
+
+		name, number := storedContact(t, id)
+		if name != "Keisari" || number != "+123456789" {
+			t.Errorf("contact changed: got %q %q", name, number)
+		}
+	})
+
+	t.Run("create stores the trimmed name and the E.164 number", func(t *testing.T) {
+		truncate(t)
+
+		response := sendJSON(t, http.MethodPost, testServer.URL+"/contacts",
+			`{"name":"  Alice  ","number":" +358 40\u2013123 4567 "}`)
+		defer response.Body.Close()
+
+		assertStatus(t, response, http.StatusCreated)
+		assertJSONContentType(t, response)
+
+		name, number := storedContact(t, createdID(t, response))
+		if name != "Alice" || number != "+358401234567" {
+			t.Errorf("stored: got %q %q, want Alice +358401234567", name, number)
+		}
+	})
+
+	t.Run("update stores the trimmed name and the E.164 number", func(t *testing.T) {
+		truncate(t)
+		id := mustCreateContact(t, "Keisari", "+123456789")
+
+		response := sendJSON(t, http.MethodPut, fmt.Sprintf("%s/contacts/%s", testServer.URL, id),
+			`{"name":"  Bob  ","number":" +358 40\u2013999 9999 "}`)
+		defer response.Body.Close()
+
+		assertStatus(t, response, http.StatusOK)
+		assertJSONContentType(t, response)
+
+		var c contact.Contact
+		err := json.NewDecoder(response.Body).Decode(&c)
+		if err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if c.Name != "Bob" || c.Number != "+358409999999" {
+			t.Errorf("returned: got %q %q, want Bob +358409999999", c.Name, c.Number)
+		}
+
+		name, number := storedContact(t, id)
+		if name != "Bob" || number != "+358409999999" {
+			t.Errorf("stored: got %q %q, want Bob +358409999999", name, number)
+		}
+	})
+
+	t.Run("max-length name and number fit the DB columns intact", func(t *testing.T) {
+		truncate(t)
+		wantName := strings.Repeat("\u00e4", validate.MaxNameLength)
+		wantNumber := "+" + strings.Repeat("1", validate.MaxNumberDigits)
+
+		response := sendJSON(t, http.MethodPost, testServer.URL+"/contacts",
+			fmt.Sprintf(`{"name":%q,"number":%q}`, wantName, wantNumber))
+		defer response.Body.Close()
+
+		assertStatus(t, response, http.StatusCreated)
+		assertJSONContentType(t, response)
+
+		name, number := storedContact(t, createdID(t, response))
+		if name != wantName {
+			t.Errorf("stored name: got %d runes, want %d", len([]rune(name)), validate.MaxNameLength)
+		}
+		if number != wantNumber {
+			t.Errorf("stored number: got %q, want %q", number, wantNumber)
+		}
+	})
 }
 
 /* TESTS END */

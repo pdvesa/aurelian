@@ -2,10 +2,10 @@ package contact
 
 import (
 	"aurelian/internal/logging"
+	"aurelian/internal/validate"
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/google/uuid"
 )
@@ -36,6 +36,38 @@ type UpdateContactRequest struct {
 	Number string `json:"number"`
 }
 
+// validate normalizes the request in place, then checks it (D05).
+func (r *CreateContactRequest) validate() error {
+	name, err := validate.Name(r.Name)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidRequest, err)
+	}
+
+	number, err := validate.PhoneNumber(r.Number)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidRequest, err)
+	}
+
+	r.Name, r.Number = name, number
+	return nil
+}
+
+// validate normalizes the request in place, then checks it (D05).
+func (r *UpdateContactRequest) validate() error {
+	name, err := validate.Name(r.Name)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidRequest, err)
+	}
+
+	number, err := validate.PhoneNumber(r.Number)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidRequest, err)
+	}
+
+	r.Name, r.Number = name, number
+	return nil
+}
+
 func NewService(r repository, l logging.Logger) service {
 	if r == nil || l == nil {
 		panic("no nils please")
@@ -47,13 +79,12 @@ func NewService(r repository, l logging.Logger) service {
 }
 
 func (s *svc) createContact(ctx context.Context, req CreateContactRequest) (Contact, error) {
-	s.log.Debug("create contact request", "req", req)
+	err := req.validate()
+	if err != nil {
+		return Contact{}, err
+	}
 
-	// other input checks like mojis etc?
-	// could blacklist names but EH
-	// phone number has basically no checks as of now
-	req.Name = strings.TrimSpace(req.Name)
-	req.Number = strings.TrimSpace(req.Number)
+	s.log.Debug("create contact request", "req", req)
 
 	contact, err := s.repo.createContact(ctx, req)
 	if err != nil {
@@ -127,10 +158,12 @@ func (s *svc) deleteContact(ctx context.Context, id uuid.UUID) error {
 }
 
 func (s *svc) updateContact(ctx context.Context, id uuid.UUID, req UpdateContactRequest) (Contact, error) {
-	s.log.Debug("update contact request", "req", req)
+	err := req.validate()
+	if err != nil {
+		return Contact{}, err
+	}
 
-	req.Name = strings.TrimSpace(req.Name)
-	req.Number = strings.TrimSpace(req.Number)
+	s.log.Debug("update contact request", "req", req)
 
 	contact, err := s.repo.updateContact(ctx, id, req)
 	if err != nil {
