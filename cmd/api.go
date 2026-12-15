@@ -8,7 +8,6 @@ import (
 	"aurelian/internal/middleware"
 	"aurelian/internal/sms"
 	"context"
-	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -19,16 +18,18 @@ import (
 )
 
 const (
-	readHeaderTimeout      = 5 * time.Second
-	idleTimeout            = 120 * time.Second
-	maxHeaderBytes         = 16 << 10
-	defaultShutdownTimeout = 15 * time.Second
+	readHeaderTimeout = 5 * time.Second
+	idleTimeout       = 120 * time.Second
+	maxHeaderBytes    = 16 << 10
+	shutdownTimeout   = 15 * time.Second
 )
 
 type api struct {
 	config   config.Config
 	database *pgxpool.Pool
 	logger   logging.Logger
+
+	shutdownTimeout time.Duration
 }
 
 func (a *api) setup() http.Handler {
@@ -97,62 +98,30 @@ func (a *api) newServer(h http.Handler) *http.Server {
 	}
 }
 
-// serve runs srv on ln until ctx is done, then shuts it down gracefully.
-// It returns nil after a clean shutdown, a wrapped error if in-flight requests
-// did not finish within shutdownTimeout or if Serve failed on its own (both
-// errors are joined if both happened). After a shutdown timeout the remaining
-// connections are closed forcibly. http.ErrServerClosed is never returned.
-func serve(ctx context.Context, srv *http.Server, ln net.Listener, log logging.Logger, shutdownTimeout time.Duration) error {
-	errCh := make(chan error, 1)
-	go func() {
-		errCh <- srv.Serve(ln)
-	}()
-
-	select {
-	case err := <-errCh:
-		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			return fmt.Errorf("serve: %w", err)
-		}
-		return nil
-	case <-ctx.Done():
-	}
-
-	log.Info("shutting down")
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-	defer cancel()
-
-	shutdownErr := srv.Shutdown(shutdownCtx)
-	if shutdownErr != nil {
-		// Shutdown doesn't cancel in-flight requests; Close drops their connections,
-		// which cancels r.Context() so pgx releases its connections and db.Close() returns.
-		if closeErr := srv.Close(); closeErr != nil {
-			log.Warn("force close failed", "error", closeErr)
-		}
-	}
-	serveErr := <-errCh // Serve returns as soon as Shutdown or Close is called
-	if serveErr != nil && errors.Is(serveErr, http.ErrServerClosed) {
-		serveErr = nil
-	}
-
-	switch {
-	case serveErr != nil && shutdownErr != nil:
-		return errors.Join(fmt.Errorf("serve: %w", serveErr), fmt.Errorf("server shutdown: %w", shutdownErr))
-	case serveErr != nil:
-		return fmt.Errorf("serve: %w", serveErr)
-	case shutdownErr != nil:
-		return fmt.Errorf("server shutdown: %w", shutdownErr)
-	}
-	return nil
-}
-
+// run serves h until ctx is done, then shuts down gracefully: no new connections, and
+// up to a.shutdownTimeout for running requests. ListenAndServe returns as soon as Shutdown
+// is called, so it runs in a goroutine and run returns only when Shutdown has finished.
 func (a *api) run(ctx context.Context, h http.Handler) error {
 	srv := a.newServer(h)
 
-	ln, err := net.Listen("tcp", srv.Addr)
-	if err != nil {
+	errCh := make(chan error, 1)
+	go func() { errCh <- srv.ListenAndServe() }()
+	a.logger.Info("server listening", "address", srv.Addr)
+
+	select {
+	case err := <-errCh: // couldn't start, e.g. port in use
 		return fmt.Errorf("listen: %w", err)
+	case <-ctx.Done():
 	}
 
-	a.logger.Info("server listening", "address", srv.Addr)
-	return serve(ctx, srv, ln, a.logger, defaultShutdownTimeout)
+	a.logger.Info("shutting down")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), a.shutdownTimeout)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		// Shutdown doesn't cancel running requests. Close drops their connections, which
+		// cancels r.Context(), so pgx releases its connections and db.Close() returns.
+		_ = srv.Close()
+		return fmt.Errorf("server shutdown: %w", err)
+	}
+	return nil
 }
