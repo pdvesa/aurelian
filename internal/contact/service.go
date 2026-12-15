@@ -38,36 +38,34 @@ type UpdateContactRequest struct {
 
 // validate normalizes the request in place, then checks it (D05).
 func (r *CreateContactRequest) validate() error {
-	name, number, err := validateContact(r.Name, r.Number)
+	name, err := validate.Name(r.Name)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrInvalidRequest, err)
 	}
+
+	number, err := validate.PhoneNumber(r.Number)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidRequest, err)
+	}
+
 	r.Name, r.Number = name, number
 	return nil
 }
 
 // validate normalizes the request in place, then checks it (D05).
 func (r *UpdateContactRequest) validate() error {
-	name, number, err := validateContact(r.Name, r.Number)
+	name, err := validate.Name(r.Name)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrInvalidRequest, err)
 	}
+
+	number, err := validate.PhoneNumber(r.Number)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidRequest, err)
+	}
+
 	r.Name, r.Number = name, number
 	return nil
-}
-
-// validateContact returns the trimmed name and the E.164 number, or an error
-// wrapping ErrInvalidRequest and the validate sentinel (D05).
-func validateContact(name, number string) (string, string, error) {
-	name, err := validate.Name(name)
-	if err != nil {
-		return "", "", fmt.Errorf("%w: %w", ErrInvalidRequest, err)
-	}
-	number, err = validate.PhoneNumber(number)
-	if err != nil {
-		return "", "", fmt.Errorf("%w: %w", ErrInvalidRequest, err)
-	}
-	return name, number, nil
 }
 
 func NewService(r repository, l logging.Logger) service {

@@ -81,6 +81,8 @@ func truncateGroups(t *testing.T) {
 	testutil.Truncate(t, testPool, "contact_groups")
 }
 
+const defaultSenderID = "11111111-1111-1111-1111-111111111111"
+
 /*
 THESE COULD BE JUST CALLING ENDPOINTS, MAYBE INTEGRATIONS COULD BE MOVED TO STAY AT CMD LEVEL
 and leave the currently non existing unit tests reside in package level
@@ -99,8 +101,6 @@ func mustCreateContact(t *testing.T, name, number string) uuid.UUID {
 
 	return id
 }
-
-const defaultSenderID = "11111111-1111-1111-1111-111111111111"
 
 func mustCreateGroup(t *testing.T, name string) uuid.UUID {
 	t.Helper()
@@ -650,10 +650,11 @@ func TestDeleteContactCascadesMembership(t *testing.T) {
 	}
 }
 
-// TestContactInputWiring checks that the HTTP layer and the DB are wired to the shared
+// TestContactInput checks that the HTTP layer and the DB are wired to the shared
 // input rules. The rules themselves are unit-tested in internal/validate and
 // service_test.go; each case here is one path through handler, service and SQL.
-func TestContactInputWiring(t *testing.T) {
+// Same in groups, can't be bothered to copy this to get merge conflict
+func TestContactInput(t *testing.T) {
 	truncate(t)
 
 	t.Run("create with an unknown field returns 400 and stores nothing", func(t *testing.T) {
@@ -703,6 +704,34 @@ func TestContactInputWiring(t *testing.T) {
 
 		response := sendJSON(t, http.MethodPut, fmt.Sprintf("%s/contacts/%s", testServer.URL, id),
 			`{"name":"   ","number":"+9999"}`)
+		defer response.Body.Close()
+
+		assertErrorBody(t, response, http.StatusBadRequest, contact.ErrInvalidRequest.Error())
+
+		name, number := storedContact(t, id)
+		if name != "Keisari" || number != "+123456789" {
+			t.Errorf("contact changed: got %q %q", name, number)
+		}
+	})
+
+	t.Run("create with a illegal number returns 400 and stores nothing", func(t *testing.T) {
+		truncate(t)
+
+		response := sendJSON(t, http.MethodPost, testServer.URL+"/contacts", `{"name":"   ","number":"+123456789123456789"}`)
+		defer response.Body.Close()
+
+		assertErrorBody(t, response, http.StatusBadRequest, contact.ErrInvalidRequest.Error())
+		if n := countRows(t, `SELECT count(*) FROM contacts`); n != 0 {
+			t.Errorf("contacts stored: got %d, want 0", n)
+		}
+	})
+
+	t.Run("update with a illegal number returns 400 and leaves the contact unchanged", func(t *testing.T) {
+		truncate(t)
+		id := mustCreateContact(t, "Keisari", "+123456789")
+
+		response := sendJSON(t, http.MethodPut, fmt.Sprintf("%s/contacts/%s", testServer.URL, id),
+			`{"name":"K","number":"+9"}`)
 		defer response.Body.Close()
 
 		assertErrorBody(t, response, http.StatusBadRequest, contact.ErrInvalidRequest.Error())

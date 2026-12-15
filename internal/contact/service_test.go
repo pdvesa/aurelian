@@ -1,11 +1,12 @@
 package contact
 
 import (
+	"aurelian/internal/validate"
 	"errors"
 	"testing"
-
-	"aurelian/internal/validate"
 )
+
+// these tests are pretty useless
 
 // requireInvalid checks that err wraps both ErrInvalidRequest and the validate sentinel.
 func requireInvalid(t *testing.T, err, want error) {
@@ -39,7 +40,7 @@ func TestCreateContactRequestValidate(t *testing.T) {
 		requireInvalid(t, r.validate(), validate.ErrNameEmpty)
 	})
 	t.Run("bad number wraps both sentinels", func(t *testing.T) {
-		r := CreateContactRequest{Name: "Bob", Number: "040 123 4567"}
+		r := CreateContactRequest{Name: "Bob", Number: "1234567890987654321"}
 		requireInvalid(t, r.validate(), validate.ErrNumberNotE164)
 	})
 }
@@ -57,7 +58,7 @@ func TestUpdateContactRequestValidate(t *testing.T) {
 		requireInvalid(t, r.validate(), validate.ErrNameEmpty)
 	})
 	t.Run("bad number wraps both sentinels", func(t *testing.T) {
-		r := UpdateContactRequest{Name: "Bob", Number: "040 123 4567"}
+		r := UpdateContactRequest{Name: "Bob", Number: "1234567890987654321"}
 		requireInvalid(t, r.validate(), validate.ErrNumberNotE164)
 	})
 }
