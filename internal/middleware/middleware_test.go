@@ -3,6 +3,7 @@ package middleware
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -68,19 +69,68 @@ func TestSameOrigin(t *testing.T) {
 	}
 }
 
-func TestSameOriginLog(t *testing.T) {
-	var buf bytes.Buffer
-	h := SameOrigin(http.NotFoundHandler(), slog.New(slog.NewTextHandler(&buf, nil)))
-
-	req := httptest.NewRequest("POST", "http://localhost/groups", nil)
-	req.Header.Set("Origin", "https://evil.example")
-	h.ServeHTTP(httptest.NewRecorder(), req)
-
-	out := buf.String()
-	for _, want := range []string{"method=POST", "path=/groups", "origin=https://evil.example"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("log %q misses %q", out, want)
+func TestLogOutput(t *testing.T) {
+	const anyText = "<any non-empty text>" // reason comes from the standard library, so its text isn't pinned
+	waitForDeadline := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(5 * time.Second):
 		}
+	})
+	rejected := httptest.NewRequest("POST", "http://localhost/groups", nil)
+	rejected.Header.Set("Origin", "https://evil.example")
+	rejected.Header.Set("Sec-Fetch-Site", "cross-site")
+
+	tests := []struct {
+		name  string
+		build func(*slog.Logger) http.Handler
+		req   *http.Request
+		want  map[string]any
+	}{
+		{
+			"cross-origin request rejected",
+			func(l *slog.Logger) http.Handler { return SameOrigin(http.NotFoundHandler(), l) },
+			rejected,
+			map[string]any{
+				"level": "INFO", "msg": "cross-origin request rejected", "method": "POST", "path": "/groups",
+				"origin": "https://evil.example", "sec_fetch_site": "cross-site", "reason": anyText,
+			},
+		},
+		{
+			"request hit its deadline",
+			func(l *slog.Logger) http.Handler { return Deadline(waitForDeadline, time.Millisecond, l) },
+			httptest.NewRequest("GET", "/groups", nil),
+			map[string]any{
+				"level": "WARN", "msg": "request hit its deadline", "method": "GET", "path": "/groups",
+				"limit": float64(time.Millisecond), // durations are nanoseconds in JSON
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			tt.build(slog.New(slog.NewJSONHandler(&buf, nil))).ServeHTTP(httptest.NewRecorder(), tt.req)
+
+			var got map[string]any
+			if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+				t.Fatalf("log is not one JSON line: %v: %q", err, buf.String())
+			}
+			delete(got, "time")
+			for k, want := range tt.want {
+				switch have := got[k]; {
+				case want == anyText:
+					if s, ok := have.(string); !ok || s == "" {
+						t.Errorf("%s = %v, want a non-empty string", k, have)
+					}
+				case have != want:
+					t.Errorf("%s = %v, want %v", k, have, want)
+				}
+				delete(got, k)
+			}
+			if len(got) != 0 {
+				t.Errorf("unexpected log fields: %v", got)
+			}
+		})
 	}
 }
 
@@ -110,7 +160,6 @@ func TestDeadline(t *testing.T) {
 
 	t.Run("expired deadline releases the handler", func(t *testing.T) {
 		var err error
-		var buf bytes.Buffer
 		next := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 			select {
 			case <-r.Context().Done():
@@ -118,16 +167,11 @@ func TestDeadline(t *testing.T) {
 			case <-time.After(5 * time.Second):
 			}
 		})
-		h := Deadline(next, time.Millisecond, slog.New(slog.NewTextHandler(&buf, nil)))
-		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/groups", nil))
+		h := Deadline(next, time.Millisecond, slog.New(slog.DiscardHandler))
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil))
 
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("cause = %v, want DeadlineExceeded", err)
-		}
-		for _, want := range []string{"request hit its deadline", "path=/groups"} {
-			if !strings.Contains(buf.String(), want) {
-				t.Errorf("log %q misses %q", buf.String(), want)
-			}
 		}
 	})
 
