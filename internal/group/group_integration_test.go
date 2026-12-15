@@ -489,7 +489,6 @@ func TestUpdateGroup(t *testing.T) {
 
 		assertErrorBody(t, response, http.StatusBadRequest, group.ErrInvalidGroupID.Error())
 	})
-
 }
 
 func TestAddContact(t *testing.T) {
@@ -858,7 +857,7 @@ func TestGroupMembershipLifecycle(t *testing.T) {
 	})
 }
 
-func TestGroupInputWiring(t *testing.T) {
+func TestGroupInput(t *testing.T) {
 	createURL := testServer.URL + "/groups"
 
 	t.Run("create with an unknown field returns 400 and stores nothing", func(t *testing.T) {
