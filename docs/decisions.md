@@ -117,9 +117,9 @@ rewrite. Lint enforcement (depguard) is suggestion S04 and needs the owner.
   `*DTO` types to this convention, including the ones that appear in Swagger
   (`contact.GroupDTO`, `group.ContactDTO`), as long as Swagger still works afterwards.
   Only Go type names, and so Swagger schema names, change; JSON fields and routes don't.
-  Names (lead, 2026-12-10): `group.ContactDTO` → `group.Member` (a contact as a member of
+  Names (owner, 2026-12-15): `group.ContactDTO` → `group.Member` (a contact as a member of
   the group) and `contact.GroupDTO` → `contact.GroupRef` (a reference to a group the
-  contact is in: ID and name).
+  contact is in: ID, name and `sender_id`).
   A rename brief's DONE WHEN includes:
   - every swag annotation that names a renamed type is updated
     (`internal/contact/handlers.go:231`, `internal/group/handlers.go:301`), and
@@ -256,8 +256,10 @@ this is low priority; details go in a short design note when it's scheduled.
   Exposing it anywhere else requires D08 first.
   Localhost doesn't stop the owner's own browser: until D08, any website can make it send
   cross-site requests to the API, and DNS rebinding can also read responses (found
-  2026-12-11). Accepted by the owner until D08, since no paid provider is wired yet. D08
-  closes both **only if the token travels in the `Authorization` header, never in a
+  2026-12-11). Accepted by the owner until D08, since no paid provider is wired yet. Before
+  the first real gateway, Go's `http.CrossOriginProtection` is added as a middleware
+  (owner, 2026-12-15): it rejects cross-site writes from a browser with 403. DNS rebinding
+  stays open until D08. D08 closes both **only if the token travels in the `Authorization` header, never in a
   cookie**. A custom header forces a CORS preflight, which we don't answer, and a
   rebinding page has no token.
 - **No CORS** (owner, 2026-12-11), now and after D08: the API sends no
@@ -573,11 +575,13 @@ Everything else waits until real SMS work.
 
 **Done:** #19-#28 (decisions, D01 for contact and group, console, Makefile, shared input
 rules, fuzz tests), D05 for group and contact (#29, #30), D05 follow-ups (#31), readable test
-names (#32). **Waiting for a PR:** `fix/graceful-shutdown`, `refactor/config` (D11),
+names (#32), graceful shutdown (#33). **Waiting for a PR:** `refactor/config` (D11),
 `docs/d07-design`, `docs/twilio-verified`, `docs/d03-types`.
 
 1. **SMS, in this order:**
-   - `fix/graceful-shutdown` and `refactor/config` (either order)
+   - `refactor/config`
+   - `feat/request-guards`: the request deadline (D15) and the cross-origin check (D08), both
+     middleware (owner, 2026-12-15). `feat/body-limit` (D06) follows right after.
    - `refactor/shutdown-timeout-config`: the shutdown timeout moves to config (D13)
    - `feat/sms-gateway`: the D10 interface and the dry-run gateway
    - the first real gateway. Provider **open**: Finnish operators block unregistered senders
@@ -598,11 +602,5 @@ names (#32). **Waiting for a PR:** `fix/graceful-shutdown`, `refactor/config` (D
    - `fix/http-conformance` (D21 items 1–3 and the D21 mapping
      tests: contact and group `handlers.go`, `error.go` and a unit test file each; the sms
      side ships with D07)
-   - `feat/body-limit` after `fix/http-conformance` and `fix/graceful-shutdown` (D06 body
-     limit: middleware, `cmd/api.go`, every `error.go`; the recipient caps ship with D07).
-     Do it with the next middleware expansion (`feat/log-status` or
-     `feat/request-deadline`), on the same branch or right after (owner, 2026-12-11).
-   - `feat/request-deadline` after `fix/graceful-shutdown` and `feat/log-status` (D15
-     request deadline: `internal/middleware`, `cmd/api.go`)
    - the router JSON wrapper (D21 item 5) after `feat/body-limit` (`cmd/api.go`)
 4. **Later, low priority:** D08 (then JWT if wanted), the D17 items, D19, D20.

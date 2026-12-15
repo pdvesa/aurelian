@@ -121,12 +121,12 @@ Benefits: no `type` string for callers to know or get wrong, no switch in servic
 - `getEnvInt` returns `-1` on parse failure to signal `validate()` of a bad value — this is fragile. Consider returning `(int, error)` instead. (`config/config.go`) → **D11**.
 - Put back the `NewConfig` debug log of the whole config (`slog.Debug("api config", "cfg", cfg)`, removed in #16); `Secret` makes it safe. → **D11** (with a tint test and a secret-field guard test).
 - HTTP timeout is the same value for Read, Write, and Idle — consider splitting these. (`cmd/api.go`) → **D14**.
-- **Reminder: request body limit** (owner, 2026-12-11; D06). Not done yet: Go has no limit and nginx's default is 1 MB. Add the 64 KiB `http.MaxBytesReader` middleware (413 `request body too large`) when the middleware is next expanded (`feat/log-status` / `feat/request-deadline`). nginx can also get `client_max_body_size 64k;` as an outer limit in `chore/nginx-json-errors`.
+- **Reminder: request body limit** (owner, 2026-12-11; D06). Not done yet: Go has no limit and nginx's default is 1 MB. Add the 64 KiB `http.MaxBytesReader` middleware (413 `request body too large`) right after `feat/request-guards`. nginx can also get `client_max_body_size 64k;` as an outer limit in `chore/nginx-json-errors`.
 
 ### Graceful Shutdown
 
 **Decided: D13** (shutdown order: HTTP, then worker, then DB). The text below is the original analysis.
-**HTTP part done** in `fix/graceful-shutdown`. Its tests were dropped on purpose (owner, 2026-12-15): unit
+**HTTP part done** (#33). Its tests were dropped on purpose (owner, 2026-12-15): unit
 and integration tests were mixed. Write them again with the D07 worker, which changes the shutdown anyway.
 
 Currently there is **no graceful shutdown**. `run()` in `cmd/api.go` calls `server.ListenAndServe()` which blocks forever, and `main()` has no signal handling. A `SIGTERM` (docker stop, systemd, Ctrl+C) immediately kills the process.
