@@ -118,7 +118,11 @@ Benefits: no `type` string for callers to know or get wrong, no switch in servic
 - Status endpoint `GET /status` could also check DB connectivity. (`cmd/api.go`) → **D14**: `/status` stays liveness-only; a readiness check is deferred.
 - SMS gateway: in reality multiple providers would be configured and selected from config. `routerGateway` stub exists but does nothing. (`internal/sms/gateway.go`, `cmd/api.go`) → **D10**: one provider chosen by `SMS_PROVIDER`; the router stub is deleted; routing is deferred.
 - `GatewayConfig` holds both user/pass and token fields — some providers use one, some the other. Consider a typed secret wrapper that doesn't print to logs. (`config/config.go`) Secret wrapper done (`config.Secret`, fix/secret-redaction). → **D11**: `GatewayConfig` is replaced by one struct per provider.
-- `getEnvInt` returns `-1` on parse failure to signal `validate()` of a bad value — this is fragile. Consider returning `(int, error)` instead. (`config/config.go`) → **D11**.
+- `getEnvInt` returns `-1` on parse failure to signal `validate()` of a bad value — this is fragile. Consider returning `(int, error)` instead. (`config/config.go`) → **D11**: stays as it is (owner, 2026-12-15).
+- **`config.Secret` leaks from unexported fields** (found by the owner, tested 2026-12-15; known risk, not fixed). `fmt` can't call methods on
+  anything inside an unexported field, so `%v`, `%+v`, `%#v` and the slog text handler print the raw value. JSON logs leave it out. Affected:
+  `api.config` (`cmd/api.go`) and the gateways' `cfg` (`internal/sms/gateway.go`). Nothing logs them today: **don't log or print these structs.**
+  Possible fix: keep the text behind a pointer inside a `Secret` struct (tested, doesn't leak; a struct with a plain string still does).
 - Put back the `NewConfig` debug log of the whole config (`slog.Debug("api config", "cfg", cfg)`, removed in #16); `Secret` makes it safe. → **D11** (with a tint test and a secret-field guard test).
 - HTTP timeout is the same value for Read, Write, and Idle — consider splitting these. (`cmd/api.go`) → **D14**.
 - **Reminder: request body limit** (owner, 2026-12-11; D06). Not done yet: Go has no limit and nginx's default is 1 MB. Add the 64 KiB `http.MaxBytesReader` middleware (413 `request body too large`) right after `feat/request-guards`. nginx can also get `client_max_body_size 64k;` as an outer limit in `chore/nginx-json-errors`.
