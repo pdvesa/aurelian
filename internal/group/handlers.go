@@ -2,16 +2,13 @@
 package group
 
 import (
+	"aurelian/internal/httpjson"
 	"aurelian/internal/logging"
 	"encoding/json"
 	"errors"
 	"net/http"
 
 	"github.com/google/uuid"
-)
-
-const (
-	MaxUsernameLength = 255 // from migrations
 )
 
 type handler struct {
@@ -33,32 +30,21 @@ func NewHandler(s service, l logging.Logger) *handler {
 // CreateGroup godoc
 //
 //	@Summary		Create a group
-//	@Description	Creates a contact group owned by the given sender UUID. Returns the new group's UUID.
+//	@Description	Creates a contact group owned by the given sender UUID. Returns the new group's UUID. Names are trimmed and may contain only printable ASCII, Latin-script letters and the apostrophe U+2019.
 //	@Tags			groups
 //	@Accept			json
 //	@Produce		json
 //	@Param			request	body		CreateGroupRequest	true	"Group details"
 //	@Success		201		{string}	string				"Group UUID"
-//	@Failure		400		{object}	ErrorResponse		"Invalid request body or missing/oversized fields"
-//	@Failure		404		{object}	ErrorResponse		"Sender UUID does not exist"
+//	@Failure		400		{object}	ErrorResponse		"Invalid JSON (unknown fields or trailing data rejected), an invalid name, or a missing or unknown sender_id"
 //	@Failure		500		{object}	ErrorResponse		"Internal server error"
 //	@Router			/groups [post]
 func (h *handler) CreateGroup(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
-	var req CreateGroupRequest
-	err := json.NewDecoder(r.Body).Decode(&req)
+	req, err := httpjson.Decode[CreateGroupRequest](r)
 	if err != nil {
 		h.handleError(w, errors.Join(ErrInvalidJSON, err))
-		return
-	}
-
-	// very basic input checks, expand and move (or use lib)
-	// uuid package validates the sender_id field at decode time
-	if req.SenderID == uuid.Nil ||
-		req.Name == "" ||
-		len(req.Name) > MaxUsernameLength {
-		h.handleError(w, ErrInvalidRequest)
 		return
 	}
 
@@ -171,14 +157,14 @@ func (h *handler) DeleteGroup(w http.ResponseWriter, r *http.Request) {
 // UpdateGroup godoc
 //
 //	@Summary		Update a group
-//	@Description	Full replacement of the group name for the given group UUID.
+//	@Description	Full replacement of the group name for the given group UUID. Names are trimmed and may contain only printable ASCII, Latin-script letters and the apostrophe U+2019.
 //	@Tags			groups
 //	@Accept			json
 //	@Produce		json
 //	@Param			id		path		string				true	"Group UUID"
 //	@Param			request	body		UpdateGroupRequest	true	"Updated group fields"
 //	@Success		200		{object}	Group				"Updated group"
-//	@Failure		400		{object}	ErrorResponse		"Invalid UUID, body, or field values"
+//	@Failure		400		{object}	ErrorResponse		"Invalid UUID, invalid JSON (unknown fields or trailing data rejected), or an invalid name"
 //	@Failure		404		{object}	ErrorResponse		"Group not found"
 //	@Failure		500		{object}	ErrorResponse		"Internal server error"
 //	@Router			/groups/{id} [put]
@@ -191,16 +177,9 @@ func (h *handler) UpdateGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req UpdateGroupRequest
-	err = json.NewDecoder(r.Body).Decode(&req)
+	req, err := httpjson.Decode[UpdateGroupRequest](r)
 	if err != nil {
 		h.handleError(w, errors.Join(ErrInvalidJSON, err))
-		return
-	}
-
-	if req.Name == "" ||
-		len(req.Name) > MaxUsernameLength {
-		h.handleError(w, ErrInvalidRequest)
 		return
 	}
 

@@ -9,6 +9,8 @@ import (
 	"unicode/utf8"
 )
 
+// FIX THE NAMES OF THE TESTS, READING THESE IS INSANE
+
 // marker is put in rows that must fail so the leak check can find it in the error text.
 const marker = "Zq9distinct"
 
@@ -58,7 +60,7 @@ func TestName(t *testing.T) {
 		{in: "\u0259li", want: "\u0259li"},                                                                         // schwa
 		{in: "So\ufb01a \uff21lice \u1d00 \u2160 \u212a", want: "So\ufb01a \uff21lice \u1d00 \u2160 \u212a"},       // Latin lookalikes are allowed by D05
 		// valid: length boundary
-		{in: strings.Repeat("\u00e4", 255), want: strings.Repeat("\u00e4", 255)},
+		{in: strings.Repeat("\u00e4", MaxNameLength), want: strings.Repeat("\u00e4", MaxNameLength)},
 
 		// empty
 		{in: "", wantErr: ErrNameEmpty},
@@ -66,7 +68,7 @@ func TestName(t *testing.T) {
 		{in: "\t\n", wantErr: ErrNameEmpty},
 
 		// too long (counted in characters, not bytes)
-		{in: strings.Repeat("\u00e4", 256), wantErr: ErrNameTooLong},
+		{in: strings.Repeat("\u00e4", MaxNameLength+1), wantErr: ErrNameTooLong},
 
 		// forbidden: one row per class
 		{in: marker + "\x00b", wantErr: ErrNameForbidden},      // NUL inside
