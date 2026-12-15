@@ -218,6 +218,8 @@ func TestGetEnvSecret(t *testing.T) {
 
 func TestNewConfigSecrets(t *testing.T) {
 	buf := captureDefaultLog(t)
+	t.Setenv("DB_USER", "u")
+	t.Setenv("DB_NAME", "n")
 	t.Setenv("DB_PASS", "dbpass-xyz1")
 	t.Setenv("GATEWAY_PASS", "gwpass-xyz2")
 	t.Setenv("GATEWAY_TOKEN", "gwtoken-xyz3")

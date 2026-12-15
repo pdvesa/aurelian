@@ -63,9 +63,9 @@ func NewConfig() (Config, error) {
 		DB: DBConfig{
 			Address:  getEnv("DB_HOST", "localhost"),
 			Port:     getEnvInt("DB_PORT", 5432),
-			User:     getEnv("DB_USER", "user"),
-			Password: getEnvSecret("DB_PASS", "pass"),
-			Name:     getEnv("DB_NAME", "db"),
+			User:     os.Getenv("DB_USER"),
+			Password: Secret(os.Getenv("DB_PASS")),
+			Name:     os.Getenv("DB_NAME"),
 		},
 		Gateway: GatewayConfig{
 			Address:   getEnv("GATEWAY_ADDRESS", "sms.real.gateway"),
@@ -79,6 +79,8 @@ func NewConfig() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+
+	slog.Debug("api config", "cfg", cfg)
 
 	return cfg, nil
 }
@@ -113,6 +115,9 @@ func (cfg Config) validate() error {
 	}
 	if cfg.DB.Password == "" {
 		return fmt.Errorf("empty db password")
+	}
+	if cfg.DB.Name == "" {
+		return fmt.Errorf("empty db name")
 	}
 
 	// gateway stuff
