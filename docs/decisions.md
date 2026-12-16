@@ -279,10 +279,10 @@ Approved by the owner 2026-12-04, kept separate from D05.
 When `SMS_ALLOWED_PREFIXES` is unset, every valid E.164 destination is allowed and a startup
 warning is logged.
 
-## D07: Persistent SMS outbox and worker (ACCEPTED as direction)
+## D07: Persistent SMS outbox and worker (ACCEPTED)
 
-Summary only. A separate implementation design (`docs/design/d07-sms-outbox.md`) is
-written and agreed before any D07 brief.
+Summary only. The implementation design is `docs/design/d07-sms-outbox.md`, agreed with
+the owner 2026-12-10; briefs are written from it.
 
 - **Problem:** sends run in a fire-and-forget goroutine (`sms/service.go:208`), so they're
   lost on restart and `messages.status` is never updated.
@@ -297,10 +297,12 @@ written and agreed before any D07 brief.
   its own (D20).
 - **Worker:** a background loop claims due rows atomically (`FOR UPDATE SKIP LOCKED`,
   which makes several instances safe), sends them with bounded concurrency, and records
-  the result per recipient. It rolls the results up into `messages.status`. That covers
-  our part (accepted or rejected by the provider). Real delivery outcomes arrive later
-  through the provider's status webhook when there is one (D10), and update the same
-  roll-up.
+  the result per recipient. That covers our part (accepted or rejected by the provider).
+  Real delivery outcomes arrive later through the provider's status webhook when there is
+  one (D10), and also only update recipient rows.
+- **Message status is derived, not stored** (owner, 2026-12-10): `GET /messages/{id}`
+  computes it from the recipients, so no path has to keep a second copy in sync.
+  `messages.status` and its enum are dropped once the old send path is gone.
 - **Delivery semantics:** at-most-once when the outcome is ambiguous. Retries with backoff
   only when the gateway says the provider definitely didn't accept the message (D10).
   Stale claims are marked failed, not resent.
@@ -313,15 +315,18 @@ written and agreed before any D07 brief.
 - **Cutover:** rows left `pending` by the old goroutine (crash, restart, failed status
   update) must not be sent when the worker starts. The D07 migration marks them `failed`
   with `legacy: not sent by worker`.
-- **Schema:** one migration (number assigned when scheduled, D18): a `sending` status,
-  attempt and claim columns, a due-rows index and an index on
-  `message_recipients(message_id)`.
+- **Schema:** one migration (number assigned when scheduled, D18): a `sending` recipient
+  status, attempt and claim columns, a due-rows index and an index on
+  `message_recipients(message_id)`. A second small migration, with the API switch, drops
+  `messages.status`.
+- **Mixed outcomes and the allowlist** (owner, 2026-12-10): recipients outside
+  `SMS_ALLOWED_PREFIXES` are stored as `failed` and the rest is sent; a message reads as
+  `sent` (all sent), `failed` (none) or `partial` (some).
 
 **D07a (ACCEPTED by the owner 2026-12-04, public API):** the 202 response gets a JSON body
-(`status: "pending"`, message ID, `status_url` = `/messages/{id}`, recipient count, IDs that
-weren't found; D21), and
-`GET /messages/{id}` returns status. Until D08, that endpoint isn't scoped per sender. The exact shapes go in the D07
-design doc.
+(`status: "pending"`, message ID, `status_url` = `/messages/{id}`, recipient count, rejected
+count, IDs that weren't found; D21), and `GET /messages/{id}` returns status. Until D08,
+that endpoint isn't scoped per sender. The exact shapes are in the D07 design doc.
 
 ## D08: Authentication and resource ownership (ACCEPTED as direction)
 
@@ -386,8 +391,8 @@ this is low priority; details go in a short design note when it's scheduled.
 - **Delivery status comes from the provider's webhook.** Our program's part ends when
   the provider accepts the message (`sent`) or rejects it (`failed`). The real outcome
   (`delivered` / `undelivered`) can only come from the provider's status webhook. When a
-  provider offers one, we use it: it updates the recipient's status and the message
-  roll-up (D07). When a provider has none, `sent` is the final state (owner note in
+  provider offers one, we use it: it updates the recipient's status, and the derived
+  message status reflects it (D07). When a provider has none, `sent` is the final state (owner note in
   `docs/providers/README.md`). The webhook endpoint (signature check, replay protection,
   new status values) is designed once the provider doc is verified.
 - Twilio specifics are not decided until the lead has verified
