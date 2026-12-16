@@ -130,8 +130,8 @@ Not in these migrations: webhook fields (`delivery_status`, `delivery_updated_at
 | `gateway_dryrun.go` | `dryrunGateway`: no network; returns `dryrun-<uuid>`; logs message length at Debug |
 | `error.go` | gateway sentinels `errGatewayRetryable`, `errGatewayPermanent`, `errGatewayUnknown`; repo sentinels `errNotFound`, `errUnavailable` (D01, D21); API sentinels below |
 | `service.go` | `recipientResolver` and `outboxStore` interfaces (consumer side, D03); `sendMessage`, `getMessage`; request types and `validate()` |
-| `worker.go` | `worker`, `newWorker`, `processBatch`, `recoverStale`, `run` |
-| `repository.go` | `PGXRepository` implements both interfaces; all SQL |
+| `worker.go` | `worker`, `NewWorker`, `Run` (exported, `main` calls them), `processBatch`, `recoverStale` |
+| `repository.go` | one type implements both interfaces; all SQL (name in the brief, §13 slice 3) |
 | `handlers.go` | `SendMessage` (`POST /send_message`), `GetMessage` (`GET /messages/{id}`) |
 
 `genericGateway` and `routerGateway` are deleted (D10). Constructors panic on nil (D03).
@@ -237,11 +237,11 @@ died after the provider accepted it).
 
 ## 9. Run loop and lifecycle (D13)
 
-`run(ctx) error`: `recoverStale` once; then loop: stop when `ctx` is done; `n, err :=
+`Run(ctx) error`: `recoverStale` once; then loop: stop when `ctx` is done; `n, err :=
 processBatch(ctx)`; on error log it and wait one poll interval; if `n == 0` wait one poll
 interval (`select` on `ctx.Done()` and a timer); every 30 iterations `recoverStale`.
 
-`main` starts `go worker.run(ctx)` with the signal context and a `done` channel. The signal
+`main` starts `go worker.Run(ctx)` with the signal context and a `done` channel. The signal
 stops the HTTP server and the worker **at the same time**: `server.Shutdown`
 (`HTTP_SHUTDOWN_TIMEOUT`, 15 s) and the worker's last pass (claim 5 s + send
 `SMS_GATEWAY_TIMEOUT` + record 5 s = 20 s) overlap. `main` waits for both, at most 20 s after
@@ -289,8 +289,8 @@ server shuts down stay `pending` and go out after the restart.
   `GET /messages/{id}` shape; the 202 body; the derived message status for each case
   (some pending/sending, all sent, none sent, mixed, rejected-at-creation plus sent, no
   recipients).
-- **Lifecycle:** `run` returns after cancel; an in-flight send (fake gateway blocks on a
-  channel) completes and is recorded before `run` returns. Channels and `select` with a
+- **Lifecycle:** `Run` returns after cancel; an in-flight send (fake gateway blocks on a
+  channel) completes and is recorded before `Run` returns. Channels and `select` with a
   timeout, no `time.Sleep`.
 - **Fake gateway** (test files only): records calls behind a mutex; per-number behaviour:
   ok, retryable, permanent, unknown, panic, block-until-released.
@@ -305,8 +305,9 @@ the §10 keys it uses.
 2. **Migration** (`feat/sms-outbox-schema`): §4, new columns only. The owner applies it from the
    branch (D18).
 3. **Repository** (`feat/sms-outbox-store`): both interfaces' SQL (§5, §6, §8), with
-   integration tests. Needs 2 applied.
-4. **Worker** (`feat/sms-worker`): §7, §8 (`recoverStale`) and `run` from §9, with tests. `main`
+   integration tests. Needs 2 applied. The methods go on a new type, because today's
+   `PGXRepository` already has a `createMessage`; slice 5 deletes the old type and its DTOs.
+4. **Worker** (`feat/sms-worker`): §7, §8 (`recoverStale`) and `Run` from §9, with tests. `main`
    does **not** start it yet: today's goroutine sends the same `pending` rows, so every message
    would go out twice. Needs 3 and `fix/db-pool-timeouts` (D15).
 5. **API switch** (`feat/send-message`): §2, §3, D16 route and body, remove the goroutine
