@@ -103,6 +103,28 @@ func TestNewConfig(t *testing.T) {
 			t.Fatalf("ShutdownTimeout = %v, want 15s", cfg.HTTP.ShutdownTimeout)
 		}
 	})
+	t.Run("HTTP timeout defaults to 10 seconds", func(t *testing.T) {
+		setEnv(t)
+		t.Setenv("HTTP_TIMEOUT", "")
+		cfg, err := NewConfig()
+		if err != nil {
+			t.Fatalf("NewConfig() error = %v", err)
+		}
+		if cfg.HTTP.Timeout != 10*time.Second {
+			t.Fatalf("Timeout = %v, want 10s", cfg.HTTP.Timeout)
+		}
+	})
+	t.Run("SMS provider defaults to dryrun", func(t *testing.T) {
+		setEnv(t)
+		t.Setenv("SMS_PROVIDER", "")
+		cfg, err := NewConfig()
+		if err != nil {
+			t.Fatalf("NewConfig() error = %v", err)
+		}
+		if cfg.SMS.Provider != "dryrun" {
+			t.Fatalf("Provider = %q, want dryrun", cfg.SMS.Provider)
+		}
+	})
 	t.Run("number that isn't one", func(t *testing.T) {
 		setEnv(t)
 		t.Setenv("HTTP_SHUTDOWN_TIMEOUT", "abc")
