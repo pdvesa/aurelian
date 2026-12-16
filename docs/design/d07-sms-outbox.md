@@ -79,9 +79,12 @@ No phone numbers or message body in the response (personal data stays out of sta
 polling). Invalid UUID → 400 `invalid message_id`; unknown → 404 `message not found`.
 Not scoped per sender until D08. At most 1000 recipients per message (D06), so no paging.
 
-## 4. Schema: one migration (number assigned in the brief, D18)
+## 4. Schema: three migrations (numbers assigned in the briefs, D18)
 
-Up:
+`main`'s code must keep working on a migrated database (D18), and today's send path stays
+until slice 5. That's why this isn't one migration.
+
+**Slice 2, new columns.** Up:
 - `ALTER TYPE recipient_status_enum ADD VALUE 'sending' AFTER 'pending';`
 - `message_recipients`: `attempts INT NOT NULL DEFAULT 0`,
   `next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `claimed_at TIMESTAMPTZ NULL`.
@@ -89,11 +92,6 @@ Up:
   - due rows: `ON message_recipients (next_attempt_at) WHERE status = 'pending'`
   - stale claims: `ON message_recipients (claimed_at) WHERE claimed_at IS NOT NULL`
   - `ON message_recipients (message_id)`
-- Data:
-  - `UPDATE message_recipients SET group_id = NULL WHERE group_id = '00000000-0000-0000-0000-000000000000'`
-  - cutover: every existing `pending` recipient → `failed`, `error_message =
-    'legacy: not sent by worker'`. (The message status is derived, §8, so nothing else to
-    update.)
 
 Postgres can't *use* an enum value in the same transaction that added it, and
 golang-migrate runs a file as one statement batch. So nothing in this file may reference
@@ -104,15 +102,24 @@ Down: drop the three indexes and three columns; set any `sending` rows back to `
 recreate `recipient_status_enum` without `sending` (rename old type, create new, drop the
 column default, `ALTER COLUMN ... TYPE ... USING status::text::recipient_status_enum`, set the
 default `'pending'` again, drop old). With the default in place Postgres refuses the type
-change. The two data
-updates (zero UUID, legacy cutover) are **not** reversed; the PR must say so (D18 exception).
+change.
 
-`messages.status` and `message_status_enum` become unused. Today's send path still inserts
-`status = 'pending'`, so they're dropped by a **second, small migration in slice 5**, when
-that path is removed (§13). Its down migration re-adds the column with default `'pending'`
-(the old values can't be restored; the PR must say so).
+**Slice 5, old rows.** Data only, just before the worker starts for the first time:
+- cutover: every existing `pending` recipient → `failed`, `error_message =
+  'legacy: not sent by worker'`. (The message status is derived, §8, so nothing else to
+  update.) Earlier would be too early: today's code can leave `pending` rows behind until it's
+  removed, and the worker would send them.
+- `UPDATE message_recipients SET group_id = NULL WHERE group_id = '00000000-0000-0000-0000-000000000000'`.
+  Today's code writes the zero UUID until it's removed.
 
-Not in this migration: webhook fields (`delivery_status`, `delivery_updated_at`, unique
+The down migration changes nothing; the PR must say so (D18 exception).
+
+**Slice 6, unused column.** Drops `messages.status` and `message_status_enum`. It can't be part
+of slice 5: today's send path writes the column, so `main` would break as soon as the
+migration is applied from the branch. Its down migration re-adds the column with default
+`'pending'` (the old values can't be restored; the PR must say so).
+
+Not in these migrations: webhook fields (`delivery_status`, `delivery_updated_at`, unique
 `(provider_name, provider_message_id)`). They come with the webhook design (D10).
 
 ## 5. Package layout (`internal/sms`)
@@ -295,15 +302,18 @@ the §10 keys it uses.
 
 1. **D10 gateway** (`feat/sms-gateway`): new interface, dry-run gateway, sentinels, delete
    the old gateways; adapt today's send goroutine to the new interface so nothing breaks.
-2. **Migration** (`feat/sms-outbox-schema`): §4. The owner applies it from the branch (D18).
+2. **Migration** (`feat/sms-outbox-schema`): §4, new columns only. The owner applies it from the
+   branch (D18).
 3. **Repository** (`feat/sms-outbox-store`): both interfaces' SQL (§5, §6, §8), with
    integration tests. Needs 2 applied.
-4. **Worker** (`feat/sms-worker`): §7–§9, wiring in `main`. Needs 3 and
-   `fix/db-pool-timeouts` (D15).
+4. **Worker** (`feat/sms-worker`): §7, §8 (`recoverStale`) and `run` from §9, with tests. `main`
+   does **not** start it yet: today's goroutine sends the same `pending` rows, so every message
+   would go out twice. Needs 3 and `fix/db-pool-timeouts` (D15).
 5. **API switch** (`feat/send-message`): §2, §3, D16 route and body, remove the goroutine
-   and `/send_sms`, update the UI console and README; plus the small migration that drops
-   `messages.status` and `message_status_enum` (§4; number assigned in the brief).
-6. **First real gateway** (`feat/sms-gateway-<provider>`, D10): last on purpose (owner,
+   and `/send_sms`, start the worker in `main` with the shutdown from §9, update the UI console
+   and README; plus the old rows migration (§4).
+6. **Drop `messages.status`** (`chore/drop-message-status`): §4, after 5 is merged.
+7. **First real gateway** (`feat/sms-gateway-<provider>`, D10): last on purpose (owner,
    2026-12-16). Before slice 5 the send path has no recipient limit, and these messages cost
    money. The provider isn't chosen yet.
 
@@ -317,9 +327,12 @@ the §10 keys it uses.
    alternative: `sent` when at least one was sent (hides failures).
 3. **Message status is derived, not stored** (§8): computed from the recipients on lookup,
    so the worker, retries, stale recovery and webhooks only write recipient rows.
-   `messages.status` and `message_status_enum` are dropped in slice 5. Rejected
+   `messages.status` and `message_status_enum` are dropped in slice 6. Rejected
    alternative: a stored aggregate kept in sync by a roll-up on every path (more code, can
    drift; fast filtering by status isn't needed today).
 4. **Corrections after checking the code** (owner, 2026-12-16): claim only what is sent right
    away, no `SMS_WORKER_BATCH` (§7); a message without recipients is `failed` (§8); the real
    gateway comes last (§13).
+5. **Safe switch to the worker** (lead, 2026-12-16, **waiting for the owner's OK**): the worker
+   starts in the same branch that removes today's goroutine, old rows are cleaned up there, and
+   `messages.status` is dropped one branch later (§4, §13).

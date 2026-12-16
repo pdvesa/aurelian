@@ -313,12 +313,13 @@ the owner 2026-12-10; briefs are written from it.
   that recipient failed, because a panic outside the request goroutine kills the whole
   process (Known Bug).
 - **Cutover:** rows left `pending` by the old goroutine (crash, restart, failed status
-  update) must not be sent when the worker starts. The D07 migration marks them `failed`
-  with `legacy: not sent by worker`.
-- **Schema:** one migration (number assigned when scheduled, D18): a `sending` recipient
-  status, attempt and claim columns, a due-rows index and an index on
-  `message_recipients(message_id)`. A second small migration, with the API switch, drops
-  `messages.status`.
+  update) must not be sent when the worker starts. A migration in the branch that removes the
+  goroutine and starts the worker marks them `failed` with `legacy: not sent by worker`. Both
+  never run at the same time: they would send the same rows twice.
+- **Schema:** three small migrations (numbers assigned when scheduled, D18): first a `sending`
+  recipient status, attempt and claim columns, a due-rows index and an index on
+  `message_recipients(message_id)`; then the old rows, with the API switch; then
+  `messages.status` is dropped.
 - **Mixed outcomes and the allowlist** (owner, 2026-12-10): recipients outside
   `SMS_ALLOWED_PREFIXES` are stored as `failed` and the rest is sent; a message reads as
   `sent` (all sent), `failed` (none) or `partial` (some).
