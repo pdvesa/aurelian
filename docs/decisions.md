@@ -98,21 +98,40 @@ rewrite. Lint enforcement (depguard) is suggestion S04 and needs the owner.
   ...) are accepted as they are. We won't refactor to `types.go`; the churn isn't worth
   it inside one package. **New** repository methods take explicit arguments (IDs,
   strings, or a small parameter struct declared in `repository.go`), not request types.
+  With D08, `sender_id` leaves the request bodies (it comes from the token), so the
+  request type and the repository input really differ. The affected methods then switch
+  to explicit arguments (`createGroup(ctx, senderID, name)`) as part of the D08 work, not
+  as a refactor of their own (owner, 2026-12-10).
+- Request types keep the `<Verb><Noun>Request` names (`CreateGroupRequest`). The stutter
+  inside the package (`group.CreateGroupRequest` rather than `group.CreateRequest`) is
+  accepted: renaming would only change the Swagger schema names and fixes nothing (owner,
+  2026-12-10).
+- **Rows and responses** (owner, 2026-12-10). Today the handlers encode repository rows
+  directly (`group.Group`, `contact.Contact` carry `json` tags), so every new column
+  becomes part of the API. That's acceptable only while the row and the response are the
+  same. A row struct with any internal or secret column gets its own response type,
+  built from the row in the service or handler. A row that holds a secret never gets
+  `json` tags. First cases: D07 (`attempts`, `claimed_at`, `next_attempt_at` stay out of
+  `GET /messages/{id}`) and D08 (`senders.secret_hash`).
 - Naming: types don't get a `DTO` suffix. Name them after what they hold
   (`recipientRow`, `contactNumber`). The owner approved (2026-12-04) renaming the existing
   `*DTO` types to this convention, including the ones that appear in Swagger
   (`contact.GroupDTO`, `group.ContactDTO`), as long as Swagger still works afterwards.
   Only Go type names, and so Swagger schema names, change; JSON fields and routes don't.
+  Names (owner, 2026-12-15): `group.ContactDTO` → `group.Member` (a contact as a member of
+  the group) and `contact.GroupDTO` → `contact.GroupRef` (a reference to a group the
+  contact is in: ID, name and `sender_id`).
   A rename brief's DONE WHEN includes:
   - every swag annotation that names a renamed type is updated
-    (`internal/contact/handlers.go:231`, `internal/group/handlers.go:301`), and
+    (`internal/contact/handlers.go:207`, `internal/group/handlers.go:280`), and
     `grep -rn 'DTO' internal/` finds nothing stale;
   - `swag init -g cmd/main.go -o /tmp/swag-<slug> --outputTypes json` succeeds, and the
     generated `swagger.json` defines the new names and none of the old ones. Output goes
     to `/tmp`, because the generated files aren't tracked (S07).
 
-  Full pipeline, not the trivial lane. Contact and group renames go in, or right after,
-  their D01 branches (same files). The sms types are renamed during the D07 rewrite.
+  Full pipeline, not the trivial lane. The contact and group renames didn't make it into
+  the D01 branches; they get their own branch, `refactor/dto-rename`. The sms types are
+  renamed during the D07 rewrite.
 
 ## D04: Error handling and error responses (ACCEPTED)
 
@@ -269,7 +288,10 @@ Approved by the owner 2026-12-04, kept separate from D05.
 
 - Every request body is wrapped in `http.MaxBytesReader` at **64 KiB** by a middleware.
   Exceeding it returns **413** with the sentinel `request body too large`; each package's
-  `handleError` gets an `ErrBodyTooLarge` case before `ErrInvalidJSON`.
+  `handleError` gets an `ErrBodyTooLarge` case before `ErrInvalidJSON`. Not done
+  yet: own branch, `feat/body-limit`, after SMS works. nginx may also set
+  `client_max_body_size 64k` as an outer limit (`chore/nginx-json-errors`). The Go limit
+  stays, so the API protects itself without nginx too.
 - Send endpoint (`POST /send_message`, D16): at most **100** IDs in the request, and at most **1000** unique
   recipients after group expansion and dedup. Beyond that, 400 with
   `ErrTooManyRecipients` ("too many recipients"). Nothing is stored.
@@ -331,6 +353,21 @@ this is low priority; details go in a short design note when it's scheduled.
 - **No auth is intentional for now** (owner's local tool). That holds only while the API is
   reachable from localhost only: compose binds `127.0.0.1` and `make run` binds `localhost`.
   Exposing it anywhere else requires D08 first.
+  Localhost doesn't stop the owner's own browser: any website could make it send
+  cross-site requests to the API, and DNS rebinding can also read responses (found
+  2026-12-11). **Cross-site writes are closed** (#35): the `SameOrigin` middleware uses Go's
+  `http.CrossOriginProtection` and rejects them with 403. DNS rebinding stays open until
+  D08, accepted by the owner. D08 closes it **only if the token travels in the
+  `Authorization` header, never in a cookie**. A custom header forces a CORS preflight,
+  which we don't answer, and a rebinding page has no token.
+- **No CORS** (owner, 2026-12-11), now and after D08: the API sends no
+  `Access-Control-*` headers and doesn't answer preflights. The test console is
+  same-origin (nginx serves `/` and proxies `/api`, D09), and real API clients are
+  servers, which CORS doesn't affect. Never add `Access-Control-Allow-Origin: *` to make
+  something work. If a browser frontend on another origin is ever needed, that's a new
+  decision: an explicit origin allowlist from config (`CORS_ALLOWED_ORIGINS`),
+  `Vary: Origin`, preflight handling, and no credentials unless cookies are used.
+  CORS doesn't protect writes; that's what the header-only token above is for.
 - **No way to create senders is intentional for now.** Senders exist only through the
   migration seed or SQL. Sender management (at least create) is to be added; the D08
   design note covers it together with token issuance.
@@ -396,29 +433,37 @@ this is low priority; details go in a short design note when it's scheduled.
 ## D11: Configuration (ACCEPTED)
 
 **Loading.**
-- `getEnvInt` / `getEnvDuration` return `(value, error)`. `NewConfig` collects every
-  problem with `errors.Join` and reports them all at startup, each with its key name.
-- Existing keys keep their format (`HTTP_TIMEOUT` is in seconds). New duration keys use Go
-  duration strings (`1s`, `2m`).
-- Defaults exist only for non-secret keys and are logged at Info. Secrets have no defaults
-  and are never logged, not even in parse errors. They use `config.Secret`.
+- **Loading and `validate()` stay as they are** (owner, 2026-12-15): the first error stops
+  the start, and `getEnvInt` returns -1 for a bad number, which `validate()` then refuses.
+  Two rewrites that listed every error at once were rejected as over-engineered. A new
+  setting is a field, a `getEnv...` line and an `if` in `validate()`.
+- `HTTP_*` timeouts are whole seconds (`HTTP_TIMEOUT`, `HTTP_SHUTDOWN_TIMEOUT`). The `SMS_*`
+  keys from the D07 design may need finer values; their format is decided with that branch.
+- Defaults are logged at Info, secrets never. `DB_USER`, `DB_PASS` and `DB_NAME` have no
+  defaults (owner, 2026-12-15): a forgotten login stops the start. The same goes for provider
+  credentials (D10), which are required only if `SMS_PROVIDER` selects that provider. They use
+  `config.Secret`. The `GATEWAY_*` placeholders stay until D10 deletes them.
+- With `SMS_PROVIDER` unset or `dryrun`, startup logs a warning that no messages will be sent,
+  and `docker-compose.yml` passes the `SMS_*` and provider variables to the container, so a
+  server can't run as dry-run unnoticed (D10 branch).
+- **Known gap in `config.Secret`** (owner, 2026-12-15): it only hides itself in exported
+  fields. Never log or print a struct that holds a config or a secret in an unexported
+  field (`api`, the gateways). See notes.md.
 - Structs: `HTTPConfig`, `DBConfig`, `SMSConfig` (provider and worker settings), and one
   struct per provider. `GATEWAY_*` and `GatewayConfig` go away with the generic gateway
   (D10). `.env_example` and the `api` environment in `docker-compose.yml` (today only
   `DB_*`, `HTTP_ADDRESS`, `HTTP_PORT`) are updated in the same branch.
-- **Debug log of the config (owner, 2026-12-10).** Put `slog.Debug("api config", "cfg", cfg)`
-  back at the end of `NewConfig` (#16 removed it). It's safe: `Secret` is redacted by tint
-  (the `-debug` handler), JSON and text alike (verified 2026-12-10). The branch adds two
-  tests: a tint case in `TestSlogDoesNotLeak`, and a reflection test that fails if any
+- **Debug log of the config (owner, 2026-12-10; added in #34).**
+  `slog.Debug("api config", "cfg", cfg)` at the end of `NewConfig`. It's safe: `Secret` is redacted by tint
+  (the `-debug` handler), JSON and text alike (verified 2026-12-10). Tests: a
+  tint case in `TestSlogDoesNotLeak`, and, with the first provider credentials (D10), a
+  reflection test that fails if any
   `Config` field whose name contains `Pass`, `Token`, `Secret` or `Key` is not a
   `config.Secret`, so a new provider credential can't slip into the debug log as a plain
   string.
 
-**Validation** (`validate()` is a pure function, unit-tested table-driven):
-- Ports (`HTTP_PORT`, `DB_PORT`): 1–65535. Today 0 is accepted.
-- `HTTP_ADDRESS`, `DB_HOST`: not empty and a bare host or IP (no scheme, no port).
-- `HTTP_TIMEOUT` > 0. Over 5 min only gets a warning (as now).
-- `DB_USER`, `DB_NAME`, `DB_PASS`: required and not empty. `DB_NAME` isn't checked today.
+**Validation** (applies to new keys; the existing checks stay as they are):
+- `HTTP_SHUTDOWN_TIMEOUT` > 0: 0 would cut off every running request.
 - `SMS_PROVIDER`: one of the known names (D10). Unknown → startup fails. Only the
   selected provider's credentials are required; its base URL must parse and use `https`.
 - `SMS_ALLOWED_PREFIXES` (D06): if set, each comma-separated entry is `+` and 1–6 digits.
@@ -445,16 +490,19 @@ Decided by the owner 2026-12-04.
   (at most 20 s) → `db.Close()`. `http.ErrServerClosed` is the normal exit (code 0).
 - The HTTP part can ship before D07. The current goroutine sends will still be lost on
   shutdown until the D07 worker replaces them; that is accepted.
-- docker-compose `stop_grace_period: 40s` for `api` (separate infra change, needs the
-  brief to allow it).
+- docker-compose `stop_grace_period: 30s` for `api` (owner, 2026-12-15). Enough for HTTP
+  alone. **The worker branch must revisit it:** 15 s + 20 s is more than 30 s, so either the
+  worker's limit goes down or the grace period goes up.
+- The shutdown timeout moves from a constant to `HTTPConfig` (owner, 2026-12-15):
+  `HTTP_SHUTDOWN_TIMEOUT`, whole seconds, default 15 (#34).
 
 ## D14: HTTP server and router (ACCEPTED)
 
 - Stay on the stdlib `ServeMux` with method and path patterns. No chi or other router.
   Middleware is plain `http.Handler` wrapping, composed in `cmd/api.go`.
-- Server settings: `ReadHeaderTimeout` 5 s, `ReadTimeout` and `WriteTimeout` =
-  `HTTP_TIMEOUT`, `IdleTimeout` 120 s, `MaxHeaderBytes` 16 KiB. The new values are
-  constants in `cmd/api.go`, not config.
+- Server settings: `ReadHeaderTimeout` 5 s, `ReadTimeout` = `HTTP_TIMEOUT`, `WriteTimeout` =
+  `HTTP_TIMEOUT` + 5 s (D15), `IdleTimeout` 120 s, `MaxHeaderBytes` 16 KiB. The fixed values
+  are constants in `cmd/api.go`, not config.
 - `GET /status` stays a liveness check: 200, no body, no DB call. A readiness check with
   a DB ping is DEFERRED. Wiring it to the Docker healthcheck would restart the API when
   the DB is down, which is the wrong reaction.
@@ -463,17 +511,22 @@ Decided by the owner 2026-12-04.
 
 - Use `pgxpool.ParseConfig` instead of `pgxpool.New`: `MaxConns` 10,
   `MaxConnIdleTime` 5 min, `MaxConnLifetime` 1 h, and
-  `ConnConfig.RuntimeParams["statement_timeout"] = "10s"` as a backstop against
-  runaway queries. This fixes the Known Bug "DB pool has no query timeout".
+  `ConnConfig.RuntimeParams["statement_timeout"]` = `HTTP_TIMEOUT` + 5 s (owner, 2026-12-16)
+  as a backstop against runaway queries. This fixes the Known Bug "DB pool has no query
+  timeout". It has to be longer than `HTTP_TIMEOUT`: otherwise it ends slow requests first,
+  and they become a 500.
 - Connect and ping with a 5 s timeout context instead of `context.Background()`.
-- **Request deadline (improvement to be made, owner 2026-12-10).** Passing the request `ctx`
-  everywhere is right, but nothing puts a deadline on it. `WriteTimeout` doesn't cancel it
+- **Request deadline (owner 2026-12-10, done in #35).** Passing the request `ctx`
+  everywhere is right, but nothing put a deadline on it. `WriteTimeout` doesn't cancel it
   (verified); only a client disconnect does, which then aborts the query or the pool wait
-  (verified). So a slow query or an exhausted pool lasts as long as the caller waits:
-  through nginx 60 s and then an HTML 504, and a client without a timeout waits indefinitely.
-  Fix: a small middleware sets `context.WithTimeout` on every request (10 s, always below
-  `HTTP_TIMEOUT`, a constant next to the D14 values). Waiting for a connection and the
-  query then end with `DeadlineExceeded`, which becomes 503 (D21). `statement_timeout`
+  (verified). So a slow query or an exhausted pool lasted as long as the caller waited:
+  through nginx 60 s and then an HTML 504, and without a client timeout indefinitely.
+  The `Deadline` middleware now sets `context.WithTimeout` on every request. **The limit is
+  `HTTP_TIMEOUT`** (owner, 2026-12-16), and the server's `WriteTimeout` is `HTTP_TIMEOUT` plus
+  a 5 s margin set in code. Two separate settings could contradict each other: with both at
+  10 s the client got an empty reply (tested). `HTTP_TIMEOUT` must be above 0; its default
+  goes from 30 to 10 in `feat/sms-gateway`. Waiting for a connection and the query then end
+  with `DeadlineExceeded`, today a 408, later 503 (D21). `statement_timeout`
   stays as the backstop for background work (the D07 worker), which has no client to
   disconnect. The comment at `internal/repository/repository.go:17-18` ("until the HTTP
   server's write timeout closes the client connection") is inaccurate and goes with
@@ -608,8 +661,9 @@ Decided by the owner 2026-12-04, after checking the API against RFC 9110.
    through a small wrapper in `cmd/api.go` and return the same `{status, message}` body.
    405 keeps its `Allow` header. Today Go's `ServeMux` answers both in `text/plain`
    (verified). This finishes the old "no mixed text and json" note.
-6. **nginx errors are JSON too.** `error_page` for 429, 502, 503 and 504 returns the same
-   body shape, and 429 adds `Retry-After`. Infra change, its own branch.
+6. **nginx errors are JSON too.** `error_page` for 413, 429, 502, 503 and 504 returns the
+   same body shape, and 429 adds `Retry-After`. Infra change, its own branch, which can
+   also set nginx's outer body limit (D06).
 7. **The 202 body states the status:** `"status": "pending"` next to `message_id` and
    `status_url` (D07a), as §15.3.3 asks ("describe the request's current status").
 
@@ -627,28 +681,35 @@ without a charset, 413 (D06), RFC 3339 timestamps.
 
 ## Planned order
 
-Updated 2026-12-10. **Done:** decisions (#19), `chore/remove-dead-code` (#20), S17/S01
-notes (#21), `refactor/d01-contact` (#22), `refactor/d01-group` (#23). **Waiting for a
-PR:** `chore/ui-track`.
+Updated 2026-12-16. **SMS sending comes first, then the infra it needs** (owner, 2026-12-15).
+Everything else waits until real SMS work.
 
-1. **Open decisions:** none.
-2. **Can start now, no shared code files (about 3 at a time):**
-   - `fix/contact-validation`, `fix/group-validation` (D05; un-skip the whitespace tests)
-   - `fix/graceful-shutdown` (D13 HTTP part, D14 server settings: `cmd/main.go`, `cmd/api.go`)
-   - `fix/db-pool-timeouts` (D15 pool settings and `statement_timeout`:
-     `internal/repository/repository.go`)
+**Done:** #19-#28 (decisions, D01 for contact and group, console, Makefile, shared input
+rules, fuzz tests), D05 for group and contact (#29, #30), D05 follow-ups (#31), readable test
+names (#32), graceful shutdown (#33), shutdown timeout and database login in config (#34),
+request deadline and cross-origin check (#35). **Waiting for a PR:** `docs/sms-design` (D07
+design, Twilio facts), `docs/d03-types`.
+
+1. **SMS, in this order:**
+   - `feat/sms-gateway`: the D10 interface and the dry-run gateway
+   - the first real gateway. Provider **open**: Finnish operators block unregistered senders
+     since 2026-11-02, so Twilio needs a registered sender first. Candidate: SMSGate, an
+     Android app that sends from the owner's own SIM.
+   - `fix/db-pool-timeouts` (D15) before the worker, which has no client that could disconnect
+   - the D07 slices: schema, store, worker, `POST /send_message`
+2. **After SMS works, no shared code files (about 3 at a time):**
+   - `feat/body-limit` (D06: middleware, `cmd/api.go`, every `error.go`)
    - `feat/log-status` (S17: `internal/middleware`)
-   - `chore/nginx-json-errors` (D21 item 6, nginx only)
+   - `chore/nginx-json-errors` (D21 item 6, plus nginx's outer body limit
+     `client_max_body_size 64k`; nginx only)
    - `fix/sender-delete-restrict` (D12, as the next migration)
 3. **Then, one after another where they share files:**
-   - `fix/http-conformance` after the D05 branches (D21 items 1–3 and the D21 mapping
+   - `refactor/dto-rename` (D03 names: `group.Member`,
+     `contact.GroupRef`; contact and group `handlers.go`, `service.go`, `repository.go`
+     and the integration tests). Not at the same time as `fix/http-conformance` (same
+     `handlers.go`); either order.
+   - `fix/http-conformance` (D21 items 1–3 and the D21 mapping
      tests: contact and group `handlers.go`, `error.go` and a unit test file each; the sms
      side ships with D07)
-   - `feat/body-limit` after `fix/http-conformance` and `fix/graceful-shutdown` (D06 body
-     limit: middleware, `cmd/api.go`, every `error.go`; the recipient caps ship with D07)
-   - `feat/request-deadline` after `fix/graceful-shutdown` and `feat/log-status` (D15
-     request deadline: `internal/middleware`, `cmd/api.go`)
    - the router JSON wrapper (D21 item 5) after `feat/body-limit` (`cmd/api.go`)
-4. **SMS:** D11 config refactor (including the `NewConfig` debug log) → D10 gateway and
-   dry-run → D07 design doc → D07 branches (D16 included; needs `chore/ui-track` merged).
-5. **Later, low priority:** D08 (then JWT if wanted), the D17 items, D19, D20.
+4. **Later, low priority:** D08 (then JWT if wanted), the D17 items, D19, D20.

@@ -125,13 +125,26 @@ Benefits: no `type` string for callers to know or get wrong, no switch in servic
 - Status endpoint `GET /status` could also check DB connectivity. (`cmd/api.go`) → **D14**: `/status` stays liveness-only; a readiness check is deferred.
 - SMS gateway: in reality multiple providers would be configured and selected from config. `routerGateway` stub exists but does nothing. (`internal/sms/gateway.go`, `cmd/api.go`) → **D10**: one provider chosen by `SMS_PROVIDER`; the router stub is deleted; routing is deferred.
 - `GatewayConfig` holds both user/pass and token fields — some providers use one, some the other. Consider a typed secret wrapper that doesn't print to logs. (`config/config.go`) Secret wrapper done (`config.Secret`, fix/secret-redaction). → **D11**: `GatewayConfig` is replaced by one struct per provider.
-- `getEnvInt` returns `-1` on parse failure to signal `validate()` of a bad value — this is fragile. Consider returning `(int, error)` instead. (`config/config.go`) → **D11**.
-- Put back the `NewConfig` debug log of the whole config (`slog.Debug("api config", "cfg", cfg)`, removed in #16); `Secret` makes it safe. → **D11** (with a tint test and a secret-field guard test).
+- `getEnvInt` returns `-1` on parse failure to signal `validate()` of a bad value — this is fragile. Consider returning `(int, error)` instead. (`config/config.go`) → **D11**: stays as it is (owner, 2026-12-15).
+- **`config.Secret` leaks from unexported fields** (found by the owner, tested 2026-12-15; known risk, not fixed). `fmt` can't call methods on
+  anything inside an unexported field, so `%v`, `%+v`, `%#v` and the slog text handler print the raw value. JSON logs leave it out. Affected:
+  `api.config` (`cmd/api.go`) and the gateways' `cfg` (`internal/sms/gateway.go`). Nothing logs them today: **don't log or print these structs.**
+  Possible fix: keep the text behind a pointer inside a `Secret` struct (tested, doesn't leak; a struct with a plain string still does).
+- **Do in `feat/sms-gateway`: `HTTP_TIMEOUT` default 30 → 10** (owner, 2026-12-16; D15), in `config.go` and `.env_example`, plus a
+  `TestValidate` row "HTTP timeout 0" → `invalid HTTP timeout`. Left out of #35 to avoid a conflict with #34.
+- **Do in `feat/sms-gateway`: clean up `config/secret_test.go`** (owner, 2026-12-16; the branch edits `testConfig()` anyway).
+  - `TestStructsDoNotLeak` only covers exported fields: rename it to `TestExportedFieldsDoNotLeak` and point to the known gap above.
+  - Drop its separate `db` struct (`cfg` already contains a `DBConfig`) and the inner loop over four strings (all of them contain `rawSecret`).
+  - `TestSlogDoesNotLeak`: the `text` row can go, the API only logs through tint (`-debug`) and JSON.
+- Put back the `NewConfig` debug log of the whole config (`slog.Debug("api config", "cfg", cfg)`, removed in #16); `Secret` makes it safe. → **D11**. **Done** (#34); the secret-field guard test comes with the first provider credentials (D10).
 - HTTP timeout is the same value for Read, Write, and Idle — consider splitting these. (`cmd/api.go`) → **D14**.
+- **Reminder: request body limit** (owner, 2026-12-11; D06). Not done yet: Go has no limit and nginx's default is 1 MB. Add the 64 KiB `http.MaxBytesReader` middleware (413 `request body too large`) in `feat/body-limit`. nginx can also get `client_max_body_size 64k;` as an outer limit in `chore/nginx-json-errors`.
 
 ### Graceful Shutdown
 
 **Decided: D13** (shutdown order: HTTP, then worker, then DB). The text below is the original analysis.
+**HTTP part done** (#33). Its tests were dropped on purpose (owner, 2026-12-15): unit
+and integration tests were mixed. Write them again with the D07 worker, which changes the shutdown anyway.
 
 Currently there is **no graceful shutdown**. `run()` in `cmd/api.go` calls `server.ListenAndServe()` which blocks forever, and `main()` has no signal handling. A `SIGTERM` (docker stop, systemd, Ctrl+C) immediately kills the process.
 
@@ -159,6 +172,7 @@ What needs to be added:
 **SMS repository DTOs** — three types in `internal/sms/repository.go` have `// check consistent naming` markers: `ContactDTO`, `GroupContactDTO`, and `RecipientDTO`. The core question is whether the repo layer should return full row structs (like it does for `Message` and `Group`) or stripped-down DTOs. Currently it does both inconsistently: `Message` and `Contact` are full rows, while `ContactDTO`/`GroupContactDTO`/`RecipientDTO` are partial. Decision needed: pick one style for all types coming out of the repo layer.
 
 **Decided (2026-12-04):** the owner approved renaming the `*DTO` types to the D03 convention, including the Swagger-visible ones, provided Swagger still works. Conditions and scheduling: see D03 in `docs/decisions.md`.
+Not done yet (checked 2026-12-10). Names: `group.ContactDTO` → `group.Member`, `contact.GroupDTO` → `contact.GroupRef`; branch `refactor/dto-rename` after the D05 branches. D03 also gained (2026-12-10): rows with internal or secret columns get their own response type (first D07, D08); repo methods switch to explicit arguments with D08; request type names stay.
 
 ~~**`ContactID` parameter casing**~~ **Done** (checked 2026-12-04: `internal/group/service.go:163` uses `contactID`). Original note: in `internal/group/service.go`, the method implementations `addContact` and `removeContact` use `ContactID` (capital C) as the parameter name, but the interface declaration uses `contactID` (lowercase). This compiles fine since parameter names in interface declarations are optional, but the impl is inconsistent with Go convention for unexported identifiers. Should be `contactID`.
 
@@ -324,6 +338,8 @@ The send flow is: parse request → split into contactIDs/groupIDs → fetch pho
   Why: `middleware.Log` (`internal/middleware/middleware.go:21-25`) logs method, path and duration only; the `// catch http status` comment (`:33`) shows the intent. Failed requests can't be found or correlated in logs.
   Proposal: wrap the `ResponseWriter` to capture the status, add an `X-Request-ID` (generated with `uuid.New` if absent) to the log line and the response. Pairs with D21 item 5 (same wrapper idea).
   Status: **approved by the owner 2026-12-10** (capture the response status in the request log; request ID optional, decided in the brief). Branch `feat/log-status` after `chore/remove-dead-code` merges (same file).
+  Request ID (owner asked 2026-12-16): same branch. Always generate it ourselves, never take it from the client. It goes into the request log line and the `X-Request-ID` response header. Putting it on *every* log line is a separate, later step: the `Logger` interface has no `ctx`, so about 50 calls would change.
+  Also in this branch: a test that `/status` isn't logged, and readable durations in the JSON log (`duration` and `limit` are nanoseconds today).
 - [S18] Seed sender lives in a schema migration (DB; impact: low; effort: S)
   Why: `migrations/001_create_sender.up.sql:9-17` inserts the `1111…` "Default" sender with a placeholder hash and a fixed phone number, so every environment gets it, and tests depend on it (`defaultSenderID`).
   Proposal: fine for the local tool. Before any shared or production use, move it to a dev/test seed step and keep migrations schema-only.
