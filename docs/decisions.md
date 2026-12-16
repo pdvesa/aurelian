@@ -355,7 +355,7 @@ this is low priority; details go in a short design note when it's scheduled.
   struct per provider. `GATEWAY_*` and `GatewayConfig` go away with the generic gateway
   (D10). `.env_example` and the `api` environment in `docker-compose.yml` (today only
   `DB_*`, `HTTP_ADDRESS`, `HTTP_PORT`) are updated in the same branch.
-- **Debug log of the config (owner, 2026-12-10; added in `fix/shutdown-timeout-config`).**
+- **Debug log of the config (owner, 2026-12-10; added in #34).**
   `slog.Debug("api config", "cfg", cfg)` at the end of `NewConfig`. It's safe: `Secret` is redacted by tint
   (the `-debug` handler), JSON and text alike (verified 2026-12-10). Tests: a
   tint case in `TestSlogDoesNotLeak`, and, with the first provider credentials (D10), a
@@ -396,7 +396,7 @@ Decided by the owner 2026-12-04.
   alone. **The worker branch must revisit it:** 15 s + 20 s is more than 30 s, so either the
   worker's limit goes down or the grace period goes up.
 - The shutdown timeout moves from a constant to `HTTPConfig` (owner, 2026-12-15):
-  `HTTP_SHUTDOWN_TIMEOUT`, whole seconds, default 15, in `fix/shutdown-timeout-config`.
+  `HTTP_SHUTDOWN_TIMEOUT`, whole seconds, default 15 (#34).
 
 ## D14: HTTP server and router (ACCEPTED)
 
@@ -588,13 +588,11 @@ Everything else waits until real SMS work.
 
 **Done:** #19-#28 (decisions, D01 for contact and group, console, Makefile, shared input
 rules, fuzz tests), D05 for group and contact (#29, #30), D05 follow-ups (#31), readable test
-names (#32), graceful shutdown (#33). **Waiting for a PR:** `fix/shutdown-timeout-config` (D13), `feat/request-guards`,
-`docs/d07-design`, `docs/twilio-verified`, `docs/d03-types`.
+names (#32), graceful shutdown (#33), shutdown timeout and database login in config (#34),
+request deadline and cross-origin check (#35). **Waiting for a PR:** `docs/sms-design` (D07
+design, Twilio facts), `docs/d03-types`.
 
 1. **SMS, in this order:**
-   - `fix/shutdown-timeout-config`: the shutdown timeout moves to config (D13)
-   - `feat/request-guards`: the request deadline (D15) and the cross-origin check (D08), both
-     middleware (owner, 2026-12-15). `feat/body-limit` (D06) follows right after.
    - `feat/sms-gateway`: the D10 interface and the dry-run gateway
    - the first real gateway. Provider **open**: Finnish operators block unregistered senders
      since 2026-11-02, so Twilio needs a registered sender first. Candidate: SMSGate, an
@@ -602,6 +600,7 @@ names (#32), graceful shutdown (#33). **Waiting for a PR:** `fix/shutdown-timeou
    - `fix/db-pool-timeouts` (D15) before the worker, which has no client that could disconnect
    - the D07 slices: schema, store, worker, `POST /send_message`
 2. **After SMS works, no shared code files (about 3 at a time):**
+   - `feat/body-limit` (D06: middleware, `cmd/api.go`, every `error.go`)
    - `feat/log-status` (S17: `internal/middleware`)
    - `chore/nginx-json-errors` (D21 item 6, plus nginx's outer body limit
      `client_max_body_size 64k`; nginx only)
