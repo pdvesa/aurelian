@@ -109,8 +109,19 @@ docs/providers/      per-provider API facts (send, webhook, auth, config), lead-
   start, assert status code AND body. Pure logic (dedup, validation) and handler
   error paths with a stub repository get plain unit tests in other `*_test.go`
   files without the build tag.
-- **Comments:** the codebase has informal comments and TODOs. Leave ones you didn't
-  touch. When you finish a TODO, remove its comment and tick it in `notes.md`.
+- **Test style:** `internal/middleware/middleware_test.go` is the model. Readable beats
+  short, there are no line limits.
+  - Each test reads top to bottom: set up, run, check. Some repetition is fine.
+  - Names say what should happen: "keeps a cancelled parent cancelled and does not log it".
+  - Tables are fine: name the fields, and use separate tables (allowed, rejected) instead
+    of `if`s in the loop.
+  - Keep helpers few and small, with a short comment and `t.Helper()`.
+  - Anything with time uses `testing/synctest`, never real sleeps. It doesn't work with
+    real network or database calls.
+- **Comments:** write some, keep them short. Explain why, not what: a reason, a trap, a
+  unit, a decision number. Exported functions and test helpers get one or two lines. Don't
+  describe the code line by line. The codebase has informal comments and TODOs: leave ones
+  you didn't touch. When you finish a TODO, remove its comment and tick it in `notes.md`.
 
 ## Hard rules
 
