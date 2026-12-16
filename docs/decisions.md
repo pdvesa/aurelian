@@ -395,8 +395,7 @@ this is low priority; details go in a short design note when it's scheduled.
   message status reflects it (D07). When a provider has none, `sent` is the final state (owner note in
   `docs/providers/README.md`). The webhook endpoint (signature check, replay protection,
   new status values) is designed once the provider doc is verified.
-- Twilio specifics are not decided until the lead has verified
-  `docs/providers/twilio.md` (currently a skeleton marked unverified).
+- Twilio facts are verified in `docs/providers/twilio.md` (send part checked 2026-12-15).
 
 ## D11: Configuration (ACCEPTED)
 
