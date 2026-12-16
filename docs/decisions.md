@@ -467,8 +467,8 @@ this is low priority; details go in a short design note when it's scheduled.
 - `SMS_PROVIDER`: one of the known names (D10). Unknown → startup fails. Only the
   selected provider's credentials are required; its base URL must parse and use `https`.
 - `SMS_ALLOWED_PREFIXES` (D06): if set, each comma-separated entry is `+` and 1–6 digits.
-- Worker numbers (D07): > 0 with sane upper bounds (concurrency ≤ 100, batch ≤ 1000).
-  Durations > 0. Claim TTL > gateway timeout.
+- Worker numbers (D07): > 0 with sane upper bounds (concurrency ≤ 100). Durations > 0.
+  Claim TTL > gateway timeout + 10 s.
 
 ## D12: Data retention and delete semantics (ACCEPTED)
 
@@ -485,14 +485,15 @@ Decided by the owner 2026-12-04.
 ## D13: Process lifecycle and graceful shutdown (ACCEPTED)
 
 - `main` creates the root context with `signal.NotifyContext(SIGINT, SIGTERM)`.
-- Shutdown order: signal → `server.Shutdown` with a 15 s timeout (stop accepting, finish
-  in-flight requests) → cancel the worker context and wait for `worker.run` to return
-  (at most 20 s) → `db.Close()`. `http.ErrServerClosed` is the normal exit (code 0).
+- Shutdown order: the signal stops both at the same time, `server.Shutdown` with a 15 s timeout
+  (stop accepting, finish in-flight requests) and the worker (no new claims, finish running
+  sends, at most 20 s) → wait for both → `db.Close()`. `http.ErrServerClosed` is the normal
+  exit (code 0).
 - The HTTP part can ship before D07. The current goroutine sends will still be lost on
   shutdown until the D07 worker replaces them; that is accepted.
 - docker-compose `stop_grace_period: 30s` for `api` (owner, 2026-12-15). Enough for HTTP
-  alone. **The worker branch must revisit it:** 15 s + 20 s is more than 30 s, so either the
-  worker's limit goes down or the grace period goes up.
+  alone, and for the worker too: both stop at the same time, so it's 20 s in total and not
+  15 s + 20 s (lead, 2026-12-16).
 - The shutdown timeout moves from a constant to `HTTPConfig` (owner, 2026-12-15):
   `HTTP_SHUTDOWN_TIMEOUT`, whole seconds, default 15 (#34).
 
@@ -687,16 +688,17 @@ Everything else waits until real SMS work.
 **Done:** #19-#28 (decisions, D01 for contact and group, console, Makefile, shared input
 rules, fuzz tests), D05 for group and contact (#29, #30), D05 follow-ups (#31), readable test
 names (#32), graceful shutdown (#33), shutdown timeout and database login in config (#34),
-request deadline and cross-origin check (#35). **Waiting for a PR:** `docs/sms-design` (D07
-design, Twilio facts), `docs/d03-types`.
+request deadline and cross-origin check (#35), type names (#36), notes cleanup (#37).
+**Waiting for a PR:** `docs/sms-design` (D07 design, Twilio facts).
 
 1. **SMS, in this order:**
    - `feat/sms-gateway`: the D10 interface and the dry-run gateway
-   - the first real gateway. Provider **open**: Finnish operators block unregistered senders
-     since 2026-11-02, so Twilio needs a registered sender first. Candidate: SMSGate, an
-     Android app that sends from the owner's own SIM.
    - `fix/db-pool-timeouts` (D15) before the worker, which has no client that could disconnect
    - the D07 slices: schema, store, worker, `POST /send_message`
+   - the first real gateway, last (owner, 2026-12-16): until `POST /send_message` there is no
+     recipient limit, and these messages cost money. Provider **open**: Finnish operators block
+     unregistered senders since 2026-11-02, so Twilio needs a registered sender first.
+     Candidate: SMSGate, an Android app that sends from the owner's own SIM.
 2. **After SMS works, no shared code files (about 3 at a time):**
    - `feat/body-limit` (D06: middleware, `cmd/api.go`, every `error.go`)
    - `feat/log-status` (S17: `internal/middleware`)
