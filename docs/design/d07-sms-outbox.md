@@ -1,6 +1,7 @@
 # D07 design: persistent SMS outbox and worker
 
-Status: **agreed with the owner** (2026-12-10; open questions decided in §14). Written by
+Status: **agreed with the owner** (2026-12-10; open questions decided in §14). Checked
+against the code and corrected 2026-12-16 (§14.4). Written by
 the lead; briefs for D07 are written from this file. Decisions it implements: D07, D07a, D16, D10,
 D06 (caps), D05 (message rules), D13 (worker shutdown), D21 (status codes), D03 (split
 interfaces), D11 (config).
@@ -8,7 +9,9 @@ interfaces), D11 (config).
 ## 1. Goals and non-goals
 
 Goals:
-- No send is lost on restart or crash.
+- No send is lost on restart or crash. The only exception: sends that were running when the
+  process died (at most `SMS_WORKER_CONCURRENCY`) become `failed`, because nobody knows
+  whether the provider got them.
 - A paid SMS is never sent twice when the outcome is ambiguous (at-most-once on doubt).
 - Bounded work: a fixed number of concurrent gateway calls, timeouts on every call.
 - Status is visible per message and per recipient (`GET /messages/{id}`).
@@ -29,15 +32,15 @@ Request:
 1. `req.validate()` (D05, D06):
    - `message`: not whitespace-only, ≤ 1028 characters, control characters only `\n`/`\r`.
    - `sender_id` not `uuid.Nil`.
-   - at least one of `contact_ids` / `group_ids` non-empty; duplicate IDs removed;
-     `len(contact_ids) + len(group_ids)` ≤ 100, else `ErrTooManyRecipients` (400).
+   - at least one of `contact_ids` / `group_ids` non-empty;
+     `len(contact_ids) + len(group_ids)` ≤ 100, else `ErrTooManyRecipients` (400). The limit
+     counts the IDs as sent; duplicates are removed after it (D16).
 2. `resolver.senderNumber(ctx, senderID)`: not found → `ErrSenderNotFound` (400, D21).
 3. `resolver.resolve(ctx, contactIDs, groupIDs)` → recipients `[{contact_id, group_id, number}]`
    plus `notFound{contact_ids, group_ids}`. A group that exists but has no members is
    *not* "not found"; it just contributes nothing.
 4. Per recipient, before anything is stored:
-   - the stored number goes through `normalizeNumber` (D05; sms gets its own copy of the
-     contact package's function, since D02 forbids importing it); not E.164 → recipient is
+   - the stored number goes through `validate.PhoneNumber` (D05); not E.164 → recipient is
      stored as `failed`, `error_message = "invalid number"`, never sent;
    - if `SMS_ALLOWED_PREFIXES` is set and the number matches none → stored as `failed`,
      `"destination not allowed"`, never sent; the rest of the message goes out (D06; §14.1).
@@ -98,8 +101,10 @@ golang-migrate runs a file as one statement batch. So nothing in this file may r
 `status = 'sending'`.
 
 Down: drop the three indexes and three columns; set any `sending` rows back to `pending`;
-recreate `recipient_status_enum` without `sending` (rename old type, create new, `ALTER
-COLUMN ... TYPE ... USING status::text::recipient_status_enum`, drop old). The two data
+recreate `recipient_status_enum` without `sending` (rename old type, create new, drop the
+column default, `ALTER COLUMN ... TYPE ... USING status::text::recipient_status_enum`, set the
+default `'pending'` again, drop old). With the default in place Postgres refuses the type
+change. The two data
 updates (zero UUID, legacy cutover) are **not** reversed; the PR must say so (D18 exception).
 
 `messages.status` and `message_status_enum` become unused. Today's send path still inserts
@@ -161,16 +166,19 @@ FROM due, messages m, senders s
 WHERE r.id = due.id AND m.id = r.message_id AND s.id = m.sender_id
 RETURNING r.id, r.message_id, r.phone_number, r.attempts, m.body, s.phonenumber
 ```
-`$1` = the worker's clock, `$2` = batch size. `SKIP LOCKED` lets several API instances run
+`$1` = the worker's clock, `$2` = `SMS_WORKER_CONCURRENCY` (§7). `SKIP LOCKED` lets several API instances run
 workers without claiming the same row. All worker SQL takes `now` as a parameter; no
 `NOW()` in worker queries (testable with a fixed clock).
 
 ## 7. One worker pass: `processBatch(ctx) (int, error)`
 
 1. If `ctx` is done, return 0 (stop claiming on shutdown).
-2. `claimDue` with a 5 s DB timeout.
-3. For each claimed row, acquire the semaphore (`SMS_WORKER_CONCURRENCY`) and start a
-   goroutine that:
+2. `claimDue` with `limit = SMS_WORKER_CONCURRENCY` and
+   `context.WithTimeout(context.WithoutCancel(ctx), 5s)`. The worker only claims what it sends
+   right away, so no claimed row waits for its turn. Rows it hasn't claimed stay `pending` and
+   survive a restart or crash. (The first version claimed 50 and sent 10 at a time: after a
+   crash the 40 waiting ones would have become `failed` without being sent.)
+3. For each claimed row, start a goroutine that:
    - has `defer recover()`: a panic logs Error with `recipient_id` and marks the
      recipient `failed`, `"internal error"` (ambiguous → at-most-once);
    - sends with `context.WithTimeout(context.WithoutCancel(ctx), SMS_GATEWAY_TIMEOUT)`, so
@@ -188,7 +196,8 @@ workers without claiming the same row. All worker SQL takes `now` as a parameter
    `backoff(n) = min(30s · 2^(n−1), 15 min)`. `error_message` never contains the phone
    number, the body or the provider's response text (personal data, size); at most 1028
    characters.
-4. Wait for all goroutines.
+4. Wait for all goroutines. One slow send holds up the next claim; that's accepted, and more
+   concurrency is the fix if it ever matters.
 5. Return the number of claimed rows.
 
 ## 8. Message status (derived) and stale claims
@@ -198,6 +207,7 @@ retries, stale recovery and later the webhooks only ever write recipient rows; t
 second copy to keep in sync. `getMessage` computes it with the recipients:
 ```sql
 SELECT CASE
+  WHEN count(*) = 0                                                THEN 'failed'
   WHEN count(*) FILTER (WHERE status IN ('pending','sending')) > 0 THEN 'pending'
   WHEN count(*) FILTER (WHERE status = 'sent') = count(*)          THEN 'sent'
   WHEN count(*) FILTER (WHERE status = 'sent') = 0                 THEN 'failed'
@@ -205,7 +215,9 @@ SELECT CASE
 FROM message_recipients WHERE message_id = $1
 ```
 Rule (§14.2): any recipient still `pending`/`sending` → `pending`; all `sent` → `sent`;
-none `sent` → `failed`; otherwise `partial`. Recipients stored as `failed` at creation
+none `sent` → `failed`; otherwise `partial`. A message without recipients is `failed`: the new
+code can't create one, but today's code saves the message and its recipients separately, so
+old ones can exist. Recipients stored as `failed` at creation
 (§2 step 4) count as failed, so "some rejected, the rest sent" is `partial`. Webhooks
 (D10) later extend this one rule (`delivered`/`undelivered`). Cost: at most 1000 rows per
 message (D06) through the `message_id` index. If filtering or listing messages by status
@@ -222,22 +234,24 @@ died after the provider accepted it).
 processBatch(ctx)`; on error log it and wait one poll interval; if `n == 0` wait one poll
 interval (`select` on `ctx.Done()` and a timer); every 30 iterations `recoverStale`.
 
-`main` (after `fix/graceful-shutdown`): start `go worker.run(ctx)` with the signal context
-and a `done` channel. Shutdown order: `server.Shutdown` (15 s) → wait for `done` (at most
-20 s; in-flight sends finish under their own timeouts) → `db.Close()`. compose's
-`stop_grace_period: 40s` covers both.
+`main` starts `go worker.run(ctx)` with the signal context and a `done` channel. The signal
+stops the HTTP server and the worker **at the same time**: `server.Shutdown`
+(`HTTP_SHUTDOWN_TIMEOUT`, 15 s) and the worker's last pass (claim 5 s + send
+`SMS_GATEWAY_TIMEOUT` + record 5 s = 20 s) overlap. `main` waits for both, at most 20 s after
+the signal, then calls `db.Close()`. That fits in compose's `stop_grace_period: 30s`. A
+gateway timeout above 15 s would need a longer grace period. Messages accepted while the
+server shuts down stay `pending` and go out after the restart.
 
 ## 10. Configuration (D11)
 
 | Key | Default | Rule |
 |---|---|---|
 | `SMS_PROVIDER` | `dryrun` | known provider name (D10) |
-| `SMS_WORKER_CONCURRENCY` | 10 | 1–100 |
-| `SMS_WORKER_BATCH` | 50 | 1–1000 |
+| `SMS_WORKER_CONCURRENCY` | 10 | 1–100; also how many rows one pass claims (§7) |
 | `SMS_WORKER_POLL` | `1s` | > 0 |
 | `SMS_MAX_ATTEMPTS` | 5 | 1–20 |
 | `SMS_GATEWAY_TIMEOUT` | `10s` | > 0 |
-| `SMS_CLAIM_TTL` | `2m` | > gateway timeout + 5 s |
+| `SMS_CLAIM_TTL` | `2m` | > gateway timeout + 10 s (claim and record, 5 s each) |
 | `SMS_ALLOWED_PREFIXES` | empty (all allowed, startup warning) | each `+` and 1–6 digits (D06) |
 
 ## 11. Errors and status codes (D21)
@@ -257,16 +271,17 @@ and a `done` channel. Shutdown order: `server.Shutdown` (15 s) → wait for `don
 
 ## 12. Testing
 
-- **Unit:** `validate` (message rules, caps, dedup of IDs), `normalizeNumber`,
-  `backoff`, outcome classification, `deduplicateByPhone`; handlers with a stub service
+- **Unit:** `validate` (message rules, caps, dedup of IDs), `backoff`, outcome classification, `deduplicateByPhone`; handlers with a stub service
   in-process (`httptest.NewRecorder`, no server; notes S21).
 - **Integration (real DB, fake gateway, fixed clock):** `createMessage` is atomic (a
   failing batch leaves no message row); `claimDue` never hands the same row to two
-  parallel `processBatch` calls; retry scheduling by advancing the clock; attempts
+  parallel `processBatch` calls; one pass claims at most `SMS_WORKER_CONCURRENCY` rows and the
+  rest stay `pending`; retry scheduling by advancing the clock; attempts
   exhausted → failed; unknown outcome → failed, not retried; `recoverStale`;
   a panicking gateway marks the recipient failed and the process survives;
   `GET /messages/{id}` shape; the 202 body; the derived message status for each case
-  (some pending/sending, all sent, none sent, mixed, rejected-at-creation plus sent).
+  (some pending/sending, all sent, none sent, mixed, rejected-at-creation plus sent, no
+  recipients).
 - **Lifecycle:** `run` returns after cancel; an in-flight send (fake gateway blocks on a
   channel) completes and is recorded before `run` returns. Channels and `select` with a
   timeout, no `time.Sleep`.
@@ -275,17 +290,22 @@ and a `done` channel. Shutdown order: `server.Shutdown` (15 s) → wait for `don
 
 ## 13. Slices (branches, in order; all go through test-engineer and reviewer)
 
-0. **D11 config refactor** (`refactor/config`): `(value, error)` parsing, no secret
-   defaults, the SMS keys above, validation, the `NewConfig` debug log and its tests.
+The config work that used to be slice 0 is done in a smaller form (#34, D11). Each slice adds
+the §10 keys it uses.
+
 1. **D10 gateway** (`feat/sms-gateway`): new interface, dry-run gateway, sentinels, delete
    the old gateways; adapt today's send goroutine to the new interface so nothing breaks.
 2. **Migration** (`feat/sms-outbox-schema`): §4. The owner applies it from the branch (D18).
 3. **Repository** (`feat/sms-outbox-store`): both interfaces' SQL (§5, §6, §8), with
    integration tests. Needs 2 applied.
-4. **Worker** (`feat/sms-worker`): §7–§9, wiring in `main`. Needs 3 and `fix/graceful-shutdown`.
+4. **Worker** (`feat/sms-worker`): §7–§9, wiring in `main`. Needs 3 and
+   `fix/db-pool-timeouts` (D15).
 5. **API switch** (`feat/send-message`): §2, §3, D16 route and body, remove the goroutine
    and `/send_sms`, update the UI console and README; plus the small migration that drops
    `messages.status` and `message_status_enum` (§4; number assigned in the brief).
+6. **First real gateway** (`feat/sms-gateway-<provider>`, D10): last on purpose (owner,
+   2026-12-16). Before slice 5 the send path has no recipient limit, and these messages cost
+   money. The provider isn't chosen yet.
 
 ## 14. Decisions (owner, 2026-12-10)
 
@@ -300,3 +320,6 @@ and a `done` channel. Shutdown order: `server.Shutdown` (15 s) → wait for `don
    `messages.status` and `message_status_enum` are dropped in slice 5. Rejected
    alternative: a stored aggregate kept in sync by a roll-up on every path (more code, can
    drift; fast filtering by status isn't needed today).
+4. **Corrections after checking the code** (owner, 2026-12-16): claim only what is sent right
+   away, no `SMS_WORKER_BATCH` (§7); a message without recipients is `failed` (§8); the real
+   gateway comes last (§13).
