@@ -25,7 +25,7 @@ Design decisions live in [`docs/decisions.md`](docs/decisions.md) (D01–D18, re
   as long as the caller waits (nginx: 60 s, then HTML 504; a client without a timeout: indefinitely).
   Fix: set `pool_max_conn_idle_time`, `pool_max_conn_lifetime`, or use `pgxpool.ParseConfig` to configure timeouts.
   **Decided: D15** (`ParseConfig`, pool limits, `statement_timeout`, plus a request-deadline middleware as an
-  improvement to be made) and **D21** (`DeadlineExceeded`, `Canceled`, pg `57014` and connection failure → 503).
+  improvement to be made; the request-deadline part is done in `feat/request-guards`) and **D21** (`DeadlineExceeded`, `Canceled`, pg `57014` and connection failure → 503).
 
 - **Foreign key cascade on sender delete kills messages** (`migrations/005_create_message.up.sql`):
   `ON DELETE CASCADE` on `messages.sender_id` means deleting a sender wipes all message history.
