@@ -1,6 +1,7 @@
 # D07 design: persistent SMS outbox and worker
 
-Status: **agreed with the owner** (2026-12-10; open questions decided in §14). Checked
+Status: **agreed with the owner** (2026-12-10; questions decided in §14), except the form of the
+worker loop, which is **OPEN** (§9, §14.5). Checked
 against the code and corrected 2026-12-16 (§14.4). Written by
 the lead; briefs for D07 are written from this file. Decisions it implements: D07, D07a, D16, D10,
 D06 (caps), D05 (message rules), D13 (worker shutdown), D21 (status codes), D03 (split
@@ -174,16 +175,17 @@ FROM due, messages m, senders s
 WHERE r.id = due.id AND m.id = r.message_id AND s.id = m.sender_id
 RETURNING r.id, r.message_id, r.phone_number, r.attempts, m.body, s.phonenumber
 ```
-`$1` = the worker's clock. `SKIP LOCKED` keeps the workers from claiming the same row, also
+`$1` = the worker's clock. `SKIP LOCKED` keeps two claims from getting the same row, also
 when several copies of the program run. All worker SQL takes `now` as a parameter; no
 `NOW()` in worker queries (testable with a fixed clock).
 
 ## 7. One send: `processNext(ctx) (bool, error)`
 
-`SMS_WORKER_CONCURRENCY` workers run side by side (§9). Each one claims **one** recipient,
-sends it, saves the result and takes the next. A slow send only holds up its own worker, and
-no claimed row ever waits for its turn. Rows nobody has claimed stay `pending` and survive a
-restart or crash.
+Claims **one** recipient, sends it and saves the result. At most `SMS_WORKER_CONCURRENCY` run at
+the same time. A row is only claimed when it can be sent right away, so a slow send never holds
+up other claimed rows. Rows nobody has claimed stay `pending` and survive a restart or crash.
+These steps are the same for both loops in §9. With the semaphore loop, steps 1–2 run in the
+loop and step 3 in a goroutine, so the function is cut in two there.
 
 1. If `ctx` is done, return `false` (no new claims on shutdown).
 2. `claimNext` with `context.WithTimeout(context.WithoutCancel(ctx), 5s)`. Nothing due →
@@ -238,17 +240,26 @@ died after the provider accepted it).
 
 ## 9. Run loop and lifecycle (D13)
 
-`Run(ctx) error` calls `recoverStale` once, starts `SMS_WORKER_CONCURRENCY` workers, calls
-`recoverStale` every 30 s, and when `ctx` is done waits for all workers to finish.
+`Run(ctx) error` calls `recoverStale` once and then every 30 s, runs the sending loop until `ctx`
+is done, and then waits for all running sends. After an error (logged) or when nothing is due,
+the loop waits one poll interval (`select` on `ctx.Done()` and a timer).
 
-Each worker loops until `ctx` is done: `found, err := processNext(ctx)`; on an error it logs it
-and waits one poll interval; if nothing was due it waits one poll interval (`select` on
-`ctx.Done()` and a timer). When idle, 10 workers run 10 small indexed queries per second;
-that's accepted.
+**OPEN: the form of the loop.** The owner decides before slice 4 (§13):
+
+| | Worker pool | Semaphore loop |
+|---|---|---|
+| How | `SMS_WORKER_CONCURRENCY` goroutines, each calls `processNext` again and again | one loop: wait for a free slot, claim one row, send it in a new goroutine, which frees the slot |
+| Idle | one small query per worker and poll interval (10 per second) | one query per poll interval |
+| Code | each worker is a plain loop | the slot must be freed on every path: nothing due, claim error, panic |
+
+Both claim one row per free slot and have the same limit, crash behaviour and shutdown. The
+schema, the SQL, the store interface and the settings don't depend on the choice. With the
+semaphore, the slot must be taken **before** the claim: otherwise claimed rows wait, and a crash
+marks them `failed` without sending them.
 
 `main` starts `go worker.Run(ctx)` with the signal context and a `done` channel. The signal
-stops the HTTP server and the workers **at the same time**: `server.Shutdown`
-(`HTTP_SHUTDOWN_TIMEOUT`, 15 s) and each worker's last send (claim 5 s + send
+stops the HTTP server and the worker **at the same time**: `server.Shutdown`
+(`HTTP_SHUTDOWN_TIMEOUT`, 15 s) and the last running sends (claim 5 s + send
 `SMS_GATEWAY_TIMEOUT` + record 5 s = 20 s) overlap. `main` waits for both, at most 20 s after
 the signal, then closes both DB pools. That fits in compose's `stop_grace_period: 30s`. A
 gateway timeout above 15 s would need a longer grace period. Messages accepted while the
@@ -270,7 +281,7 @@ To keep that cheap, the worker shares only the logger with the HTTP side:
 
 Split it when an API deploy must not pause sending, or when the worker has to be scaled or
 restarted on its own. Running several copies of the API isn't a reason by itself: they don't
-claim the same rows (§6). But every copy brings its own workers, so sends at the same time =
+claim the same rows (§6). But every copy brings its own worker, so sends at the same time =
 copies × `SMS_WORKER_CONCURRENCY`, which matters if the provider limits it.
 
 ## 10. Configuration (D11)
@@ -278,7 +289,7 @@ copies × `SMS_WORKER_CONCURRENCY`, which matters if the provider limits it.
 | Key | Default | Rule |
 |---|---|---|
 | `SMS_PROVIDER` | `dryrun` | known provider name (D10) |
-| `SMS_WORKER_CONCURRENCY` | 10 | 1–100, number of workers (§7) |
+| `SMS_WORKER_CONCURRENCY` | 10 | 1–100, sends at the same time (§7) |
 | `SMS_WORKER_POLL` | `1s` | > 0 |
 | `SMS_MAX_ATTEMPTS` | 5 | 1–20 |
 | `SMS_GATEWAY_TIMEOUT` | `10s` | > 0 |
@@ -313,7 +324,7 @@ copies × `SMS_WORKER_CONCURRENCY`, which matters if the provider limits it.
   `GET /messages/{id}` shape; the 202 body; the derived message status for each case
   (some pending/sending, all sent, none sent, mixed, rejected-at-creation plus sent, no
   recipients).
-- **Lifecycle:** `Run` returns after cancel; one blocked send doesn't stop the other workers; an in-flight send (fake gateway blocks on a
+- **Lifecycle:** `Run` returns after cancel; one blocked send doesn't stop the others; an in-flight send (fake gateway blocks on a
   channel) completes and is recorded before `Run` returns. Channels and `select` with a
   timeout, no `time.Sleep`.
 - **Fake gateway** (test files only): records calls behind a mutex; per-number behaviour:
@@ -331,7 +342,8 @@ the §10 keys it uses.
 3. **Repository** (`feat/sms-outbox-store`): all three interfaces' SQL (§5, §6, §8), with
    integration tests. Needs 2 applied. The methods go on a new type, because today's
    `PGXRepository` already has a `createMessage`; slice 5 deletes the old type and its DTOs.
-4. **Worker** (`feat/sms-worker`): §7, §8 (`recoverStale`) and `Run` from §9, with tests. `main`
+4. **Worker** (`feat/sms-worker`): §7, §8 (`recoverStale`) and `Run` from §9, with tests. The
+   form of the loop must be decided first (§9). `main`
    does **not** start it yet: today's goroutine sends the same `pending` rows, so every message
    would go out twice. Needs 3 and `fix/db-pool-timeouts` (D15).
 5. **API switch** (`feat/send-message`): §2, §3, D16 route and body, remove the goroutine
@@ -357,7 +369,6 @@ the §10 keys it uses.
 4. **Corrections after checking the code** (owner, 2026-12-16): claim only what is sent right
    away, no `SMS_WORKER_BATCH` (§7); a message without recipients is `failed` (§8); the real
    gateway comes last (§13).
-5. **A pool of workers** (owner, 2026-12-17, §7): each worker claims and sends one recipient at a
-   time. Replaces one loop that claimed 10 and waited for all of them, where one slow send
-   held up the other nine.
+5. **OPEN: worker pool or semaphore loop** (§9). Decided so far (owner, 2026-12-17): not one loop
+   that claims 10 and waits for all of them, because one slow send holds up the other nine.
 6. **The worker stays in the API process for now, ready to be split off** (owner, 2026-12-17, §9).

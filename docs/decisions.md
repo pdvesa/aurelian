@@ -295,9 +295,10 @@ the owner 2026-12-10; briefs are written from it.
   (message and recipient rows, claim, record). Today one interface does both. The split
   costs almost nothing during the rewrite and keeps each part replaceable and testable on
   its own (D20).
-- **Worker:** a pool of workers in the API process. Each claims one due row atomically
+- **Worker:** runs in the API process. It claims one due row per free slot atomically
   (`FOR UPDATE SKIP LOCKED`, which makes several instances safe), sends it and records
-  the result. It shares only the logger with the HTTP side, so it can become its own service
+  the result, with a fixed number of sends at the same time. **OPEN:** worker pool or semaphore
+  loop, decided before `feat/sms-worker` (design §9). It shares only the logger with the HTTP side, so it can become its own service
   later (owner, 2026-12-17; design §9). That covers our part (accepted or rejected by the provider).
   Real delivery outcomes arrive later through the provider's status webhook when there is
   one (D10), and also only update recipient rows.
