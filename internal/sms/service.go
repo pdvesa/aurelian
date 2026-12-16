@@ -58,9 +58,9 @@ type SendSMSRequest struct {
 }
 
 func NewService(g smsGateway, r repository, l logging.Logger) service {
-	if l == nil {
+	if g == nil || r == nil || l == nil {
 		panic("no nils please")
-	} // could use default logger if nil
+	}
 	return &svc{
 		gateway: g,
 		repo:    r,
@@ -224,7 +224,7 @@ func (s *svc) sendSMS(ctx context.Context, req SendSMSRequest) error {
 
 				status := messageSent
 				errMsg := ""
-				err := s.gateway.sendSMS(gatewayCtx, from, r.Number, msg.Body)
+				res, err := s.gateway.send(gatewayCtx, outboundSMS{From: from, To: r.Number, Body: msg.Body})
 				if err != nil {
 					s.log.Error("sms send failed", "recipient_id", r.RecipientID, "err", err)
 					status = messageFailed
@@ -234,7 +234,7 @@ func (s *svc) sendSMS(ctx context.Context, req SendSMSRequest) error {
 
 				updateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 				defer cancel()
-				err = s.repo.updateRecipient(updateCtx, r.RecipientID, string(status), errMsg)
+				err = s.repo.updateRecipient(updateCtx, r.RecipientID, string(status), errMsg, s.gateway.name(), res.ProviderMessageID)
 				if err != nil {
 					// this should be fatal or critical
 					s.log.Error("failed to update recipient status", "recipient_id", r.RecipientID, "err", err)

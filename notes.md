@@ -11,11 +11,7 @@ Tick an item when it's done. The lead moves ticked items to the archive.
 ## Open bugs
 
 - **A panic in the send goroutine stops the whole server** (`internal/sms/service.go:208`).
-  `net/http` only recovers panics in the request's own goroutine. Not reachable with today's
-  wiring, but `sms.NewService(nil, ...)` is accepted and crashes on the first send.
-  → nil checks in `feat/sms-gateway` (D03), `recover` in the worker (D07).
-- **The gateway ignores its timeout and the provider's answer** (`internal/sms/gateway.go:63,71,77`).
-  Every answer is stored as `sent`, even a rejection. → the code is deleted in `feat/sms-gateway`.
+  `net/http` only recovers panics in the request's own goroutine. → `recover` in the worker (D07).
 - **`POST /send_sms` with an unknown `sender_id` returns 500** (`internal/sms/service.go:181`, `:199`).
   The foreign key fails before the sender lookup runs. → 400 in `POST /send_message` (D07, D21).
 - **An empty or too long `message` reaches the DB** (`internal/sms/handlers.go:53`). An empty one is
@@ -39,12 +35,12 @@ Tick an item when it's done. The lead moves ticked items to the archive.
 The order is in `docs/decisions.md` › Planned order.
 
 ### `feat/sms-gateway` (D10, D11)
-- [ ] Delete `genericGateway`, `routerGateway`, `GatewayConfig` and all `GATEWAY_*` settings.
-- [ ] `sms.NewService` only checks the logger for nil. Check the gateway and the repository too (D03).
-- [ ] Dry-run logs a warning at startup. `docker-compose.yml` passes `SMS_PROVIDER` to the container.
-- [ ] `HTTP_TIMEOUT` default 30 → 10 (owner, 2026-12-16; D15), in `config.go` and `.env_example`, plus a
+- [x] Delete `genericGateway`, `routerGateway`, `GatewayConfig` and all `GATEWAY_*` settings.
+- [x] `sms.NewService` only checks the logger for nil. Check the gateway and the repository too (D03).
+- [x] Dry-run logs a warning at startup. `docker-compose.yml` passes `SMS_PROVIDER` to the container.
+- [x] `HTTP_TIMEOUT` default 30 → 10 (owner, 2026-12-16; D15), in `config.go` and `.env_example`, plus a
   `TestValidate` row "HTTP timeout 0" → `invalid HTTP timeout`.
-- [ ] Clean up `config/secret_test.go` (owner, 2026-12-16):
+- [x] Clean up `config/secret_test.go` (owner, 2026-12-16):
   - `TestStructsDoNotLeak` only covers exported fields: rename it to `TestExportedFieldsDoNotLeak`
     and point to the known gap below.
   - Drop its separate `db` struct and the inner loop over four strings (all contain `rawSecret`).
@@ -116,7 +112,7 @@ The order is in `docs/decisions.md` › Planned order.
 
 - **`config.Secret` leaks from unexported fields** (found by the owner, tested 2026-12-15; known risk, not fixed). `fmt` can't call methods on
   anything inside an unexported field, so `%v`, `%+v`, `%#v` and the slog text handler print the raw value. JSON logs leave it out. Affected:
-  `api.config` (`cmd/api.go`) and the gateways' `cfg` (`internal/sms/gateway.go`). Nothing logs them today: **don't log or print these structs.**
+  `api.config` (`cmd/api.go`). Nothing logs them today: **don't log or print these structs.**
   Possible fix: keep the text behind a pointer inside a `Secret` struct (tested, doesn't leak; a struct with a plain string still does).
 
 ---

@@ -72,8 +72,9 @@ func (a *api) setup() http.Handler {
 	// mux.HandleFunc("DELETE /groups/{id}/contacts/bulk", groupHandler.RemoveContactFromGroupBulk)
 
 	// setup sms and endpoint(s)
-	// now the address, name etc. are configable, in reality i guess choose the provider(s) from config
-	smsGateway := sms.NewGenericGateway(a.config.Gateway, a.logger)
+	// dryrun is the only provider so far (config refuses any other); a switch on
+	// config.SMS.Provider comes with the first real one (D10).
+	smsGateway := sms.NewDryrunGateway(a.logger)
 	smsRepo := sms.NewPGXRepository(a.database, a.logger)
 	smsService := sms.NewService(smsGateway, smsRepo, a.logger)
 	smsHandler := sms.NewHandler(smsService, a.logger)

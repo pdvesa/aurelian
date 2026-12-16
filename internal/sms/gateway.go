@@ -1,79 +1,19 @@
 package sms
 
-import (
-	"aurelian/config"
-	"aurelian/internal/logging"
-	"context"
-)
+import "context"
 
-type routerGateway struct {
-	cfg config.GatewayConfig
-	log logging.Logger
-	// placeholder
+// outboundSMS is one message to one recipient.
+type outboundSMS struct {
+	From, To, Body string
 }
 
-type genericGateway struct {
-	cfg config.GatewayConfig
-	log logging.Logger
-	// placeholder
+// sendResult is the provider's answer when it has accepted a message.
+type sendResult struct {
+	ProviderMessageID string
 }
 
-// this will need config, read at startup and i guess save at creation
-// for placeholder hardcode needed ones
+// smsGateway sends one message through one provider. name() is stored with each recipient.
 type smsGateway interface {
-	sendSMS(ctx context.Context, from, number, message string) error
-}
-
-func NewRouterGateway(c config.GatewayConfig, l logging.Logger) smsGateway {
-	return &routerGateway{
-		cfg: c,
-		log: l,
-	}
-}
-
-func (s *routerGateway) sendSMS(ctx context.Context, from, number, message string) error {
-	return nil
-}
-
-func NewGenericGateway(c config.GatewayConfig, l logging.Logger) smsGateway {
-	return &genericGateway{
-		cfg: c,
-		log: l,
-	}
-}
-
-func (s *genericGateway) sendSMS(ctx context.Context, from, to, message string) error {
-	return nil
-	/*s.log.Debug("Gateway hit")
-
-	data := map[string]string{
-		"To":      to,
-		"From":    from,
-		"Message": message,
-	}
-
-	body, err := json.Marshal(data)
-	if err != nil {
-		return fmt.Errorf("sendSMS: %w", err)
-	}
-
-	req, err := http.NewRequest("POST", s.cfg.Address, bytes.NewReader(body))
-	if err != nil {
-		return fmt.Errorf("sendSMS: %w", err)
-	}
-
-	req.SetBasicAuth(s.cfg.User, s.cfg.Password.Reveal())
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("sendSMS: %w", err)
-	}
-	defer resp.Body.Close()
-
-	//if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-	//	return fmt.Errorf("sendSMS: gateway returned %d", resp.StatusCode)
-	//}
-
-	return nil*/
+	send(ctx context.Context, msg outboundSMS) (sendResult, error)
+	name() string
 }

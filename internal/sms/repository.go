@@ -16,7 +16,7 @@ type repository interface {
 	getGroupContacts(ctx context.Context, groupIDs []uuid.UUID) ([]GroupContactDTO, error)
 	createMessage(ctx context.Context, senderID uuid.UUID, body string) (Message, error)
 	createRecipients(ctx context.Context, messageID uuid.UUID, recipients []RecipientDTO) ([]RecipientDTO, error)
-	updateRecipient(ctx context.Context, id uuid.UUID, status, errMsg string) error
+	updateRecipient(ctx context.Context, id uuid.UUID, status, errMsg, providerName, providerMessageID string) error
 	getSenderNumber(ctx context.Context, senderID uuid.UUID) (string, error)
 	// updateMessage()
 } // check consistent naming
@@ -249,20 +249,24 @@ func (repo *PGXRepository) createRecipients(ctx context.Context, messageID uuid.
 	return output, nil
 }
 
-func (repo *PGXRepository) updateRecipient(ctx context.Context, id uuid.UUID, status, errMsg string) error {
+func (repo *PGXRepository) updateRecipient(ctx context.Context, id uuid.UUID, status, errMsg, providerName, providerMessageID string) error {
 	// could do some magic here to decide if sent is stamped or not, idc
 	const query = `
 		UPDATE message_recipients
 		SET status = $2::recipient_status_enum,
 			error_message = $3,
+			provider_name = $4,
+			provider_message_id = NULLIF($5, ''),
 			sent_at = CASE WHEN $2 = 'sent' THEN NOW() ELSE NULL END
 		WHERE id = $1`
 
 	ct, err := repo.db.Exec(ctx,
 		query,
-		id,     //$1
-		status, //$2
-		errMsg, //$3
+		id,                //$1
+		status,            //$2
+		errMsg,            //$3
+		providerName,      //$4
+		providerMessageID, //$5
 	)
 	if err != nil {
 		return fmt.Errorf("updateRecipient: %w", err)

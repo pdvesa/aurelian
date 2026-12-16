@@ -13,12 +13,11 @@ import (
 const timeoutNotify time.Duration = 300 * time.Second
 
 type Config struct {
-	HTTP    HTTPConfig
-	DB      DBConfig
-	Gateway GatewayConfig
+	HTTP HTTPConfig
+	DB   DBConfig
+	SMS  SMSConfig
 	// JWTSecret []byte
 	// Auth AuthConfig
-	// SMS  SMSConfig
 }
 
 type HTTPConfig struct {
@@ -39,15 +38,9 @@ type DBConfig struct {
 	// etc
 }
 
-type GatewayConfig struct {
-	Address   string
-	User      string
-	Password  Secret
-	AuthToken Secret
-	//	AuthType  string
+type SMSConfig struct {
+	Provider string
 }
-
-// generic struct, some providers use user,pass some token, some all 3
 
 /*type AuthConfig struct {
 	JWTSecret []byte
@@ -58,7 +51,7 @@ func NewConfig() (Config, error) {
 		HTTP: HTTPConfig{
 			Address:         getEnv("HTTP_ADDRESS", "localhost"),
 			Port:            getEnvInt("HTTP_PORT", 8080),
-			Timeout:         time.Duration(getEnvInt("HTTP_TIMEOUT", 30)) * time.Second,
+			Timeout:         time.Duration(getEnvInt("HTTP_TIMEOUT", 10)) * time.Second,
 			ShutdownTimeout: time.Duration(getEnvInt("HTTP_SHUTDOWN_TIMEOUT", 15)) * time.Second,
 		},
 		DB: DBConfig{
@@ -68,11 +61,8 @@ func NewConfig() (Config, error) {
 			Password: Secret(os.Getenv("DB_PASS")), // no defaults, fail here if wrong db
 			Name:     os.Getenv("DB_NAME"),         // no defaults, fail here if wrong db
 		},
-		Gateway: GatewayConfig{
-			Address:   getEnv("GATEWAY_ADDRESS", "sms.real.gateway"),
-			User:      getEnv("GATEWAY_USER", "user"),
-			Password:  getEnvSecret("GATEWAY_PASS", "pass"),
-			AuthToken: getEnvSecret("GATEWAY_TOKEN", "empty"),
+		SMS: SMSConfig{
+			Provider: getEnv("SMS_PROVIDER", "dryrun"),
 		},
 	}
 
@@ -121,18 +111,9 @@ func (cfg Config) validate() error {
 		return fmt.Errorf("empty db name")
 	}
 
-	// gateway stuff
-	if cfg.Gateway.Address == "" {
-		return fmt.Errorf("empty gateway address")
-	}
-	if cfg.Gateway.User == "" {
-		return fmt.Errorf("empty gateway user")
-	}
-	if cfg.Gateway.Password == "" {
-		return fmt.Errorf("empty gateway password")
-	}
-	if cfg.Gateway.AuthToken == "" {
-		return fmt.Errorf("empty gateway token")
+	// sms stuff
+	if cfg.SMS.Provider != "dryrun" {
+		return fmt.Errorf("unknown SMS provider %q", cfg.SMS.Provider)
 	}
 
 	return nil
@@ -146,17 +127,6 @@ func getEnv(key, defaultVal string) string {
 
 	slog.Info("using default value for", "key", key, "value", defaultVal)
 	return defaultVal
-}
-
-// getEnvSecret is like getEnv but never logs the default value.
-func getEnvSecret(key, defaultVal string) Secret {
-	val := os.Getenv(key)
-	if val != "" {
-		return Secret(val)
-	}
-
-	slog.Info("using default value for", "key", key)
-	return Secret(defaultVal)
 }
 
 // getEnvInt returns -1 on parse failure so that validate() catches it as an invalid port/timeout.
