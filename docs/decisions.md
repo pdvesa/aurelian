@@ -122,16 +122,15 @@ rewrite. Lint enforcement (depguard) is suggestion S04 and needs the owner.
   contact is in: ID, name and `sender_id`).
   A rename brief's DONE WHEN includes:
   - every swag annotation that names a renamed type is updated
-    (`internal/contact/handlers.go:231`, `internal/group/handlers.go:301`), and
+    (`internal/contact/handlers.go:207`, `internal/group/handlers.go:280`), and
     `grep -rn 'DTO' internal/` finds nothing stale;
   - `swag init -g cmd/main.go -o /tmp/swag-<slug> --outputTypes json` succeeds, and the
     generated `swagger.json` defines the new names and none of the old ones. Output goes
     to `/tmp`, because the generated files aren't tracked (S07).
 
   Full pipeline, not the trivial lane. The contact and group renames didn't make it into
-  the D01 branches; they get their own branch, `refactor/dto-rename`, after the D05
-  branches merge (same `handlers.go` Swagger blocks). The sms types are renamed during the
-  D07 rewrite.
+  the D01 branches; they get their own branch, `refactor/dto-rename`. The sms types are
+  renamed during the D07 rewrite.
 
 ## D04: Error handling and error responses (ACCEPTED)
 
@@ -189,8 +188,8 @@ Approved by the owner 2026-12-04, kept separate from D05.
 
 - Every request body is wrapped in `http.MaxBytesReader` at **64 KiB** by a middleware.
   Exceeding it returns **413** with the sentinel `request body too large`; each package's
-  `handleError` gets an `ErrBodyTooLarge` case before `ErrInvalidJSON`. Added with the
-  next middleware expansion (owner, 2026-12-11). nginx may also set
+  `handleError` gets an `ErrBodyTooLarge` case before `ErrInvalidJSON`. Not done
+  yet: own branch, `feat/body-limit`, after SMS works. nginx may also set
   `client_max_body_size 64k` as an outer limit (`chore/nginx-json-errors`). The Go limit
   stays, so the API protects itself without nginx too.
 - Send endpoint (`POST /send_message`, D16): at most **100** IDs in the request, and at most **1000** unique
@@ -254,14 +253,13 @@ this is low priority; details go in a short design note when it's scheduled.
 - **No auth is intentional for now** (owner's local tool). That holds only while the API is
   reachable from localhost only: compose binds `127.0.0.1` and `make run` binds `localhost`.
   Exposing it anywhere else requires D08 first.
-  Localhost doesn't stop the owner's own browser: until D08, any website can make it send
+  Localhost doesn't stop the owner's own browser: any website could make it send
   cross-site requests to the API, and DNS rebinding can also read responses (found
-  2026-12-11). Accepted by the owner until D08, since no paid provider is wired yet. Before
-  the first real gateway, Go's `http.CrossOriginProtection` is added as a middleware
-  (owner, 2026-12-15): it rejects cross-site writes from a browser with 403. DNS rebinding
-  stays open until D08. D08 closes both **only if the token travels in the `Authorization` header, never in a
-  cookie**. A custom header forces a CORS preflight, which we don't answer, and a
-  rebinding page has no token.
+  2026-12-11). **Cross-site writes are closed** (#35): the `SameOrigin` middleware uses Go's
+  `http.CrossOriginProtection` and rejects them with 403. DNS rebinding stays open until
+  D08, accepted by the owner. D08 closes it **only if the token travels in the
+  `Authorization` header, never in a cookie**. A custom header forces a CORS preflight,
+  which we don't answer, and a rebinding page has no token.
 - **No CORS** (owner, 2026-12-11), now and after D08: the API sends no
   `Access-Control-*` headers and doesn't answer preflights. The test console is
   same-origin (nginx serves `/` and proxies `/api`, D09), and real API clients are
@@ -402,9 +400,9 @@ Decided by the owner 2026-12-04.
 
 - Stay on the stdlib `ServeMux` with method and path patterns. No chi or other router.
   Middleware is plain `http.Handler` wrapping, composed in `cmd/api.go`.
-- Server settings: `ReadHeaderTimeout` 5 s, `ReadTimeout` and `WriteTimeout` =
-  `HTTP_TIMEOUT`, `IdleTimeout` 120 s, `MaxHeaderBytes` 16 KiB. The new values are
-  constants in `cmd/api.go`, not config.
+- Server settings: `ReadHeaderTimeout` 5 s, `ReadTimeout` = `HTTP_TIMEOUT`, `WriteTimeout` =
+  `HTTP_TIMEOUT` + 5 s (D15), `IdleTimeout` 120 s, `MaxHeaderBytes` 16 KiB. The fixed values
+  are constants in `cmd/api.go`, not config.
 - `GET /status` stays a liveness check: 200, no body, no DB call. A readiness check with
   a DB ping is DEFERRED. Wiring it to the Docker healthcheck would restart the API when
   the DB is down, which is the wrong reaction.
@@ -413,22 +411,22 @@ Decided by the owner 2026-12-04.
 
 - Use `pgxpool.ParseConfig` instead of `pgxpool.New`: `MaxConns` 10,
   `MaxConnIdleTime` 5 min, `MaxConnLifetime` 1 h, and
-  `ConnConfig.RuntimeParams["statement_timeout"] = "10s"` as a backstop against
-  runaway queries. This fixes the Known Bug "DB pool has no query timeout". It must be longer
-  than `HTTP_TIMEOUT`, or it ends slow requests first and they become a 500; settle the value
-  in `fix/db-pool-timeouts`.
+  `ConnConfig.RuntimeParams["statement_timeout"]` = `HTTP_TIMEOUT` + 5 s (owner, 2026-12-16)
+  as a backstop against runaway queries. This fixes the Known Bug "DB pool has no query
+  timeout". It has to be longer than `HTTP_TIMEOUT`: otherwise it ends slow requests first,
+  and they become a 500.
 - Connect and ping with a 5 s timeout context instead of `context.Background()`.
-- **Request deadline (improvement to be made, owner 2026-12-10).** Passing the request `ctx`
-  everywhere is right, but nothing puts a deadline on it. `WriteTimeout` doesn't cancel it
+- **Request deadline (owner 2026-12-10, done in #35).** Passing the request `ctx`
+  everywhere is right, but nothing put a deadline on it. `WriteTimeout` doesn't cancel it
   (verified); only a client disconnect does, which then aborts the query or the pool wait
-  (verified). So a slow query or an exhausted pool lasts as long as the caller waits:
-  through nginx 60 s and then an HTML 504, and a client without a timeout waits indefinitely.
-  Fix: a small middleware sets `context.WithTimeout` on every request. **The limit is
+  (verified). So a slow query or an exhausted pool lasted as long as the caller waited:
+  through nginx 60 s and then an HTML 504, and without a client timeout indefinitely.
+  The `Deadline` middleware now sets `context.WithTimeout` on every request. **The limit is
   `HTTP_TIMEOUT`** (owner, 2026-12-16), and the server's `WriteTimeout` is `HTTP_TIMEOUT` plus
   a 5 s margin set in code. Two separate settings could contradict each other: with both at
   10 s the client got an empty reply (tested). `HTTP_TIMEOUT` must be above 0; its default
-  goes from 30 to 10. Waiting for a connection and the
-  query then end with `DeadlineExceeded`, which becomes 503 (D21). `statement_timeout`
+  goes from 30 to 10 in `feat/sms-gateway`. Waiting for a connection and the query then end
+  with `DeadlineExceeded`, today a 408, later 503 (D21). `statement_timeout`
   stays as the backstop for background work (the D07 worker), which has no client to
   disconnect. The comment at `internal/repository/repository.go:17-18` ("until the HTTP
   server's write timeout closes the client connection") is inaccurate and goes with
@@ -583,7 +581,7 @@ without a charset, 413 (D06), RFC 3339 timestamps.
 
 ## Planned order
 
-Updated 2026-12-15. **SMS sending comes first, then the infra it needs** (owner, 2026-12-15).
+Updated 2026-12-16. **SMS sending comes first, then the infra it needs** (owner, 2026-12-15).
 Everything else waits until real SMS work.
 
 **Done:** #19-#28 (decisions, D01 for contact and group, console, Makefile, shared input

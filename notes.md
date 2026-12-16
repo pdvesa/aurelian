@@ -331,7 +331,8 @@ The send flow is: parse request → split into contactIDs/groupIDs → fetch pho
   Why: `middleware.Log` (`internal/middleware/middleware.go:21-25`) logs method, path and duration only; the `// catch http status` comment (`:33`) shows the intent. Failed requests can't be found or correlated in logs.
   Proposal: wrap the `ResponseWriter` to capture the status, add an `X-Request-ID` (generated with `uuid.New` if absent) to the log line and the response. Pairs with D21 item 5 (same wrapper idea).
   Status: **approved by the owner 2026-12-10** (capture the response status in the request log; request ID optional, decided in the brief). Branch `feat/log-status` after `chore/remove-dead-code` merges (same file).
-  Request ID (owner asked 2026-12-16): same branch. Always generate it ourselves, never take it from the client. It goes into the request log line and the `X-Request-ID` response header. Putting it on *every* log line is a separate, later step: the `Logger` interface has no `ctx`, so about 40 calls would change.
+  Request ID (owner asked 2026-12-16): same branch. Always generate it ourselves, never take it from the client. It goes into the request log line and the `X-Request-ID` response header. Putting it on *every* log line is a separate, later step: the `Logger` interface has no `ctx`, so about 50 calls would change.
+  Also in this branch: a test that `/status` isn't logged, and readable durations in the JSON log (`duration` and `limit` are nanoseconds today).
 - [S18] Seed sender lives in a schema migration (DB; impact: low; effort: S)
   Why: `migrations/001_create_sender.up.sql:9-17` inserts the `1111…` "Default" sender with a placeholder hash and a fixed phone number, so every environment gets it, and tests depend on it (`defaultSenderID`).
   Proposal: fine for the local tool. Before any shared or production use, move it to a dev/test seed step and keep migrations schema-only.
