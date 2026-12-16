@@ -51,7 +51,15 @@ The order is in `docs/decisions.md` › Planned order.
   - `TestSlogDoesNotLeak`: the `text` row can go, the API only logs through tint and JSON.
 
 ### First real gateway (D10)
-- [ ] Choose the provider (owner).
+- [ ] Choose the provider (owner). Research from 2026-12-15, nothing was sent or signed up for:
+  - **SMSGate** (Android app, sends from the owner's own SIM): own text, free, HTTP API with Basic auth
+    and JSON, signed webhooks. Traficom says consumer subscriptions aren't affected by the sender
+    rules; that this covers an app is our reading. Open: does the owner have an Android phone for it?
+  - **46elks** (Sweden): private people can sign up, API close to Twilio's, about 0.07 EUR per SMS to
+    Finland. Finland needs pre-registration through their support: ask before writing code.
+  - **Twilio trial**: only their templates, so it can't test our send path.
+  - Infobip, Vonage and Sinch have trials with own text, but unregistered or test senders, so delivery
+    to Finland is uncertain. seven.io and smsapi.com are for businesses only.
 - [ ] D10 and D11 only allow `https` provider addresses. SMSGate runs on a phone in the home network
   and may only offer `http`: look at the rule again if it's chosen.
 - [ ] Test that fails if a credential field in `Config` isn't a `config.Secret` (D11).
@@ -65,7 +73,7 @@ The order is in `docs/decisions.md` › Planned order.
 - [ ] `internal/sms/service.go` still imports pgx: translate in the repository (D01).
 - [ ] Rename the sms types without `DTO` (D03) and remove the `// check consistent naming` markers.
 - [ ] Unit test `deduplicateByPhone`.
-- [ ] Shutdown: HTTP and worker together must fit in Docker's 30 s (D13).
+- [ ] Shutdown: HTTP and worker stop at the same time, so both fit in Docker's 30 s (D13).
 - [ ] Write the shutdown tests again. The first ones were dropped on purpose (owner, 2026-12-15).
 
 ### `feat/log-status` (S17, approved 2026-12-10)
