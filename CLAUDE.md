@@ -59,6 +59,8 @@ Makefile, nginx/, Dockerfile, docker-compose.yml, .github/workflows/   build tar
 notes.md             backlog, known bugs, suggestions (source of truth for TODOs)
 docs/decisions.md    design decisions (lead-owned)
 docs/providers/      per-provider API facts (send, webhook, auth, config), lead-owned
+docs/design/         designs for bigger features (D07), lead-owned
+docs/archive/        old notes and the background of decisions, not needed for daily work
 .claude/             agent definitions and settings (owner-owned)
 ```
 
