@@ -79,10 +79,7 @@ No phone numbers or message body in the response (personal data stays out of sta
 polling). Invalid UUID → 400 `invalid message_id`; unknown → 404 `message not found`.
 Not scoped per sender until D08. At most 1000 recipients per message (D06), so no paging.
 
-## 4. Schema: three migrations (numbers assigned in the briefs, D18)
-
-`main`'s code must keep working on a migrated database (D18), and today's send path stays
-until slice 5. That's why this isn't one migration.
+## 4. Schema: two migrations (numbers assigned in the briefs, D18)
 
 **Slice 2, new columns.** Up:
 - `ALTER TYPE recipient_status_enum ADD VALUE 'sending' AFTER 'pending';`
@@ -104,20 +101,19 @@ column default, `ALTER COLUMN ... TYPE ... USING status::text::recipient_status_
 default `'pending'` again, drop old). With the default in place Postgres refuses the type
 change.
 
-**Slice 5, old rows.** Data only, just before the worker starts for the first time:
+**Slice 5, together with the new send path:**
 - cutover: every existing `pending` recipient → `failed`, `error_message =
   'legacy: not sent by worker'`. (The message status is derived, §8, so nothing else to
   update.) Earlier would be too early: today's code can leave `pending` rows behind until it's
   removed, and the worker would send them.
 - `UPDATE message_recipients SET group_id = NULL WHERE group_id = '00000000-0000-0000-0000-000000000000'`.
   Today's code writes the zero UUID until it's removed.
+- drop `messages.status` and `message_status_enum` (derived now, §8). `main`'s old send path
+  fails between applying this and merging the branch; accepted, nothing is in production
+  (owner, 2026-12-16).
 
-The down migration changes nothing; the PR must say so (D18 exception).
-
-**Slice 6, unused column.** Drops `messages.status` and `message_status_enum`. It can't be part
-of slice 5: today's send path writes the column, so `main` would break as soon as the
-migration is applied from the branch. Its down migration re-adds the column with default
-`'pending'` (the old values can't be restored; the PR must say so).
+Down re-adds the column with default `'pending'`. The old values and the two data updates
+can't be restored; the PR must say so (D18 exception).
 
 Not in these migrations: webhook fields (`delivery_status`, `delivery_updated_at`, unique
 `(provider_name, provider_message_id)`). They come with the webhook design (D10).
@@ -312,9 +308,8 @@ the §10 keys it uses.
    would go out twice. Needs 3 and `fix/db-pool-timeouts` (D15).
 5. **API switch** (`feat/send-message`): §2, §3, D16 route and body, remove the goroutine
    and `/send_sms`, start the worker in `main` with the shutdown from §9, update the UI console
-   and README; plus the old rows migration (§4).
-6. **Drop `messages.status`** (`chore/drop-message-status`): §4, after 5 is merged.
-7. **First real gateway** (`feat/sms-gateway-<provider>`, D10): last on purpose (owner,
+   and README; plus the second migration (§4).
+6. **First real gateway** (`feat/sms-gateway-<provider>`, D10): last on purpose (owner,
    2026-12-16). Before slice 5 the send path has no recipient limit, and these messages cost
    money. The provider isn't chosen yet.
 
@@ -328,12 +323,9 @@ the §10 keys it uses.
    alternative: `sent` when at least one was sent (hides failures).
 3. **Message status is derived, not stored** (§8): computed from the recipients on lookup,
    so the worker, retries, stale recovery and webhooks only write recipient rows.
-   `messages.status` and `message_status_enum` are dropped in slice 6. Rejected
+   `messages.status` and `message_status_enum` are dropped in slice 5. Rejected
    alternative: a stored aggregate kept in sync by a roll-up on every path (more code, can
    drift; fast filtering by status isn't needed today).
 4. **Corrections after checking the code** (owner, 2026-12-16): claim only what is sent right
    away, no `SMS_WORKER_BATCH` (§7); a message without recipients is `failed` (§8); the real
    gateway comes last (§13).
-5. **Safe switch to the worker** (lead, 2026-12-16, **waiting for the owner's OK**): the worker
-   starts in the same branch that removes today's goroutine, old rows are cleaned up there, and
-   `messages.status` is dropped one branch later (§4, §13).

@@ -316,10 +316,10 @@ the owner 2026-12-10; briefs are written from it.
   update) must not be sent when the worker starts. A migration in the branch that removes the
   goroutine and starts the worker marks them `failed` with `legacy: not sent by worker`. Both
   never run at the same time: they would send the same rows twice.
-- **Schema:** three small migrations (numbers assigned when scheduled, D18): first a `sending`
+- **Schema:** two migrations (numbers assigned when scheduled, D18): first a `sending`
   recipient status, attempt and claim columns, a due-rows index and an index on
-  `message_recipients(message_id)`; then the old rows, with the API switch; then
-  `messages.status` is dropped.
+  `message_recipients(message_id)`; then, with the API switch, the old rows and dropping
+  `messages.status`.
 - **Mixed outcomes and the allowlist** (owner, 2026-12-10): recipients outside
   `SMS_ALLOWED_PREFIXES` are stored as `failed` and the rest is sent; a message reads as
   `sent` (all sent), `failed` (none) or `partial` (some).
