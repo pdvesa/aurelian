@@ -94,7 +94,7 @@ func TestDryrunGateway(t *testing.T) {
 		logger, buf := newDebugLogger()
 		g := NewDryrunGateway(logger)
 		buf.Reset() // drop the creation warning
-		// 4 characters, 9 bytes: a, ä (2 bytes), emoji (4 bytes), b
+		// 4 characters, 8 bytes: a, ä (2 bytes), emoji (4 bytes), b
 		body := "aä😀b"
 
 		_, err := g.send(context.Background(), outboundSMS{From: "+15550001111", To: "+15550002222", Body: body})

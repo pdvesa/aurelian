@@ -9,6 +9,7 @@ import (
 	"errors"
 	"flag"
 	"os"
+	"strconv"
 	"testing"
 	"time"
 
@@ -93,6 +94,14 @@ func readRecipient(t *testing.T, id uuid.UUID) recipientRow {
 	return row
 }
 
+// text shows a nullable column as its quoted value, or NULL, so NULL and "" differ in failures.
+func text(s *string) string {
+	if s == nil {
+		return "NULL"
+	}
+	return strconv.Quote(*s)
+}
+
 /* TESTS */
 
 func TestUpdateRecipient(t *testing.T) {
@@ -110,10 +119,10 @@ func TestUpdateRecipient(t *testing.T) {
 			t.Errorf("status = %q, want sent", row.status)
 		}
 		if row.providerName == nil || *row.providerName != "dryrun" {
-			t.Errorf("provider_name = %v, want dryrun", row.providerName)
+			t.Errorf("provider_name = %s, want dryrun", text(row.providerName))
 		}
 		if row.providerMessageID == nil || *row.providerMessageID != "dryrun-abc" {
-			t.Errorf("provider_message_id = %v, want dryrun-abc", row.providerMessageID)
+			t.Errorf("provider_message_id = %s, want dryrun-abc", text(row.providerMessageID))
 		}
 		if row.sentAt == nil {
 			t.Error("sent_at is NULL, want it set")
@@ -134,13 +143,13 @@ func TestUpdateRecipient(t *testing.T) {
 			t.Errorf("status = %q, want failed", row.status)
 		}
 		if row.providerName == nil || *row.providerName != "dryrun" {
-			t.Errorf("provider_name = %v, want dryrun", row.providerName)
+			t.Errorf("provider_name = %s, want dryrun", text(row.providerName))
 		}
 		if row.providerMessageID != nil {
-			t.Errorf("provider_message_id = %q, want NULL", *row.providerMessageID)
+			t.Errorf("provider_message_id = %s, want NULL", text(row.providerMessageID))
 		}
 		if row.errorMessage == nil || *row.errorMessage != "provider said no" {
-			t.Errorf("error_message = %v, want provider said no", row.errorMessage)
+			t.Errorf("error_message = %s, want provider said no", text(row.errorMessage))
 		}
 		if row.sentAt != nil {
 			t.Errorf("sent_at = %v, want NULL", row.sentAt)
