@@ -387,3 +387,4 @@ The send flow is: parse request → split into contactIDs/groupIDs → fetch pho
 - [S21] Test briefs led to suites that duplicate integration coverage (agent setup; impact: med; effort: S)
   Why: on the D01 branches the stub-repo handler suites (312 and 389 lines) repeated cases the integration suite already covers and started an `httptest` server; they were removed by owner decision 2026-12-10. The lead's briefs caused it (every route listed, the integration `TestMain` given as the pattern).
   Proposal: add to `.claude/agents/test-engineer.md` › "What to write": "Unit tests cover only what the integration suite can't reach (timeouts, unexpected errors, pure logic). Test handlers in-process with `httptest.NewRecorder` or by calling the handler with `req.SetPathValue`; never start a server in a unit test." Lead briefs follow this from now on. Owner-only change.
+  Status: **done** (2026-12-16): the owner added the rule to `test-engineer.md`.

@@ -126,7 +126,7 @@ The order is in `docs/decisions.md` › Planned order.
 
 ## Suggestions
 
-Open ones only. Closed and in the archive: S01, S02, S05, S06, S11, S15, S16. S17 is planned above.
+Open ones only. Closed and in the archive: S01, S02, S05, S06, S11, S15, S16, S21. S17 is planned above.
 
 - [S03] CI doesn't check formatting (CI; impact: med; effort: S)
   Why: `gofmt -l .` prints `internal/error/error.go` on main, yet CI is green (`.github/workflows/ci.yml` has no gofmt step and golangci-lint has no formatter enabled).
@@ -164,8 +164,6 @@ Open ones only. Closed and in the archive: S01, S02, S05, S06, S11, S15, S16. S1
 - [S20] Small consistency nits (schema/docs; impact: low; effort: S)
   Why: `contact_group_members.created_at` is `TIMESTAMP` (no time zone), unlike every other table (`migrations/004_...up.sql:4`). Swagger has `@host localhost:8080` and `@BasePath /` (`cmd/main.go:7-8`), but behind nginx the API lives under `/api`.
   Proposal: fix the column in a later migration (with D12 or S08); set `@BasePath` when the swagger tooling is settled (S07).
-- [S21] Unit tests repeated what the integration suite covers (agent setup; impact: med; effort: S)
-  Proposal: add to `.claude/agents/test-engineer.md`: "Unit tests cover what the integration suite can't reach (timeouts, unexpected errors, pure logic). Test handlers in-process with `httptest.NewRecorder`, never start a server in a unit test." Owner-only change.
 - [S22] Phone number edge cases E.164 can't catch (validation; impact: low; effort: S)
   Why: found in the D05 review (2026-12-11), updated for the "international notation only" rule (2026-12-14). `00` → `+` assumes the international prefix is exactly `00`, so other prefixes become another country (`009 1 212 555 1234` → `+91…`, `0011 44 20…` → `+1144…`). A trunk zero written without parentheses is kept (`+44 020 7946 0958` → `+4402079460958`); it can't be rejected in general (Italy keeps its `0`). A bare country code passes (`+44`, since E.164 allows 2 digits).
   Proposal: raise the minimum length to about 7 digits; leave other international prefixes to the D06 allowlist. Owner's call.
