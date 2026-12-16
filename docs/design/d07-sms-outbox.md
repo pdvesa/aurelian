@@ -126,14 +126,15 @@ Not in these migrations: webhook fields (`delivery_status`, `delivery_updated_at
 | `gateway_dryrun.go` | `dryrunGateway`: no network; returns `dryrun-<uuid>`; logs message length at Debug |
 | `error.go` | gateway sentinels `errGatewayRetryable`, `errGatewayPermanent`, `errGatewayUnknown`; repo sentinels `errNotFound`, `errUnavailable` (D01, D21); API sentinels below |
 | `service.go` | `recipientResolver` and `outboxStore` interfaces (consumer side, D03); `sendMessage`, `getMessage`; request types and `validate()` |
-| `worker.go` | `worker`, `NewWorker`, `Run` (exported, `main` calls them), `processBatch`, `recoverStale` |
-| `repository.go` | one type implements both interfaces; all SQL (name in the brief, §13 slice 3) |
+| `worker.go` | `workerStore` interface; `worker`, `NewWorker`, `Run` (exported, `main` calls them), `processNext`, `recoverStale` |
+| `repository.go` | one type implements all three interfaces; all SQL (name in the brief, §13 slice 3) |
 | `handlers.go` | `SendMessage` (`POST /send_message`), `GetMessage` (`GET /messages/{id}`) |
 
 `genericGateway` and `routerGateway` are deleted (D10). Constructors panic on nil (D03).
 
-Interfaces (unexported, in `service.go`):
+Interfaces (unexported, each in the file that uses it):
 ```go
+// service.go
 type recipientResolver interface {
     senderNumber(ctx context.Context, senderID uuid.UUID) (string, error)
     resolve(ctx context.Context, contactIDs, groupIDs []uuid.UUID) (resolved, error)
@@ -142,7 +143,11 @@ type recipientResolver interface {
 type outboxStore interface {
     createMessage(ctx context.Context, m newMessage) (uuid.UUID, error)
     getMessage(ctx context.Context, id uuid.UUID) (messageView, error)
-    claimDue(ctx context.Context, now time.Time, limit int) ([]claimedRecipient, error)
+}
+
+// worker.go
+type workerStore interface {
+    claimNext(ctx context.Context, now time.Time) (claimedRecipient, error) // errNotFound: nothing due
     markSent(ctx context.Context, id uuid.UUID, now time.Time, provider, providerMsgID string) error
     markRetry(ctx context.Context, id uuid.UUID, next time.Time, reason string) error
     markFailed(ctx context.Context, id uuid.UUID, reason string) error
@@ -160,7 +165,7 @@ WITH due AS (
     FROM message_recipients
     WHERE status = 'pending' AND next_attempt_at <= $1
     ORDER BY next_attempt_at
-    LIMIT $2
+    LIMIT 1
     FOR UPDATE SKIP LOCKED
 )
 UPDATE message_recipients r
@@ -169,24 +174,26 @@ FROM due, messages m, senders s
 WHERE r.id = due.id AND m.id = r.message_id AND s.id = m.sender_id
 RETURNING r.id, r.message_id, r.phone_number, r.attempts, m.body, s.phonenumber
 ```
-`$1` = the worker's clock, `$2` = `SMS_WORKER_CONCURRENCY` (§7). `SKIP LOCKED` lets several API instances run
-workers without claiming the same row. All worker SQL takes `now` as a parameter; no
+`$1` = the worker's clock. `SKIP LOCKED` keeps the workers from claiming the same row, also
+when several copies of the program run. All worker SQL takes `now` as a parameter; no
 `NOW()` in worker queries (testable with a fixed clock).
 
-## 7. One worker pass: `processBatch(ctx) (int, error)`
+## 7. One send: `processNext(ctx) (bool, error)`
 
-1. If `ctx` is done, return 0 (stop claiming on shutdown).
-2. `claimDue` with `limit = SMS_WORKER_CONCURRENCY` and
-   `context.WithTimeout(context.WithoutCancel(ctx), 5s)`. The worker only claims what it sends
-   right away, so no claimed row waits for its turn. Rows it hasn't claimed stay `pending` and
-   survive a restart or crash. (The first version claimed 50 and sent 10 at a time: after a
-   crash the 40 waiting ones would have become `failed` without being sent.)
-3. For each claimed row, start a goroutine that:
-   - has `defer recover()`: a panic logs Error with `recipient_id` and marks the
-     recipient `failed`, `"internal error"` (ambiguous → at-most-once);
-   - sends with `context.WithTimeout(context.WithoutCancel(ctx), SMS_GATEWAY_TIMEOUT)`, so
-     shutdown doesn't cut a send in half;
-   - records the outcome with its own `context.WithTimeout(context.WithoutCancel(ctx), 5s)`:
+`SMS_WORKER_CONCURRENCY` workers run side by side (§9). Each one claims **one** recipient,
+sends it, saves the result and takes the next. A slow send only holds up its own worker, and
+no claimed row ever waits for its turn. Rows nobody has claimed stay `pending` and survive a
+restart or crash.
+
+1. If `ctx` is done, return `false` (no new claims on shutdown).
+2. `claimNext` with `context.WithTimeout(context.WithoutCancel(ctx), 5s)`. Nothing due →
+   return `false`.
+3. Send and record. A `defer recover()` around this step logs a panic at Error with
+   `recipient_id` and marks the recipient `failed`, `"internal error"` (ambiguous →
+   at-most-once); the worker goes on with the next row.
+   - Send with `context.WithTimeout(context.WithoutCancel(ctx), SMS_GATEWAY_TIMEOUT)`, so
+     shutdown doesn't cut a send in half.
+   - Record with its own `context.WithTimeout(context.WithoutCancel(ctx), 5s)`:
 
 | Gateway result | Record |
 |---|---|
@@ -199,9 +206,7 @@ workers without claiming the same row. All worker SQL takes `now` as a parameter
    `backoff(n) = min(30s · 2^(n−1), 15 min)`. `error_message` never contains the phone
    number, the body or the provider's response text (personal data, size); at most 1028
    characters.
-4. Wait for all goroutines. One slow send holds up the next claim; that's accepted, and more
-   concurrency is the fix if it ever matters.
-5. Return the number of claimed rows.
+4. Return `true`.
 
 ## 8. Message status (derived) and stale claims
 
@@ -233,24 +238,47 @@ died after the provider accepted it).
 
 ## 9. Run loop and lifecycle (D13)
 
-`Run(ctx) error`: `recoverStale` once; then loop: stop when `ctx` is done; `n, err :=
-processBatch(ctx)`; on error log it and wait one poll interval; if `n == 0` wait one poll
-interval (`select` on `ctx.Done()` and a timer); every 30 iterations `recoverStale`.
+`Run(ctx) error` calls `recoverStale` once, starts `SMS_WORKER_CONCURRENCY` workers, calls
+`recoverStale` every 30 s, and when `ctx` is done waits for all workers to finish.
+
+Each worker loops until `ctx` is done: `found, err := processNext(ctx)`; on an error it logs it
+and waits one poll interval; if nothing was due it waits one poll interval (`select` on
+`ctx.Done()` and a timer). When idle, 10 workers run 10 small indexed queries per second;
+that's accepted.
 
 `main` starts `go worker.Run(ctx)` with the signal context and a `done` channel. The signal
-stops the HTTP server and the worker **at the same time**: `server.Shutdown`
-(`HTTP_SHUTDOWN_TIMEOUT`, 15 s) and the worker's last pass (claim 5 s + send
+stops the HTTP server and the workers **at the same time**: `server.Shutdown`
+(`HTTP_SHUTDOWN_TIMEOUT`, 15 s) and each worker's last send (claim 5 s + send
 `SMS_GATEWAY_TIMEOUT` + record 5 s = 20 s) overlap. `main` waits for both, at most 20 s after
-the signal, then calls `db.Close()`. That fits in compose's `stop_grace_period: 30s`. A
+the signal, then closes both DB pools. That fits in compose's `stop_grace_period: 30s`. A
 gateway timeout above 15 s would need a longer grace period. Messages accepted while the
 server shuts down stay `pending` and go out after the restart.
+
+**The worker runs in the API process on purpose** (owner, 2026-12-17). With one database and one
+compose stack that's the simplest. The API and the worker only meet in the database, so the
+worker can become its own service later without changing the schema, the SQL or the API: its
+few lines of wiring move to `cmd/worker/main.go`, and compose gets one more service.
+
+To keep that cheap, the worker shares only the logger with the HTTP side:
+- **Its own DB pool**, 5 connections (a constant). It also helps today: busy HTTP requests can't
+  keep a worker from saving the result of a paid SMS. `NewPGXPool` gets the number of
+  connections as an argument.
+- **Its own gateway.** Nothing on the request path uses one.
+- **Its own config section**, `SMSConfig` (D11). `NewService` only gets `SMS_ALLOWED_PREFIXES`, as
+  an argument.
+- **Its own interface**, `workerStore` (§5).
+
+Split it when an API deploy must not pause sending, or when the worker has to be scaled or
+restarted on its own. Running several copies of the API isn't a reason by itself: they don't
+claim the same rows (§6). But every copy brings its own workers, so sends at the same time =
+copies × `SMS_WORKER_CONCURRENCY`, which matters if the provider limits it.
 
 ## 10. Configuration (D11)
 
 | Key | Default | Rule |
 |---|---|---|
 | `SMS_PROVIDER` | `dryrun` | known provider name (D10) |
-| `SMS_WORKER_CONCURRENCY` | 10 | 1–100; also how many rows one pass claims (§7) |
+| `SMS_WORKER_CONCURRENCY` | 10 | 1–100, number of workers (§7) |
 | `SMS_WORKER_POLL` | `1s` | > 0 |
 | `SMS_MAX_ATTEMPTS` | 5 | 1–20 |
 | `SMS_GATEWAY_TIMEOUT` | `10s` | > 0 |
@@ -277,15 +305,15 @@ server shuts down stay `pending` and go out after the restart.
 - **Unit:** `validate` (message rules, caps, dedup of IDs), `backoff`, outcome classification, `deduplicateByPhone`; handlers with a stub service
   in-process (`httptest.NewRecorder`, no server; notes S21).
 - **Integration (real DB, fake gateway, fixed clock):** `createMessage` is atomic (a
-  failing batch leaves no message row); `claimDue` never hands the same row to two
-  parallel `processBatch` calls; one pass claims at most `SMS_WORKER_CONCURRENCY` rows and the
-  rest stay `pending`; retry scheduling by advancing the clock; attempts
+  failing batch leaves no message row); `claimNext` never hands the same row to two
+  parallel `processNext` calls; one call claims one row and the rest stay `pending`; with
+  nothing due it returns `false`; retry scheduling by advancing the clock; attempts
   exhausted → failed; unknown outcome → failed, not retried; `recoverStale`;
   a panicking gateway marks the recipient failed and the process survives;
   `GET /messages/{id}` shape; the 202 body; the derived message status for each case
   (some pending/sending, all sent, none sent, mixed, rejected-at-creation plus sent, no
   recipients).
-- **Lifecycle:** `Run` returns after cancel; an in-flight send (fake gateway blocks on a
+- **Lifecycle:** `Run` returns after cancel; one blocked send doesn't stop the other workers; an in-flight send (fake gateway blocks on a
   channel) completes and is recorded before `Run` returns. Channels and `select` with a
   timeout, no `time.Sleep`.
 - **Fake gateway** (test files only): records calls behind a mutex; per-number behaviour:
@@ -300,14 +328,14 @@ the §10 keys it uses.
    the old gateways; adapt today's send goroutine to the new interface so nothing breaks.
 2. **Migration** (`feat/sms-outbox-schema`): §4, new columns only. The owner applies it from the
    branch (D18).
-3. **Repository** (`feat/sms-outbox-store`): both interfaces' SQL (§5, §6, §8), with
+3. **Repository** (`feat/sms-outbox-store`): all three interfaces' SQL (§5, §6, §8), with
    integration tests. Needs 2 applied. The methods go on a new type, because today's
    `PGXRepository` already has a `createMessage`; slice 5 deletes the old type and its DTOs.
 4. **Worker** (`feat/sms-worker`): §7, §8 (`recoverStale`) and `Run` from §9, with tests. `main`
    does **not** start it yet: today's goroutine sends the same `pending` rows, so every message
    would go out twice. Needs 3 and `fix/db-pool-timeouts` (D15).
 5. **API switch** (`feat/send-message`): §2, §3, D16 route and body, remove the goroutine
-   and `/send_sms`, start the worker in `main` with the shutdown from §9, update the UI console
+   and `/send_sms`, start the worker in `main` with its own DB pool and the shutdown from §9, update the UI console
    and README; plus the second migration (§4).
 6. **First real gateway** (`feat/sms-gateway-<provider>`, D10): last on purpose (owner,
    2026-12-16). Before slice 5 the send path has no recipient limit, and these messages cost
@@ -329,3 +357,7 @@ the §10 keys it uses.
 4. **Corrections after checking the code** (owner, 2026-12-16): claim only what is sent right
    away, no `SMS_WORKER_BATCH` (§7); a message without recipients is `failed` (§8); the real
    gateway comes last (§13).
+5. **A pool of workers** (owner, 2026-12-17, §7): each worker claims and sends one recipient at a
+   time. Replaces one loop that claimed 10 and waited for all of them, where one slow send
+   held up the other nine.
+6. **The worker stays in the API process for now, ready to be split off** (owner, 2026-12-17, §9).

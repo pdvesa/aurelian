@@ -295,9 +295,10 @@ the owner 2026-12-10; briefs are written from it.
   (message and recipient rows, claim, record). Today one interface does both. The split
   costs almost nothing during the rewrite and keeps each part replaceable and testable on
   its own (D20).
-- **Worker:** a background loop claims due rows atomically (`FOR UPDATE SKIP LOCKED`,
-  which makes several instances safe), sends them with bounded concurrency, and records
-  the result per recipient. That covers our part (accepted or rejected by the provider).
+- **Worker:** a pool of workers in the API process. Each claims one due row atomically
+  (`FOR UPDATE SKIP LOCKED`, which makes several instances safe), sends it and records
+  the result. It shares only the logger with the HTTP side, so it can become its own service
+  later (owner, 2026-12-17; design §9). That covers our part (accepted or rejected by the provider).
   Real delivery outcomes arrive later through the provider's status webhook when there is
   one (D10), and also only update recipient rows.
 - **Message status is derived, not stored** (owner, 2026-12-10): `GET /messages/{id}`
@@ -306,7 +307,7 @@ the owner 2026-12-10; briefs are written from it.
 - **Delivery semantics:** at-most-once when the outcome is ambiguous. Retries with backoff
   only when the gateway says the provider definitely didn't accept the message (D10).
   Stale claims are marked failed, not resent.
-- **Testability:** a single-pass `processBatch(ctx) (int, error)` and an injected clock;
+- **Testability:** a single-pass `processNext(ctx) (bool, error)` and an injected clock;
   no sleeps in tests.
 - **Lifecycle:** the worker stops claiming new rows on shutdown and lets in-flight sends
   finish (D13). Every background goroutine has a `recover` that logs the panic and marks
