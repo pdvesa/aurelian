@@ -3,11 +3,7 @@ package sms
 import (
 	"aurelian/config"
 	"aurelian/internal/logging"
-	"bytes"
 	"context"
-	"encoding/json"
-	"fmt"
-	"net/http"
 )
 
 type routerGateway struct {
@@ -47,7 +43,8 @@ func NewGenericGateway(c config.GatewayConfig, l logging.Logger) smsGateway {
 }
 
 func (s *genericGateway) sendSMS(ctx context.Context, from, to, message string) error {
-	s.log.Debug("Gateway hit")
+	return nil
+	/*s.log.Debug("Gateway hit")
 
 	data := map[string]string{
 		"To":      to,
@@ -78,5 +75,5 @@ func (s *genericGateway) sendSMS(ctx context.Context, from, to, message string) 
 	//	return fmt.Errorf("sendSMS: gateway returned %d", resp.StatusCode)
 	//}
 
-	return nil
+	return nil*/
 }

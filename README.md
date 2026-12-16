@@ -1,7 +1,7 @@
 # Aurelian
 
 SMS relay REST API in Go. Manages contacts, contact groups and senders, and sends SMS
-to contacts and groups through a pluggable gateway.
+to contacts and groups through a pluggable gateway. Mostly educational project for me.
 
 Go stdlib `net/http`, Postgres via pgx, migrations with golang-migrate.
 
