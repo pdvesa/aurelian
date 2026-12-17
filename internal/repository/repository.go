@@ -22,7 +22,8 @@ const (
 	maxConnIdleTime = 5 * time.Minute
 	// maxConnLifetime recycles connections so a dead or stale one doesn't live forever.
 	maxConnLifetime = time.Hour
-	// connectTimeout bounds creating the pool and the first ping, so startup can't hang.
+	// connectTimeout bounds every new connection and the first ping, so a hung connect
+	// can't hold a pool slot for pgx's default 2 minutes.
 	connectTimeout = 5 * time.Second
 	// statementMargin is added to HTTP_TIMEOUT for statement_timeout, so a slow request
 	// ends with the request deadline first and not as a 500.
@@ -44,6 +45,7 @@ func poolConfig(cfg config.Config) (*pgxpool.Config, error) {
 		return nil, fmt.Errorf("pgxpool.ParseConfig: %w", err)
 	}
 
+	pc.ConnConfig.ConnectTimeout = connectTimeout
 	pc.MaxConns = maxConns
 	pc.MaxConnIdleTime = maxConnIdleTime
 	pc.MaxConnLifetime = maxConnLifetime
@@ -66,10 +68,8 @@ func NewPGXPool(cfg config.Config, log logging.Logger) (*pgxpool.Pool, error) {
 		return nil, err
 	}
 
-	createCtx, cancelCreate := context.WithTimeout(context.Background(), connectTimeout)
-	defer cancelCreate()
-
-	db, err := pgxpool.NewWithConfig(createCtx, pc)
+	// Creating the pool opens no connection (MinConns is 0), so the ping is the first one.
+	db, err := pgxpool.NewWithConfig(context.Background(), pc)
 	if err != nil {
 		log.Error("unable to create db connection pool", "err", err)
 		return nil, fmt.Errorf("pgxpool.NewWithConfig: %w", err)
