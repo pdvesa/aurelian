@@ -96,7 +96,8 @@ golang-migrate runs a file as one statement batch. So nothing in this file may r
 `'sending'`: that's why the stale-claim index uses `claimed_at IS NOT NULL` instead of
 `status = 'sending'`.
 
-Down: drop the three indexes and three columns; set any `sending` rows back to `pending`;
+Down: drop the three indexes and three columns; mark any `sending` rows `failed`,
+`"outcome unknown: migration rolled back"` (never `pending`: they may already be with the provider);
 recreate `recipient_status_enum` without `sending` (rename old type, create new, drop the
 column default, `ALTER COLUMN ... TYPE ... USING status::text::recipient_status_enum`, set the
 default `'pending'` again, drop old). With the default in place Postgres refuses the type
@@ -176,7 +177,8 @@ FROM due, messages m, senders s
 WHERE r.id = due.id AND m.id = r.message_id AND s.id = m.sender_id
 RETURNING r.id, r.message_id, r.phone_number, r.attempts, m.body, s.phonenumber
 ```
-`$1` = the worker's clock. `SKIP LOCKED` keeps two claims from getting the same row, also
+`$1` = the worker's clock. `'pending'` stays a literal, not a parameter: only then can Postgres use
+the partial due-rows index, also with the generic plans pgx's prepared statements get. `SKIP LOCKED` keeps two claims from getting the same row, also
 when several copies of the program run. All worker SQL takes `now` as a parameter; no
 `NOW()` in worker queries (testable with a fixed clock).
 
@@ -234,8 +236,15 @@ old ones can exist. Recipients stored as `failed` at creation
 message (D06) through the `message_id` index. If filtering or listing messages by status
 is ever needed at scale, add a cached column or index then, not before.
 
+**Rule: `claimed_at` is set exactly while a row is `sending`.** `claimDue` sets it; `markSent`,
+`markRetry`, `markFailed` and `failStale` clear it. The stale-claims index
+(`WHERE claimed_at IS NOT NULL`) stands in for `status = 'sending'` and only stays small this way
+(migration 007 review). The integration tests check that `claimed_at` is NULL after each
+transition. Optionally enforce it in the slice-5 migration, once `'sending'` is committed:
+`CHECK ((status = 'sending') = (claimed_at IS NOT NULL))`.
+
 `recoverStale(ctx) (int, error)`: `failStale(now − SMS_CLAIM_TTL)` sets `sending` rows
-with an older `claimed_at` to `failed`, `"outcome unknown: claim expired"`, clears
+(it filters on `status` and `claimed_at` both) with an older `claimed_at` to `failed`, `"outcome unknown: claim expired"`, clears
 `claimed_at`, and returns how many. A stale claim is never resent (the process may have
 died after the provider accepted it).
 
@@ -318,6 +327,9 @@ Tests come with the new code. Today's send path is replaced, so it gets none (ow
 
 - **Unit:** `validate` (message rules, caps, dedup of IDs), `backoff`, outcome classification, `deduplicateByPhone`; handlers with a stub service
   in-process (`httptest.NewRecorder`, no server; notes S21).
+- **Clocks:** `next_attempt_at` defaults to the database's `NOW()`, but the worker compares it with
+  its injected clock. Test fixtures set `next_attempt_at` explicitly, otherwise a fixed clock in
+  the past finds nothing due.
 - **Integration (real DB, fake gateway, fixed clock):** `createMessage` is atomic (a
   failing batch leaves no message row); `claimNext` never hands the same row to two
   parallel `processNext` calls; one call claims one row and the rest stay `pending`; with
