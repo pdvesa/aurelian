@@ -66,6 +66,15 @@ The order is in `docs/decisions.md` › Planned order.
 - [ ] `TestNewPGXPoolSpecialCredentials` (`internal/repository/repository_test.go`): a name that says what
   should happen, and a comment on why it uses port 1 (style review, 2026-12-17).
 
+### Timeout tests, end to end (owner: important, not urgent; 2026-12-18)
+- [ ] `cmd/api_integration_test.go`: the real handler from `api.setup()` with a real pool and
+  `HTTP_TIMEOUT` 1 s. A second connection holds `LOCK TABLE contacts`; `GET /contacts` answers 408 (503
+  after D21) after about 1 s, and `pg_stat_activity` then shows the query gone (pgx's cancel request).
+  `t.Cleanup` releases the lock. Second case: more parallel requests than pool slots all answer within
+  the deadline, and `/status` still answers. No synctest (real DB). `cmd` is `package main`, which no
+  other package can import, so this is the one integration test inside its package; moving the wiring
+  to its own package would be the alternative.
+
 ### Next branch that touches `cmd/api.go` (owner, 2026-12-18)
 A config built by hand without `NewConfig()` starts a server that seems to run but does nothing
 (found by the owner). An empty `Config` gives address `":0"`: every network interface (not just
