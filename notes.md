@@ -117,6 +117,10 @@ struct, so check where it's used:
 - [ ] One "not found" error per resource instead of `ErrNonExisting`: contact, membership, sender.
   `PgError.ConstraintName` tells them apart (`fk_cgm_group_id`, `fk_cgm_contact_id`).
 - [ ] Unit tests for the timeout and 500 mapping, in-process (owner, 2026-12-10).
+- [ ] A client that hangs up isn't a server error (owner, 2026-12-18). Today `GET /contacts` logs it at Error as
+  `contact request failed`, status 408, `context canceled`, though no one receives that answer. When the
+  context is `Canceled` and its deadline hasn't passed, log at Warn or Info instead (owner: either fits
+  better than Error). Found while testing `fix/db-pool-timeouts`.
 
 ### `refactor/dto-rename` (D03)
 - [ ] `group.ContactDTO` → `group.Member`, `contact.GroupDTO` → `contact.GroupRef`.
