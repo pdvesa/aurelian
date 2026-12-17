@@ -3,6 +3,7 @@ package main
 import (
 	"aurelian/config"
 	"aurelian/internal/contact"
+	"aurelian/internal/gateway"
 	"aurelian/internal/group"
 	"aurelian/internal/logging"
 	"aurelian/internal/middleware"
@@ -74,7 +75,7 @@ func (a *api) setup() http.Handler {
 	// setup sms and endpoint(s)
 	// dryrun is the only provider so far (config refuses any other); a switch on
 	// config.SMS.Provider comes with the first real one (D10).
-	smsGateway := sms.NewDryrunGateway(a.logger)
+	smsGateway := gateway.NewDryrun(a.logger)
 	smsRepo := sms.NewPGXRepository(a.database, a.logger)
 	smsService := sms.NewService(smsGateway, smsRepo, a.logger)
 	smsHandler := sms.NewHandler(smsService, a.logger)

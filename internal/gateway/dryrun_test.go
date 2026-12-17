@@ -1,4 +1,4 @@
-package sms
+package gateway
 
 import (
 	"bytes"
@@ -21,20 +21,20 @@ func newDebugLogger() (*slog.Logger, *bytes.Buffer) {
 
 /* TESTS */
 
-func TestNewDryrunGateway(t *testing.T) {
+func TestNewDryrun(t *testing.T) {
 	t.Run("panics without a logger", func(t *testing.T) {
 		defer func() {
 			if recover() == nil {
-				t.Fatal("NewDryrunGateway(nil) did not panic")
+				t.Fatal("NewDryrun(nil) did not panic")
 			}
 		}()
-		NewDryrunGateway(nil)
+		NewDryrun(nil)
 	})
 
 	t.Run("logs one warning when created", func(t *testing.T) {
 		logger, buf := newDebugLogger()
 
-		NewDryrunGateway(logger)
+		NewDryrun(logger)
 
 		got := buf.String()
 		if strings.Count(got, "\n") != 1 {
@@ -46,24 +46,24 @@ func TestNewDryrunGateway(t *testing.T) {
 	})
 }
 
-func TestDryrunGateway(t *testing.T) {
-	t.Run("name is dryrun", func(t *testing.T) {
+func TestDryrun(t *testing.T) {
+	t.Run("Name is dryrun", func(t *testing.T) {
 		logger, _ := newDebugLogger()
-		g := NewDryrunGateway(logger)
+		g := NewDryrun(logger)
 
-		if got := g.name(); got != "dryrun" {
-			t.Fatalf("name() = %q, want dryrun", got)
+		if got := g.Name(); got != "dryrun" {
+			t.Fatalf("Name() = %q, want dryrun", got)
 		}
 	})
 
-	t.Run("send returns a dryrun- prefixed uuid and no error", func(t *testing.T) {
+	t.Run("Send returns a dryrun- prefixed uuid and no error", func(t *testing.T) {
 		logger, _ := newDebugLogger()
-		g := NewDryrunGateway(logger)
+		g := NewDryrun(logger)
 
-		res, err := g.send(context.Background(), outboundSMS{From: "+15550001111", To: "+15550002222", Body: "hello"})
+		res, err := g.Send(context.Background(), Message{From: "+15550001111", To: "+15550002222", Body: "hello"})
 
 		if err != nil {
-			t.Fatalf("send() error = %v", err)
+			t.Fatalf("Send() error = %v", err)
 		}
 		rest, ok := strings.CutPrefix(res.ProviderMessageID, "dryrun-")
 		if !ok {
@@ -76,14 +76,14 @@ func TestDryrunGateway(t *testing.T) {
 
 	t.Run("two sends return different ids", func(t *testing.T) {
 		logger, _ := newDebugLogger()
-		g := NewDryrunGateway(logger)
-		msg := outboundSMS{From: "+15550001111", To: "+15550002222", Body: "hello"}
+		g := NewDryrun(logger)
+		msg := Message{From: "+15550001111", To: "+15550002222", Body: "hello"}
 
-		first, err1 := g.send(context.Background(), msg)
-		second, err2 := g.send(context.Background(), msg)
+		first, err1 := g.Send(context.Background(), msg)
+		second, err2 := g.Send(context.Background(), msg)
 
 		if err1 != nil || err2 != nil {
-			t.Fatalf("send() errors = %v, %v", err1, err2)
+			t.Fatalf("Send() errors = %v, %v", err1, err2)
 		}
 		if first.ProviderMessageID == second.ProviderMessageID {
 			t.Fatalf("both sends returned %q", first.ProviderMessageID)
@@ -92,15 +92,15 @@ func TestDryrunGateway(t *testing.T) {
 
 	t.Run("debug log has the length in characters and no number or body", func(t *testing.T) {
 		logger, buf := newDebugLogger()
-		g := NewDryrunGateway(logger)
+		g := NewDryrun(logger)
 		buf.Reset() // drop the creation warning
 		// 4 characters, 8 bytes: a, ä (2 bytes), emoji (4 bytes), b
 		body := "aä😀b"
 
-		_, err := g.send(context.Background(), outboundSMS{From: "+15550001111", To: "+15550002222", Body: body})
+		_, err := g.Send(context.Background(), Message{From: "+15550001111", To: "+15550002222", Body: body})
 
 		if err != nil {
-			t.Fatalf("send() error = %v", err)
+			t.Fatalf("Send() error = %v", err)
 		}
 		got := buf.String()
 		if !strings.Contains(got, "level=DEBUG") || !strings.Contains(got, "length=4") {

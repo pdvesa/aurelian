@@ -1,6 +1,7 @@
 package sms
 
 import (
+	"aurelian/internal/gateway"
 	"aurelian/internal/logging"
 	"context"
 	"errors"
@@ -15,6 +16,12 @@ import (
 
 type service interface {
 	sendSMS(ctx context.Context, req SendSMSRequest) error
+}
+
+// smsGateway sends one message through one provider (D10). Name is stored with each recipient.
+type smsGateway interface {
+	Send(ctx context.Context, msg gateway.Message) (gateway.Result, error)
+	Name() string
 }
 
 type svc struct {
@@ -224,7 +231,7 @@ func (s *svc) sendSMS(ctx context.Context, req SendSMSRequest) error {
 
 				status := messageSent
 				errMsg := ""
-				res, err := s.gateway.send(gatewayCtx, outboundSMS{From: from, To: r.Number, Body: msg.Body})
+				res, err := s.gateway.Send(gatewayCtx, gateway.Message{From: from, To: r.Number, Body: msg.Body})
 				if err != nil {
 					s.log.Error("sms send failed", "recipient_id", r.RecipientID, "err", err)
 					status = messageFailed
@@ -234,7 +241,7 @@ func (s *svc) sendSMS(ctx context.Context, req SendSMSRequest) error {
 
 				updateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 				defer cancel()
-				err = s.repo.updateRecipient(updateCtx, r.RecipientID, string(status), errMsg, s.gateway.name(), res.ProviderMessageID)
+				err = s.repo.updateRecipient(updateCtx, r.RecipientID, string(status), errMsg, s.gateway.Name(), res.ProviderMessageID)
 				if err != nil {
 					// this should be fatal or critical
 					s.log.Error("failed to update recipient status", "recipient_id", r.RecipientID, "err", err)

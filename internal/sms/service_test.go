@@ -1,8 +1,11 @@
 package sms
 
 import (
+	"aurelian/internal/gateway"
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -11,6 +14,12 @@ import (
 )
 
 /* HELPERS */
+
+// newDebugLogger returns a logger that writes everything, Debug included, into a buffer.
+func newDebugLogger() *slog.Logger {
+	handler := slog.NewTextHandler(new(bytes.Buffer), &slog.HandlerOptions{Level: slog.LevelDebug})
+	return slog.New(handler)
+}
 
 // updateCall is one recorded updateRecipient call.
 type updateCall struct {
@@ -68,33 +77,29 @@ func (r *stubRepo) getSenderNumber(_ context.Context, _ uuid.UUID) (string, erro
 // fakeGateway records sent messages and fails when err is set.
 // With idPrefix set, the message ID is idPrefix + the recipient's number, so it differs per recipient.
 type fakeGateway struct {
-	result   sendResult
 	idPrefix string
 	err      error
 
 	mu   sync.Mutex
-	sent []outboundSMS
+	sent []gateway.Message
 }
 
-func (g *fakeGateway) name() string { return "fake" }
+func (g *fakeGateway) Name() string { return "fake" }
 
-func (g *fakeGateway) send(_ context.Context, msg outboundSMS) (sendResult, error) {
+func (g *fakeGateway) Send(_ context.Context, msg gateway.Message) (gateway.Result, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.sent = append(g.sent, msg)
 	if g.err != nil {
-		return sendResult{}, g.err
+		return gateway.Result{}, g.err
 	}
-	if g.idPrefix != "" {
-		return sendResult{ProviderMessageID: g.idPrefix + msg.To}, nil
-	}
-	return g.result, nil
+	return gateway.Result{ProviderMessageID: g.idPrefix + msg.To}, nil
 }
 
 /* TESTS */
 
 func TestNewService(t *testing.T) {
-	logger, _ := newDebugLogger()
+	logger := newDebugLogger()
 	repo := &stubRepo{}
 	gw := &fakeGateway{}
 
@@ -121,7 +126,7 @@ func TestNewService(t *testing.T) {
 func TestSendSMS(t *testing.T) {
 	t.Run("stores sent status, provider name and message id for each recipient", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			logger, _ := newDebugLogger()
+			logger := newDebugLogger()
 			repo := &stubRepo{
 				sender: "+15550001111",
 				contacts: []ContactDTO{
@@ -178,7 +183,7 @@ func TestSendSMS(t *testing.T) {
 
 	t.Run("stores failed status, error text and no message id when the gateway fails", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			logger, _ := newDebugLogger()
+			logger := newDebugLogger()
 			repo := &stubRepo{
 				sender:   "+15550001111",
 				contacts: []ContactDTO{{ContactID: uuid.New(), Number: "+15550002222"}},
