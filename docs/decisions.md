@@ -443,7 +443,6 @@ Updated 2026-12-17. **SMS sending comes first, then the infra it needs** (owner)
 waits until real SMS work.
 
 1. **SMS, in this order:**
-   - `feat/sms-gateway`: the D10 interface and the dry-run gateway (done, waiting for its PR)
    - `fix/db-pool-timeouts` (D15) before the worker, which has no client that could disconnect
    - the D07 slices: schema, store, worker, `POST /send_message`
    - the first real gateway, last (owner): until `POST /send_message` there is no recipient limit,

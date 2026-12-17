@@ -314,6 +314,8 @@ copies × `SMS_WORKER_CONCURRENCY`, which matters if the provider limits it.
 
 ## 12. Testing
 
+Tests come with the new code. Today's send path is replaced, so it gets none (owner, 2026-12-17).
+
 - **Unit:** `validate` (message rules, caps, dedup of IDs), `backoff`, outcome classification, `deduplicateByPhone`; handlers with a stub service
   in-process (`httptest.NewRecorder`, no server; notes S21).
 - **Integration (real DB, fake gateway, fixed clock):** `createMessage` is atomic (a

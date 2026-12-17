@@ -10,21 +10,24 @@ Tick an item when it's done. The lead moves ticked items to the archive.
 
 ## Open bugs
 
-- **A panic in the send goroutine stops the whole server** (`internal/sms/service.go:208`).
+- **A panic in the send goroutine stops the whole server** (`internal/sms/service.go:215`).
   `net/http` only recovers panics in the request's own goroutine. → `recover` in the worker (D07).
-- **`POST /send_sms` with an unknown `sender_id` returns 500** (`internal/sms/service.go:181`, `:199`).
+- **`POST /send_sms` with an unknown `sender_id` returns 500** (`internal/sms/service.go:188`, `:206`).
   The foreign key fails before the sender lookup runs. → 400 in `POST /send_message` (D07, D21).
 - **An empty or too long `message` reaches the DB** (`internal/sms/handlers.go:53`). An empty one is
   "sent", more than 1028 characters returns 500. → D07, rules in D05.
-- **No limit on recipients** (`internal/sms/service.go:100`). One request can expand to any number
+- **No limit on recipients** (`internal/sms/service.go:107`). One request can expand to any number
   of paid messages. → D07, limits in D06.
-- **Misleading log "contact not found from group"** (`internal/sms/service.go:163`). It compares group
+- **Misleading log "contact not found from group"** (`internal/sms/service.go:170`). It compares group
   IDs with contact IDs, so every group is logged as not found. → D07.
 - **`message_recipients.group_id` stores the zero UUID instead of NULL**
   (`internal/sms/repository.go:218`). Nothing reads it. → D07.
 - **Background DB work has no time limit** (`internal/repository/repository.go:33`). Requests are
   covered by `HTTP_TIMEOUT` since #35, the SMS goroutine and later the worker aren't.
   → `fix/db-pool-timeouts` (D15).
+- **`HTTP_TIMEOUT` and `HTTP_SHUTDOWN_TIMEOUT` don't reach the container** (`docker-compose.yml`, found
+  in the `feat/sms-gateway` review). The `api` environment doesn't pass them, so values in `.env` do
+  nothing there and the defaults apply. → two lines in compose, any small branch.
 - **Deleting a sender deletes its messages** (`migrations/005_create_message.up.sql`, `ON DELETE
   CASCADE`). → `fix/sender-delete-restrict` (D12).
 
@@ -33,18 +36,6 @@ Tick an item when it's done. The lead moves ticked items to the archive.
 ## To do, by branch
 
 The order is in `docs/decisions.md` › Planned order.
-
-### `feat/sms-gateway` (D10, D11)
-- [x] Delete `genericGateway`, `routerGateway`, `GatewayConfig` and all `GATEWAY_*` settings.
-- [x] `sms.NewService` only checks the logger for nil. Check the gateway and the repository too (D03).
-- [x] Dry-run logs a warning at startup. `docker-compose.yml` passes `SMS_PROVIDER` to the container.
-- [x] `HTTP_TIMEOUT` default 30 → 10 (owner, 2026-12-16; D15), in `config.go` and `.env_example`, plus a
-  `TestValidate` row "HTTP timeout 0" → `invalid HTTP timeout`.
-- [x] Clean up `config/secret_test.go` (owner, 2026-12-16):
-  - `TestStructsDoNotLeak` only covers exported fields: rename it to `TestExportedFieldsDoNotLeak`
-    and point to the known gap below.
-  - Drop its separate `db` struct and the inner loop over four strings (all contain `rawSecret`).
-  - `TestSlogDoesNotLeak`: the `text` row can go, the API only logs through tint and JSON.
 
 ### First real gateway (D10)
 - [ ] Choose the provider (owner). Research from 2026-12-15, nothing was sent or signed up for:
@@ -63,12 +54,23 @@ The order is in `docs/decisions.md` › Planned order.
 ### `fix/db-pool-timeouts` (D15)
 - [ ] Pool limits and `statement_timeout` = `HTTP_TIMEOUT` + 5 s. Fix the wrong comment at
   `internal/repository/repository.go:17-18`.
+- [ ] `TestNewPGXPoolSpecialCredentials` (`internal/repository/repository_test.go`): a name that says what
+  should happen, and a comment on why it uses port 1 (style review, 2026-12-17).
+
+### `test/secret-tests` (owner, 2026-12-17)
+- [ ] Make `config/secret_test.go` readable (CLAUDE.md › Test style). It repeats itself:
+  `TestSecretAllVerbs` already checks every verb of `TestSecretFormatting`, and `TestNewConfigSecrets`
+  overlaps "debug log hides the password" in `config_test.go`. Merge them, but **every check stays**:
+  no test is deleted without its cases living on elsewhere.
 
 ### SMS outbox and worker (D07, design in `docs/design/d07-sms-outbox.md`)
 - [ ] The owner applies the new migration from its branch (D18, S13).
 - [ ] `internal/sms/service.go` still imports pgx: translate in the repository (D01).
 - [ ] Rename the sms types without `DTO` (D03) and remove the `// check consistent naming` markers.
 - [ ] Unit test `deduplicateByPhone`.
+- [ ] Never log or store the provider's raw error text: it can contain the phone number. Today's send
+  goroutine does both (`internal/sms/service.go`, found in the `feat/sms-gateway` review); design §7
+  covers `error_message`, the worker brief must cover the log line too.
 - [ ] Shutdown: HTTP and worker stop at the same time, so both fit in Docker's 30 s (D13).
 - [ ] Write the shutdown tests again. The first ones were dropped on purpose (owner, 2026-12-15).
 
@@ -133,7 +135,7 @@ The order is in `docs/decisions.md` › Planned order.
 Open ones only. Closed and in the archive: S01, S02, S05, S06, S11, S15, S16, S21. S17 is planned above.
 
 - [S03] CI doesn't check formatting (CI; impact: med; effort: S)
-  Why: `gofmt -l .` prints `internal/error/error.go` on main, yet CI is green (`.github/workflows/ci.yml` has no gofmt step and golangci-lint has no formatter enabled).
+  Why: an unformatted file once sat on main unnoticed (`internal/error/error.go`, deleted since), because CI is green (`.github/workflows/ci.yml` has no gofmt step and golangci-lint has no formatter enabled).
   Proposal: add a `test -z "$(gofmt -l .)"` step (or enable `formatters: gofmt` in `.golangci.yml`). Owner-only change.
 - [S04] Enforce D01 with a lint rule (lint; impact: med; effort: S)
   Why: contact and group no longer import pgx in the service, sms still does until D07. Nothing stops it from coming back.

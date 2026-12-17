@@ -388,3 +388,21 @@ The send flow is: parse request → split into contactIDs/groupIDs → fetch pho
   Why: on the D01 branches the stub-repo handler suites (312 and 389 lines) repeated cases the integration suite already covers and started an `httptest` server; they were removed by owner decision 2026-12-10. The lead's briefs caused it (every route listed, the integration `TestMain` given as the pattern).
   Proposal: add to `.claude/agents/test-engineer.md` › "What to write": "Unit tests cover only what the integration suite can't reach (timeouts, unexpected errors, pure logic). Test handlers in-process with `httptest.NewRecorder` or by calling the handler with `req.SetPathValue`; never start a server in a unit test." Lead briefs follow this from now on. Owner-only change.
   Status: **done** (2026-12-16): the owner added the rule to `test-engineer.md`.
+
+---
+
+## Moved 2026-12-17
+
+Finished in `feat/sms-gateway` (#42).
+
+### `feat/sms-gateway` (D10, D11)
+- [x] Delete `genericGateway`, `routerGateway`, `GatewayConfig` and all `GATEWAY_*` settings.
+- [x] `sms.NewService` only checks the logger for nil. Check the gateway and the repository too (D03).
+- [x] Dry-run logs a warning at startup. `docker-compose.yml` passes `SMS_PROVIDER` to the container.
+- [x] `HTTP_TIMEOUT` default 30 → 10 (owner, 2026-12-16; D15), in `config.go` and `.env_example`, plus a
+  `TestValidate` row "HTTP timeout 0" → `invalid HTTP timeout`.
+- [x] Clean up `config/secret_test.go` (owner, 2026-12-16):
+  - `TestStructsDoNotLeak` only covers exported fields: rename it to `TestExportedFieldsDoNotLeak`
+    and point to the known gap below.
+  - Drop its separate `db` struct and the inner loop over four strings (all contain `rawSecret`).
+  - `TestSlogDoesNotLeak`: the `text` row can go, the API only logs through tint and JSON.
