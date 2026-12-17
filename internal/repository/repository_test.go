@@ -10,7 +10,8 @@ import (
 	"aurelian/internal/repository"
 )
 
-func TestNewPGXPoolSpecialCredentials(t *testing.T) {
+// Port 1 has no listener, so the ping fails fast and we reach the logged error.
+func TestNewPGXPoolDoesNotLeakSpecialCredentials(t *testing.T) {
 	const special = `p@ss:/%w0rd?#`
 	cfg := config.Config{DB: config.DBConfig{
 		Address: "127.0.0.1", Port: 1, User: "u@ser", Password: config.Secret(special), Name: "db",
