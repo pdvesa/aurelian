@@ -33,6 +33,7 @@ services:
             DB_NAME: ${DB_NAME}
             HTTP_ADDRESS: "0.0.0.0"
             HTTP_PORT: "8080"
+            SMS_PROVIDER: ${SMS_PROVIDER:-dryrun}
         depends_on:
             db:
                 condition: service_healthy
