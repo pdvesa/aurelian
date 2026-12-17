@@ -30,7 +30,7 @@ func testConfig() Config {
 	}
 }
 
-/* HELPERS */
+/* TESTS */
 
 // Only exported fields are covered: a Secret in an unexported field does leak,
 // see notes.md > Known and accepted.
