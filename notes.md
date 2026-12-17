@@ -86,8 +86,8 @@ struct, so check where it's used:
 - [ ] Constructors that take a duration refuse 0 or less, like the nil checks (D03): e.g.
   `middleware.Deadline(next, 0, log)` panics at startup.
 - [ ] Optional: listen with `net.Listen` first and log `ln.Addr()`, so the real address shows.
-- [ ] Rename the `api := api{...}` variable in `cmd/main.go:51` (e.g. `app`): it shadows the type (lint
-  warning), harmless otherwise.
+- [x] Rename the `api := api{...}` variable in `cmd/main.go:51` (e.g. `app`): it shadows the type (lint
+  warning), harmless otherwise. Done by the owner in `fix/db-pool-timeouts`.
 
 ### SMS outbox and worker (D07, design in `docs/design/d07-sms-outbox.md`)
 - [ ] The owner applies the new migration from its branch (D18, S13).
