@@ -249,12 +249,13 @@ func (repo *PGXRepository) createRecipients(ctx context.Context, messageID uuid.
 	return output, nil
 }
 
+// will get rewritten
 func (repo *PGXRepository) updateRecipient(ctx context.Context, id uuid.UUID, status, errMsg, providerName, providerMessageID string) error {
 	// could do some magic here to decide if sent is stamped or not, idc
 	const query = `
 		UPDATE message_recipients
 		SET status = $2::recipient_status_enum,
-			error_message = $3,
+			error_message =  NULLIF($3, ''),
 			provider_name = $4,
 			provider_message_id = NULLIF($5, ''),
 			sent_at = CASE WHEN $2 = 'sent' THEN NOW() ELSE NULL END
