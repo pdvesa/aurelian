@@ -28,6 +28,15 @@ Tick an item when it's done. The lead moves ticked items to the archive.
 - **`HTTP_TIMEOUT` and `HTTP_SHUTDOWN_TIMEOUT` don't reach the container** (`docker-compose.yml`, found
   in the `feat/sms-gateway` review). The `api` environment doesn't pass them, so values in `.env` do
   nothing there and the defaults apply. → two lines in compose, any small branch.
+- **Shutdown can cut requests off with an empty reply** (`cmd/api.go` › `run`, `config/config.go`; owner,
+  2026-12-17). Shutdown waits `HTTP_SHUTDOWN_TIMEOUT` (default 15 s), but a request may run for
+  `HTTP_TIMEOUT` plus the 5 s write margin. If `HTTP_TIMEOUT` + 5 s is more than the shutdown timeout,
+  requests that started just before the signal get an empty reply instead of their answer. Nothing
+  checks the combination. The owner saw it with a larger `HTTP_TIMEOUT` in `.env` and fixed it there
+  for now. Options: derive the shutdown timeout from `HTTP_TIMEOUT`, or refuse to start when they
+  don't fit; either way it has to stay under Docker's 30 s. **Owner decides.** He'd rather not
+  scatter more "+ 5 s" margins: there are two already (`writeMargin` in `cmd/api.go`,
+  `statementMargin` in `internal/repository`), so a fix could put them in one place.
 - **Deleting a sender deletes its messages** (`migrations/005_create_message.up.sql`, `ON DELETE
   CASCADE`). → `fix/sender-delete-restrict` (D12).
 
@@ -56,12 +65,6 @@ The order is in `docs/decisions.md` › Planned order.
   `internal/repository/repository.go:17-18`.
 - [ ] `TestNewPGXPoolSpecialCredentials` (`internal/repository/repository_test.go`): a name that says what
   should happen, and a comment on why it uses port 1 (style review, 2026-12-17).
-
-### `test/secret-tests` (owner, 2026-12-17)
-- [ ] Make `config/secret_test.go` readable (CLAUDE.md › Test style). It repeats itself:
-  `TestSecretAllVerbs` already checks every verb of `TestSecretFormatting`, and `TestNewConfigSecrets`
-  overlaps "debug log hides the password" in `config_test.go`. Merge them, but **every check stays**:
-  no test is deleted without its cases living on elsewhere.
 
 ### SMS outbox and worker (D07, design in `docs/design/d07-sms-outbox.md`)
 - [ ] The owner applies the new migration from its branch (D18, S13).

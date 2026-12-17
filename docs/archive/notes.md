@@ -406,3 +406,11 @@ Finished in `feat/sms-gateway` (#42).
     and point to the known gap below.
   - Drop its separate `db` struct and the inner loop over four strings (all contain `rawSecret`).
   - `TestSlogDoesNotLeak`: the `text` row can go, the API only logs through tint and JSON.
+
+Finished in `test/secret-tests` (#44); `test/httpjson-tables` (#43) had no notes item.
+
+### `test/secret-tests` (owner, 2026-12-17)
+- [x] Make `config/secret_test.go` readable (CLAUDE.md › Test style). It repeats itself:
+  `TestSecretAllVerbs` already checks every verb of `TestSecretFormatting`, and `TestNewConfigSecrets`
+  overlaps "debug log hides the password" in `config_test.go`. Merge them, but **every check stays**:
+  no test is deleted without its cases living on elsewhere.
