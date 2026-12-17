@@ -28,7 +28,7 @@ func TestNewPGXPoolDoesNotLeakSpecialCredentials(t *testing.T) {
 	if !strings.Contains(msg, "db.Ping") {
 		t.Fatalf("expected ping failure, got %q", msg)
 	}
-	if strings.Contains(msg, "pgxpool.New") {
+	if strings.Contains(msg, "pgxpool.ParseConfig") {
 		t.Fatalf("URL parsing failed: %q", msg)
 	}
 	for name, out := range map[string]string{"error": msg, "log": buf.String()} {

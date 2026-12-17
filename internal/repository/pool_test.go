@@ -1,6 +1,8 @@
 package repository
 
 import (
+	"bytes"
+	"log/slog"
 	"runtime"
 	"strings"
 	"testing"
@@ -9,6 +11,7 @@ import (
 	"aurelian/config"
 )
 
+// testConfig returns a valid config; tests change the fields they care about.
 func testConfig(httpTimeout time.Duration) config.Config {
 	return config.Config{
 		DB: config.DBConfig{
@@ -33,6 +36,9 @@ func TestPoolConfigSetsFixedLimits(t *testing.T) {
 	}
 	if pc.MaxConnLifetime != time.Hour {
 		t.Errorf("MaxConnLifetime = %v, want 1h", pc.MaxConnLifetime)
+	}
+	if pc.ConnConfig.ConnectTimeout != 5*time.Second {
+		t.Errorf("ConnectTimeout = %v, want 5s", pc.ConnConfig.ConnectTimeout)
 	}
 }
 
@@ -62,19 +68,31 @@ func TestPoolConfigStatementTimeoutIsHTTPTimeoutPlusMargin(t *testing.T) {
 	}
 }
 
-func TestPoolConfigInvalidConfigReturnsErrorWithoutPassword(t *testing.T) {
+func TestNewPGXPoolInvalidConfigDoesNotLeakSpecialPassword(t *testing.T) {
+	const password = `p@ss:/%w0rd?#`
 	cfg := testConfig(10 * time.Second)
+	cfg.DB.Password = config.Secret(password)
 	cfg.DB.Port = -1
+	var buf bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
-	pc, err := poolConfig(cfg)
+	pool, err := NewPGXPool(cfg, log)
 	if err == nil {
-		t.Fatalf("expected error, got config %v", pc)
+		pool.Close()
+		t.Fatal("expected error")
 	}
 	if !strings.Contains(err.Error(), "pgxpool.ParseConfig") {
 		t.Errorf("error %q does not mention pgxpool.ParseConfig", err)
 	}
-	if strings.Contains(err.Error(), "secret-pw") {
-		t.Errorf("error leaked the password: %q", err)
+	if !strings.Contains(buf.String(), "invalid db config") {
+		t.Errorf("log has no %q line: %s", "invalid db config", buf.String())
+	}
+	for name, out := range map[string]string{"error": err.Error(), "log": buf.String()} {
+		for _, leak := range []string{password, "p%40ss", "p@ss"} {
+			if strings.Contains(out, leak) {
+				t.Errorf("%s leaked %q: %s", name, leak, out)
+			}
+		}
 	}
 }
 
