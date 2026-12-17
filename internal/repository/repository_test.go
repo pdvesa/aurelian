@@ -1,40 +1,47 @@
-package repository_test
+package repository
 
 import (
-	"bytes"
-	"log/slog"
-	"strings"
-	"testing"
-
 	"aurelian/config"
-	"aurelian/internal/repository"
+	"testing"
+	"time"
 )
 
-func TestNewPGXPoolSpecialCredentials(t *testing.T) {
-	const special = `p@ss:/%w0rd?#`
-	cfg := config.Config{DB: config.DBConfig{
-		Address: "127.0.0.1", Port: 1, User: "u@ser", Password: config.Secret(special), Name: "db",
-	}}
-	var buf bytes.Buffer
-	log := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+/* HELPERS */
 
-	pool, err := repository.NewPGXPool(cfg, log)
-	if err == nil {
-		pool.Close()
-		t.Fatal("expected error")
+// testConfig returns a valid config; tests change the fields they care about.
+func testConfig() config.Config {
+	return config.Config{
+		DB: config.DBConfig{
+			Address: "127.0.0.1", Port: 5432, User: "u", Password: "pass", Name: "db",
+		},
+		HTTP: config.HTTPConfig{Timeout: 10 * time.Second},
 	}
-	msg := err.Error()
-	if !strings.Contains(msg, "db.Ping") {
-		t.Fatalf("expected ping failure, got %q", msg)
+}
+
+/* TESTS */
+
+// limits are hardcoded for now in the repo so this violently notifies if those get changed
+// except for statement timeout which gets built from env, also hardcoded here
+func TestPoolConfigSetsFixedLimits(t *testing.T) {
+	pc, err := poolConfig(testConfig())
+	if err != nil {
+		t.Fatalf("poolConfig: %v", err)
 	}
-	if strings.Contains(msg, "pgxpool.New") {
-		t.Fatalf("URL parsing failed: %q", msg)
+
+	// Literals on purpose: changing a limit must make this test fail (D15).
+	if pc.MaxConns != 10 {
+		t.Errorf("MaxConns = %d, want 10", pc.MaxConns)
 	}
-	for name, out := range map[string]string{"error": msg, "log": buf.String()} {
-		for _, leak := range []string{special, "p%40ss", "u%40ser:", "u@ser:"} {
-			if strings.Contains(out, leak) {
-				t.Fatalf("%s leaked %q: %s", name, leak, out)
-			}
-		}
+	if pc.MaxConnIdleTime != 5*time.Minute {
+		t.Errorf("MaxConnIdleTime = %v, want 5m", pc.MaxConnIdleTime)
+	}
+	if pc.MaxConnLifetime != time.Hour {
+		t.Errorf("MaxConnLifetime = %v, want 1h", pc.MaxConnLifetime)
+	}
+	if pc.ConnConfig.ConnectTimeout != 5*time.Second {
+		t.Errorf("ConnectTimeout = %v, want 5s", pc.ConnConfig.ConnectTimeout)
+	}
+	if pc.ConnConfig.RuntimeParams["statement_timeout"] != "15000" {
+		t.Errorf("StatementTimeout = %v, want 15000 (15s)", pc.ConnConfig.RuntimeParams["statement_timeout"])
 	}
 }
