@@ -69,9 +69,9 @@ func TestPoolConfigStatementTimeoutIsHTTPTimeoutPlusMargin(t *testing.T) {
 }
 
 func TestNewPGXPoolInvalidConfigDoesNotLeakSpecialPassword(t *testing.T) {
-	const password = `p@ss:/%w0rd?#`
+	const special = `p@ss:/%w0rd?#`
 	cfg := testConfig(10 * time.Second)
-	cfg.DB.Password = config.Secret(password)
+	cfg.DB.Password = config.Secret(special)
 	cfg.DB.Port = -1
 	var buf bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
@@ -88,7 +88,7 @@ func TestNewPGXPoolInvalidConfigDoesNotLeakSpecialPassword(t *testing.T) {
 		t.Errorf("log has no %q line: %s", "invalid db config", buf.String())
 	}
 	for name, out := range map[string]string{"error": err.Error(), "log": buf.String()} {
-		for _, leak := range []string{password, "p%40ss", "p@ss"} {
+		for _, leak := range []string{special, "p%40ss", "p@ss"} {
 			if strings.Contains(out, leak) {
 				t.Errorf("%s leaked %q: %s", name, leak, out)
 			}
