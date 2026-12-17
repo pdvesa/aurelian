@@ -8,6 +8,8 @@ import (
 
 // as long as the validation is barebones there is not much to test
 
+/* HELPERS */
+
 func validConfig() Config {
 	return Config{
 		HTTP: HTTPConfig{Address: "localhost", Port: 8080, Timeout: 30 * time.Second, ShutdownTimeout: 15 * time.Second},
@@ -29,6 +31,8 @@ func setEnv(t *testing.T) {
 		t.Setenv(k, v)
 	}
 }
+
+/* TESTS */
 
 func TestValidate(t *testing.T) {
 	tests := []struct {
@@ -148,8 +152,13 @@ func TestNewConfig(t *testing.T) {
 		setEnv(t)
 		t.Setenv("DB_PASS", marker)
 		buf := captureDefaultLog(t)
-		if _, err := NewConfig(); err != nil {
+		cfg, err := NewConfig()
+		if err != nil {
 			t.Fatalf("NewConfig() error = %v", err)
+		}
+		// The redaction must not cost us the real value: the pool needs it.
+		if got := cfg.DB.Password.Reveal(); got != marker {
+			t.Fatalf("DB password loaded from DB_PASS = %q, want %q", got, marker)
 		}
 		out := buf.String()
 		if !strings.Contains(out, "api config") || !strings.Contains(out, "[REDACTED]") || strings.Contains(out, marker) {

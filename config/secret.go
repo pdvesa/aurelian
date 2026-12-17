@@ -8,6 +8,10 @@ import (
 
 const redacted = "[REDACTED]"
 
+// currently leaks on unexported struct fields
+// something like println also breaks
+// this is more of a convention thing than strictly blocking every exploit
+
 // Secret is a string that redacts itself in fmt, slog and JSON/text encoding.
 // Call Reveal() only where the value is actually used.
 type Secret string
