@@ -66,6 +66,20 @@ The order is in `docs/decisions.md` › Planned order.
 - [ ] `TestNewPGXPoolSpecialCredentials` (`internal/repository/repository_test.go`): a name that says what
   should happen, and a comment on why it uses port 1 (style review, 2026-12-17).
 
+### Next branch that touches `cmd/api.go` (owner, 2026-12-18)
+A config built by hand without `NewConfig()` starts a server that seems to run but does nothing
+(found by the owner). An empty `Config` gives address `":0"`: every network interface (not just
+localhost, D08) on a random port, and the log only shows `":0"`. `HTTP_TIMEOUT` 0 makes every request
+that touches the DB fail at once with 408, while `/status` still answers. Go can't force a filled
+struct, so check where it's used:
+- [ ] `api.run` (or a small `newAPI`) refuses a config that doesn't pass `validate()`, exported as
+  `Validate()`. `NewConfig()` already calls it, so this only catches hand-built configs.
+- [ ] Constructors that take a duration refuse 0 or less, like the nil checks (D03): e.g.
+  `middleware.Deadline(next, 0, log)` panics at startup.
+- [ ] Optional: listen with `net.Listen` first and log `ln.Addr()`, so the real address shows.
+- [ ] Rename the `api := api{...}` variable in `cmd/main.go:51` (e.g. `app`): it shadows the type (lint
+  warning), harmless otherwise.
+
 ### SMS outbox and worker (D07, design in `docs/design/d07-sms-outbox.md`)
 - [ ] The owner applies the new migration from its branch (D18, S13).
 - [ ] `internal/sms/service.go` still imports pgx: translate in the repository (D01).
