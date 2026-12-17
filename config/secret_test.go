@@ -13,6 +13,8 @@ import (
 
 const rawSecret = "s3cr3t-value"
 
+/* HELPERS */
+
 func captureDefaultLog(t *testing.T) *bytes.Buffer {
 	t.Helper()
 	var buf bytes.Buffer
@@ -28,20 +30,26 @@ func testConfig() Config {
 	}
 }
 
+/* HELPERS */
+
 // Only exported fields are covered: a Secret in an unexported field does leak,
 // see notes.md > Known and accepted.
 func TestExportedFieldsDoNotLeak(t *testing.T) {
 	cfg := testConfig()
-	vals := []struct {
+	configs := []struct {
 		name string
 		val  any
 	}{
-		{"cfg", cfg}, {"cfgPtr", &cfg},
+		{"cfg", cfg},
+		{"cfgPtr", &cfg},
 	}
+
+	// loop thru %
 	for _, verb := range []string{"%v", "%+v", "%#v"} {
-		for _, v := range vals {
-			t.Run(verb+"/"+v.name, func(t *testing.T) {
-				out := fmt.Sprintf(verb, v.val)
+		// loop thru configs
+		for _, c := range configs {
+			t.Run(verb+"/"+c.name, func(t *testing.T) {
+				out := fmt.Sprintf(verb, c.val)
 				if strings.Contains(out, rawSecret) {
 					t.Fatalf("leaked %q in %q", rawSecret, out)
 				}

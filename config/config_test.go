@@ -8,6 +8,8 @@ import (
 
 // as long as the validation is barebones there is not much to test
 
+/* HELPERS */
+
 func validConfig() Config {
 	return Config{
 		HTTP: HTTPConfig{Address: "localhost", Port: 8080, Timeout: 30 * time.Second, ShutdownTimeout: 15 * time.Second},
@@ -29,6 +31,8 @@ func setEnv(t *testing.T) {
 		t.Setenv(k, v)
 	}
 }
+
+/* TESTS */
 
 func TestValidate(t *testing.T) {
 	tests := []struct {
