@@ -255,7 +255,7 @@ func (repo *PGXRepository) updateRecipient(ctx context.Context, id uuid.UUID, st
 	const query = `
 		UPDATE message_recipients
 		SET status = $2::recipient_status_enum,
-			error_message =  NULLIF($3, ''),
+			error_message = NULLIF($3, ''),
 			provider_name = $4,
 			provider_message_id = NULLIF($5, ''),
 			sent_at = CASE WHEN $2 = 'sent' THEN NOW() ELSE NULL END

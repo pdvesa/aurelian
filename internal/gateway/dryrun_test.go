@@ -56,7 +56,7 @@ func TestDryrun(t *testing.T) {
 		}
 	})
 
-	t.Run("Send returns a dryrun= prefixed uuid and no error", func(t *testing.T) {
+	t.Run("Send returns a dryrun- prefixed uuid and no error", func(t *testing.T) {
 		logger, _ := newDebugLogger()
 		g := NewDryrun(logger)
 
@@ -64,9 +64,9 @@ func TestDryrun(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Send() error = %v", err)
 		}
-		rest, ok := strings.CutPrefix(res.ProviderMessageID, "dryrun=")
+		rest, ok := strings.CutPrefix(res.ProviderMessageID, "dryrun-")
 		if !ok {
-			t.Fatalf("ProviderMessageID %q does not start with dryrun=", res.ProviderMessageID)
+			t.Fatalf("ProviderMessageID %q does not start with dryrun-", res.ProviderMessageID)
 		}
 		if _, err := uuid.Parse(rest); err != nil {
 			t.Fatalf("ProviderMessageID rest %q is not a UUID: %v", rest, err)

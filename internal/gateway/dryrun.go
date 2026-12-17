@@ -3,7 +3,6 @@ package gateway
 import (
 	"aurelian/internal/logging"
 	"context"
-	"fmt"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -35,5 +34,5 @@ func (g *Dryrun) Name() string {
 // Send logs only the length: the number and the body are personal data.
 func (g *Dryrun) Send(_ context.Context, msg Message) (Result, error) {
 	g.log.Debug("dry-run send", "length", utf8.RuneCountInString(msg.Body))
-	return Result{ProviderMessageID: fmt.Sprintf("%s=", dryrunName) + uuid.NewString()}, nil
+	return Result{ProviderMessageID: dryrunName + "-" + uuid.NewString()}, nil
 }
