@@ -123,15 +123,16 @@ Not in these migrations: webhook fields (`delivery_status`, `delivery_updated_at
 
 | File | Contents |
 |---|---|
-| `gateway.go` | `smsGateway` interface: `send(ctx, outboundSMS) (sendResult, error)`, `name() string`; `outboundSMS{From, To, Body}`, `sendResult{ProviderMessageID}` (D10) |
-| `gateway_dryrun.go` | `dryrunGateway`: no network; returns `dryrun-<uuid>`; logs message length at Debug |
-| `error.go` | gateway sentinels `errGatewayRetryable`, `errGatewayPermanent`, `errGatewayUnknown`; repo sentinels `errNotFound`, `errUnavailable` (D01, D21); API sentinels below |
+| `error.go` | repo sentinels `errNotFound`, `errUnavailable` (D01, D21); API sentinels below |
 | `service.go` | `recipientResolver` and `outboxStore` interfaces (consumer side, D03); `sendMessage`, `getMessage`; request types and `validate()` |
-| `worker.go` | `workerStore` interface; `worker`, `NewWorker`, `Run` (exported, `main` calls them), `processNext`, `recoverStale` |
+| `worker.go` | `workerStore` and `smsGateway` interfaces; `worker`, `NewWorker`, `Run` (exported, `main` calls them), `processNext`, `recoverStale` |
 | `repository.go` | one type implements all three interfaces; all SQL (name in the brief, §13 slice 3) |
 | `handlers.go` | `SendMessage` (`POST /send_message`), `GetMessage` (`GET /messages/{id}`) |
 
-`genericGateway` and `routerGateway` are deleted (D10). Constructors panic on nil (D03).
+The gateways are in their own package, `internal/gateway` (D10): the types `Message` and `Result`,
+the sentinels `ErrRetryable`, `ErrPermanent` and `ErrUnknown`, and one file per provider. The
+`smsGateway` interface is in `service.go` until the worker takes over the sending, then in
+`worker.go`. Constructors panic on nil (D03).
 
 Interfaces (unexported, each in the file that uses it):
 ```go
@@ -199,11 +200,11 @@ loop and step 3 in a goroutine, so the function is cut in two there.
 
 | Gateway result | Record |
 |---|---|
-| success | `markSent(id, now, gw.name(), providerMsgID)` |
-| `errGatewayRetryable` and `attempts < SMS_MAX_ATTEMPTS` | `markRetry(id, now + backoff(attempts), "retryable: <short>")`, back to `pending` |
-| `errGatewayRetryable` and attempts exhausted | `markFailed(id, "gave up after N attempts")` |
-| `errGatewayPermanent` | `markFailed(id, "rejected by provider")` |
-| `errGatewayUnknown` or anything else | `markFailed(id, "outcome unknown")`, never retried |
+| success | `markSent(id, now, gw.Name(), providerMsgID)` |
+| `gateway.ErrRetryable` and `attempts < SMS_MAX_ATTEMPTS` | `markRetry(id, now + backoff(attempts), "retryable: <short>")`, back to `pending` |
+| `gateway.ErrRetryable` and attempts exhausted | `markFailed(id, "gave up after N attempts")` |
+| `gateway.ErrPermanent` | `markFailed(id, "rejected by provider")` |
+| `gateway.ErrUnknown` or anything else | `markFailed(id, "outcome unknown")`, never retried |
 
    `backoff(n) = min(30s · 2^(n−1), 15 min)`. `error_message` never contains the phone
    number, the body or the provider's response text (personal data, size); at most 1028
@@ -335,8 +336,8 @@ copies × `SMS_WORKER_CONCURRENCY`, which matters if the provider limits it.
 The config work that used to be slice 0 is done in a smaller form (#34, D11). Each slice adds
 the §10 keys it uses.
 
-1. **D10 gateway** (`feat/sms-gateway`): new interface, dry-run gateway, sentinels, delete
-   the old gateways; adapt today's send goroutine to the new interface so nothing breaks.
+1. **D10 gateway** (`feat/sms-gateway`): `internal/gateway` with the dry-run gateway, delete
+   the old gateways (the sentinels come with slice 4); adapt today's send goroutine to the new interface so nothing breaks.
 2. **Migration** (`feat/sms-outbox-schema`): §4, new columns only. The owner applies it from the
    branch (D18).
 3. **Repository** (`feat/sms-outbox-store`): all three interfaces' SQL (§5, §6, §8), with
@@ -349,7 +350,7 @@ the §10 keys it uses.
 5. **API switch** (`feat/send-message`): §2, §3, D16 route and body, remove the goroutine
    and `/send_sms`, start the worker in `main` with its own DB pool and the shutdown from §9, update the UI console
    and README; plus the second migration (§4).
-6. **First real gateway** (`feat/sms-gateway-<provider>`, D10): last on purpose (owner,
+6. **First real gateway** (`feat/gateway-<provider>`, D10): last on purpose (owner,
    2026-12-16). Before slice 5 the send path has no recipient limit, and these messages cost
    money. The provider isn't chosen yet.
 

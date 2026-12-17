@@ -61,7 +61,7 @@ Numbers are stable. A replaced decision stays in the file marked "superseded by 
 
 - `contact`, `group` and `sms` never import each other. Shared code lives only in non-domain
   packages: `config`, and in `internal/`: `logging`, `repository`, `middleware`, `testutil`,
-  `validate`, `httpjson`.
+  `validate`, `httpjson`, `gateway` (D10).
 - A domain may keep its own read model of another domain's table. When a column changes, grep
   all domains.
 - SQL that joins other domains' tables is fine inside a repository: the database is shared, the
@@ -239,17 +239,20 @@ scheduled.
 
 ## D10: SMS gateway interface and providers (ACCEPTED)
 
-- Interface in `gateway.go`: `send(ctx context.Context, msg outboundSMS) (sendResult, error)` and
-  `name() string`, with `outboundSMS{From, To, Body string}` and
-  `sendResult{ProviderMessageID string}`.
-- Errors wrap one of three sentinels in `error.go`. They come with the worker, the first code that
-  needs them:
-  - `errGatewayRetryable`: definitely not accepted (no connection, HTTP 429)
-  - `errGatewayPermanent`: rejected (4xx other than 429)
-  - `errGatewayUnknown`: unclear (timeout after sending, 5xx, unreadable response)
-- One provider per file, `gateway_<provider>.go`. `SMS_PROVIDER` selects it, default `dryrun`. An
-  unknown value stops the start. Routing between providers is DEFERRED until there are two real
-  ones.
+- **Gateways are their own package, `internal/gateway`, with one file per provider** (owner,
+  2026-12-17): the shared types in `gateway.go`, then `dryrun.go` and later `<provider>.go`. It
+  never imports a domain package or pgx, so a provider can't reach our database code. Not one
+  package per provider, because they share the types and errors.
+- Types: `gateway.Message{From, To, Body string}` and `gateway.Result{ProviderMessageID string}`.
+- `sms` defines the interface it needs (D03): `Send(ctx, gateway.Message) (gateway.Result, error)`
+  and `Name() string`. `cmd/api.go` picks the gateway and passes it in.
+- Errors wrap one of three sentinels in `gateway.go`. They come with the worker, the first code
+  that needs them:
+  - `gateway.ErrRetryable`: definitely not accepted (no connection, HTTP 429)
+  - `gateway.ErrPermanent`: rejected (4xx other than 429)
+  - `gateway.ErrUnknown`: unclear (timeout after sending, 5xx, unreadable response)
+- `SMS_PROVIDER` selects the provider, default `dryrun`. An unknown value stops the start. Routing
+  between providers is DEFERRED until there are two real ones.
 - `dryrun` makes no network calls, logs only the message length at Debug and returns
   `dryrun-<uuid>`. It's the default so a wrong setup can't send real SMS.
 - Real providers: an injected `*http.Client` with a 10 s timeout that doesn't follow redirects,

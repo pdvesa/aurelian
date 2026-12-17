@@ -71,18 +71,18 @@ expires after 30 days.
 | HTTP | Meaning (Twilio) | Ours |
 |---|---|---|
 | 201 | created | success, store `sid` |
-| 400 | invalid request (e.g. 21211 invalid To, 21610 recipient opted out with STOP) | `errGatewayPermanent` |
-| 401 | credentials missing or invalid | `errGatewayPermanent` (config error, log at Error) |
-| 404 | resource not found (wrong AccountSid) | `errGatewayPermanent` |
-| 429 | concurrency limit hit (code 20429), "the request wasn't processed and you can safely retry" | `errGatewayRetryable` |
-| other 4xx | | `errGatewayPermanent` |
-| 500 | internal error; the docs don't say whether the message was accepted | `errGatewayUnknown` |
-| 503 | "Try again later."; the docs don't say whether the message was accepted | `errGatewayUnknown` |
-| other | | `errGatewayUnknown` |
+| 400 | invalid request (e.g. 21211 invalid To, 21610 recipient opted out with STOP) | `gateway.ErrPermanent` |
+| 401 | credentials missing or invalid | `gateway.ErrPermanent` (config error, log at Error) |
+| 404 | resource not found (wrong AccountSid) | `gateway.ErrPermanent` |
+| 429 | concurrency limit hit (code 20429), "the request wasn't processed and you can safely retry" | `gateway.ErrRetryable` |
+| other 4xx | | `gateway.ErrPermanent` |
+| 500 | internal error; the docs don't say whether the message was accepted | `gateway.ErrUnknown` |
+| 503 | "Try again later."; the docs don't say whether the message was accepted | `gateway.ErrUnknown` |
+| other | | `gateway.ErrUnknown` |
 
 Transport errors: failure to connect (dial or DNS, nothing reached Twilio) is
-`errGatewayRetryable`. A timeout or a broken connection after the request was written is
-`errGatewayUnknown`. Unknown outcomes are never resent, because there is no idempotency key.
+`gateway.ErrRetryable`. A timeout or a broken connection after the request was written is
+`gateway.ErrUnknown`. Unknown outcomes are never resent, because there is no idempotency key.
 
 No numeric rate limits are published. Twilio queues messages above the account's send
 rate itself. The docs recommend exponential backoff on 429; no `Retry-After` header is

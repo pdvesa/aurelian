@@ -46,7 +46,7 @@ internal/<domain>/   contact, group, sms. Each has:
     <domain>_integration_test.go  integration tests (build tag `integration`, package <domain>_test)
     <file>_test.go   unit tests next to the file they cover (service_test.go, handlers_test.go),
                      no build tag (package <domain> when they need unexported types)
-internal/sms/        also gateway.go (gateway interface + implementations)
+internal/gateway/    SMS providers, one file each (D10); knows nothing about the domains or the DB
 internal/validate    shared input rules: Name, PhoneNumber + sentinels (D05, D02)
 internal/httpjson    strict JSON request decoding: Decode[T] (D05, D02)
 internal/logging     Logger interface + slog setup (tint in debug, JSON otherwise)
@@ -70,7 +70,7 @@ docs/archive/        old notes and the background of decisions, not needed for d
   never touch the DB; repositories never know about HTTP. No imports between domain
   packages (D02).
 - **Interfaces are defined on the consumer side** (service interface in `service.go`,
-  repository interface in `repository.go`, gateway interface in `gateway.go`). Keep them
+  repository interface in `repository.go`, gateway interface in `sms/service.go`). Keep them
   unexported. Constructors panic on nil dependencies, matching existing code.
 - **Errors:** each package has sentinel errors in `error.go`. The repo layer wraps with
   `fmt.Errorf("funcName: %w", err)` and translates driver errors (`pgx.ErrNoRows`, pg
