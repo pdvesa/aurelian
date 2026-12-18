@@ -13,6 +13,9 @@ var (
 	ErrRequestTimeout = errors.New("request timeout")
 )
 
+// errNotFound is a repository sentinel, never shown to clients (D01).
+var errNotFound = errors.New("not found")
+
 type ErrorResponse struct {
 	Status  int    `json:"status"`
 	Message string `json:"message"`
