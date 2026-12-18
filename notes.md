@@ -87,6 +87,19 @@ struct, so check where it's used:
   covers `error_message`, the worker brief must cover the log line too.
 - [ ] Shutdown: HTTP and worker stop at the same time, so both fit in Docker's 30 s (D13).
 - [ ] Write the shutdown tests again. The first ones were dropped on purpose (owner, 2026-12-15).
+- [ ] Before slice 5, bound the group fan-out: groups have no size cap, so `resolve` loads every
+  member of up to 100 groups before the service can apply the 1000-recipient cap (D06). Options: a
+  group size cap, or `resolve` stops after a raw bound and returns a sentinel that maps to
+  `ErrTooManyRecipients`. Not `DISTINCT` in SQL (dedup is the service's job). Review of
+  `feat/sms-outbox-store`.
+- [ ] Slice 5 service: dedup the requested IDs in `validate()` (an unknown ID listed twice is
+  reported twice). `resolve` has no `ORDER BY`, so when dedup collapses one number, which
+  `contact_id`/`group_id` is kept is arbitrary; order the queries if that ever matters.
+- [ ] Owner decides: `createMessage` commits with the request ctx. If the deadline fires during
+  COMMIT, the client gets 503 although the message may be saved and later sent, and a retry
+  sends it twice. Fix would be committing with `context.WithoutCancel` plus a short timeout,
+  which adds one more fixed timeout (see the timeout note above). Only an idempotency key (S32)
+  closes the gap fully.
 
 ### `feat/log-status` (S17, approved 2026-12-10)
 - [ ] Log the response status. Wrap the `ResponseWriter` in `middleware.Log`.
@@ -119,6 +132,8 @@ struct, so check where it's used:
 ### Login (D08)
 - [ ] Tokens per sender, issued from the command line. The `JWTSecret` / `AuthConfig` stubs in
   `config/config.go` are only for a later JWT.
+- [ ] `resolve` (`internal/sms/store.go`) has no sender scope: any caller can send to any group.
+  With D08 it takes the sender ID and filters `contact_groups.sender_id`.
 
 ### Before the API leaves localhost
 - [ ] Login (D08) and HTTPS in nginx.
@@ -200,3 +215,9 @@ Open ones only. Closed and in the archive: S01, S02, S05, S06, S08, S11, S15, S1
 - [S26] Fuzz tests don't catch false rejections (tests; impact: low; effort: S; not a priority)
   Why: `FuzzPhoneNumber` and `FuzzName` (`internal/validate/validate_test.go`) check properties of *accepted* results only. For a rejected input they check just the error type, never that the input was really invalid, because random input has no way to know.
   Proposal: add generator-style fuzz tests that build valid input from fuzzed parts (e.g. a valid E.164 number plus random allowed formatting between its digits; a name from allowed characters) and assert it's accepted and normalized correctly. Owner, 2026-12-14: note only, not a priority.
+- [S32] Idempotency key for `POST /send_message` (API; impact: med; effort: M)
+  Why: a client that retries after a timeout or a lost connection can't know whether the first request was saved, so the SMS can go out twice (review of `feat/sms-outbox-store`, `internal/sms/store.go` createMessage commit).
+  Proposal: optional `Idempotency-Key` header stored with a UNIQUE constraint on (sender, key); a repeat returns the first message ID. Needs a migration and a decision; after the worker works.
+- [S33] Parallel worktrees share the golangci-lint cache (agents; impact: low; effort: S)
+  Why: lint runs in one agent's worktree print warnings about files in another agent's worktree (seen by three agents on 2026-12-18); the reviewer had to rerun with a private cache to get a clean result.
+  Proposal: one line in CLAUDE.md's command table: run lint with `GOLANGCI_LINT_CACHE=$PWD/.lintcache` (gitignored) or a per-worktree temp dir. Owner-only if it goes into `.claude/`.

@@ -204,16 +204,10 @@ loop and step 3 in a goroutine, so the function is cut in two there.
 
 **Message status is derived on lookup, never stored** (owner, 2026-12-10). The worker,
 retries, stale recovery and later the webhooks only ever write recipient rows; there is no
-second copy to keep in sync. `getMessage` computes it with the recipients:
-```sql
-SELECT CASE
-  WHEN count(*) = 0                                                THEN 'failed'
-  WHEN count(*) FILTER (WHERE status IN ('pending','sending')) > 0 THEN 'pending'
-  WHEN count(*) FILTER (WHERE status = 'sent') = count(*)          THEN 'sent'
-  WHEN count(*) FILTER (WHERE status = 'sent') = 0                 THEN 'failed'
-  ELSE 'partial' END
-FROM message_recipients WHERE message_id = $1
-```
+second copy to keep in sync. `getMessage` reads the recipients once and derives the status
+from those rows in Go (`deriveStatus`), so the status and the recipient list in one response
+always agree (two separate queries could disagree when the worker writes in between; review of
+`feat/sms-outbox-store`, 2026-12-18).
 Rule (§14.2): any recipient still `pending`/`sending` → `pending`; all `sent` → `sent`;
 none `sent` → `failed`; otherwise `partial`. A message without recipients is `failed`: the new
 code can't create one, but today's code saves the message and its recipients separately, so
