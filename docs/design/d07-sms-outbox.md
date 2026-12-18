@@ -194,7 +194,10 @@ loop and step 3 in a goroutine, so the function is cut in two there.
 
    `backoff(n) = min(30s · 2^(n−1), 15 min)`. `error_message` never contains the phone
    number, the body or the provider's response text (personal data, size); at most 1028
-   characters.
+   characters. The worker cuts reasons and the provider's ID to the column length (1028, by
+   characters) and drops NUL bytes before `mark…`: otherwise the update fails, and a sent SMS later
+   shows as "claim expired" (worker-store review, 2026-12-18). The real gateway checks the
+   provider's ID too.
 4. Return `true`.
 
 ## 8. Message status (derived) and stale claims
@@ -232,7 +235,10 @@ transition.
 
 `recoverStale(ctx) (int, error)`: `failStale(now − SMS_CLAIM_TTL)` sets `sending` rows
 (it filters on `status` and `claimed_at` both) with an older `claimed_at` to `failed`, `"outcome unknown: claim expired"`, clears
-`claimed_at`, and returns how many. A stale claim is never resent (the process may have
+`claimed_at`, and returns how many. Every instance uses its own clock: one running more than about
+`SMS_CLAIM_TTL` − 20 s (100 s with the defaults) ahead fails other instances' sends while they're
+still running. Never a double send, but a sent SMS shows as failed. Keep the clocks in sync (NTP).
+A stale claim is never resent (the process may have
 died after the provider accepted it).
 
 ## 9. Run loop and lifecycle (D13)

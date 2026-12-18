@@ -44,7 +44,7 @@ Numbers are stable. A replaced decision stays in the file marked "superseded by 
 
 ## D01: Driver errors are translated in the repository (ACCEPTED)
 
-- Only `repository.go` files, `internal/repository` and `internal/testutil` import
+- Only the files that hold SQL (`repository.go`; in sms also `store.go` until slice 5 merges them), `internal/repository` and `internal/testutil` import
   `github.com/jackc/pgx/**`. Services and handlers never do, so they don't depend on the driver.
 - Each domain's `error.go` has unexported sentinels, used only between repository and service:
   - `errNotFound`: `pgx.ErrNoRows`, or 0 rows affected on UPDATE/DELETE by ID
