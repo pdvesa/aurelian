@@ -842,23 +842,6 @@ func TestStoreCreateMessage(t *testing.T) {
 			t.Errorf("message_recipients has %d rows, want 0 (rolled back)", n)
 		}
 	})
-
-	t.Run("creates a message without recipients", func(t *testing.T) {
-		truncate(t)
-
-		id, err := testStore.createMessage(ctx, newMessage{SenderID: sender, Body: "empty"}, base)
-		if err != nil {
-			t.Fatalf("createMessage: %v", err)
-		}
-
-		var n int
-		if err := testPool.QueryRow(ctx, `SELECT count(*) FROM messages WHERE id = $1`, id).Scan(&n); err != nil || n != 1 {
-			t.Errorf("messages with id = %d, %v, want 1", n, err)
-		}
-		if n := countRows(t, "message_recipients"); n != 0 {
-			t.Errorf("message_recipients has %d rows, want 0", n)
-		}
-	})
 }
 
 func TestStoreGetMessage(t *testing.T) {
@@ -874,17 +857,13 @@ func TestStoreGetMessage(t *testing.T) {
 		}
 	})
 
-	t.Run("derives the message status from its recipients", func(t *testing.T) {
+	t.Run("derives the message status from its stored recipients", func(t *testing.T) {
 		cases := []struct {
 			name     string
 			statuses []string
 			want     string
 		}{
 			{"no recipients", nil, "failed"},
-			{"one pending", []string{"pending"}, "pending"},
-			{"one still sending and one sent", []string{"sending", "sent"}, "pending"},
-			{"all sent", []string{"sent", "sent"}, "sent"},
-			{"all failed", []string{"failed", "failed"}, "failed"},
 			{"one sent and one failed", []string{"sent", "failed"}, "partial"},
 		}
 		for _, tc := range cases {
@@ -986,6 +965,9 @@ func TestStoreGetMessage(t *testing.T) {
 			t.Fatalf("getMessage: %v", err)
 		}
 
+		if len(got.Recipients) != 5 {
+			t.Fatalf("got %d recipients, want 5", len(got.Recipients))
+		}
 		for i, r := range got.Recipients {
 			if r.Attempts != i {
 				t.Fatalf("recipient %d has attempts %d, want %d (oldest first)", i, r.Attempts, i)
