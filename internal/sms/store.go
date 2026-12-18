@@ -426,7 +426,9 @@ func (s *Store) createMessage(ctx context.Context, m newMessage, now time.Time) 
 }
 
 // getMessage reads a message with its recipients and derived status (design §8).
-// Returns errNotFound for an unknown message.
+// Returns errNotFound for an unknown message. Recipient order is stable between
+// polls but not insertion order: createMessage gives every recipient the same
+// created_at, so the id decides.
 func (s *Store) getMessage(ctx context.Context, id uuid.UUID) (messageView, error) {
 	const messageQuery = `SELECT id, sender_id, created_at FROM messages WHERE id = $1`
 
@@ -439,22 +441,6 @@ func (s *Store) getMessage(ctx context.Context, id uuid.UUID) (messageView, erro
 			return messageView{}, fmt.Errorf("getMessage: %w", errNotFound)
 		}
 		return messageView{}, fmt.Errorf("getMessage: %w", err)
-	}
-
-	const statusQuery = `
-		SELECT CASE
-			WHEN count(*) = 0                                                THEN 'failed'
-			WHEN count(*) FILTER (WHERE status IN ('pending','sending')) > 0 THEN 'pending'
-			WHEN count(*) FILTER (WHERE status = 'sent') = count(*)          THEN 'sent'
-			WHEN count(*) FILTER (WHERE status = 'sent') = 0                 THEN 'failed'
-			ELSE 'partial' END
-		FROM message_recipients WHERE message_id = $1`
-
-	err = s.db.QueryRow(ctx, statusQuery,
-		id, //$1
-	).Scan(&v.Status)
-	if err != nil {
-		return messageView{}, fmt.Errorf("getMessage: status: %w", err)
 	}
 
 	const recipientsQuery = `
@@ -483,5 +469,35 @@ func (s *Store) getMessage(ctx context.Context, id uuid.UUID) (messageView, erro
 		return messageView{}, fmt.Errorf("getMessage: recipients rows: %w", err)
 	}
 
+	statuses := make([]string, len(v.Recipients))
+	for i, r := range v.Recipients {
+		statuses[i] = r.Status
+	}
+	v.Status = deriveStatus(statuses)
+
 	return v, nil
+}
+
+// deriveStatus is the message status from its recipients' statuses (design §8).
+func deriveStatus(statuses []string) string {
+	if len(statuses) == 0 {
+		return "failed"
+	}
+	sent := 0
+	for _, st := range statuses {
+		switch st {
+		case "pending", "sending":
+			return "pending"
+		case "sent":
+			sent++
+		}
+	}
+	switch sent {
+	case len(statuses):
+		return "sent"
+	case 0:
+		return "failed"
+	default:
+		return "partial"
+	}
 }
