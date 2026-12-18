@@ -22,9 +22,6 @@ Tick an item when it's done. The lead moves ticked items to the archive.
   IDs with contact IDs, so every group is logged as not found. → D07.
 - **`message_recipients.group_id` stores the zero UUID instead of NULL**
   (`internal/sms/repository.go:218`). Nothing reads it. → D07.
-- **Background DB work has no time limit** (`internal/repository/repository.go:33`). Requests are
-  covered by `HTTP_TIMEOUT` since #35, the SMS goroutine and later the worker aren't.
-  → `fix/db-pool-timeouts` (D15).
 - **`HTTP_TIMEOUT` and `HTTP_SHUTDOWN_TIMEOUT` don't reach the container** (`docker-compose.yml`, found
   in the `feat/sms-gateway` review). The `api` environment doesn't pass them, so values in `.env` do
   nothing there and the defaults apply. → two lines in compose, any small branch.
@@ -37,8 +34,6 @@ Tick an item when it's done. The lead moves ticked items to the archive.
   don't fit; either way it has to stay under Docker's 30 s. **Owner decides.** He'd rather not
   scatter more "+ 5 s" margins: there are two already (`writeMargin` in `cmd/api.go`,
   `statementMargin` in `internal/repository`), so a fix could put them in one place.
-- **Deleting a sender deletes its messages** (`migrations/005_create_message.up.sql`, `ON DELETE
-  CASCADE`). → `fix/sender-delete-restrict` (D12).
 
 ---
 
@@ -60,12 +55,6 @@ The order is in `docs/decisions.md` › Planned order.
   and may only offer `http`: look at the rule again if it's chosen.
 - [ ] Test that fails if a credential field in `Config` isn't a `config.Secret` (D11).
 
-### `fix/db-pool-timeouts` (D15)
-- [ ] Pool limits and `statement_timeout` = `HTTP_TIMEOUT` + 5 s. Fix the wrong comment at
-  `internal/repository/repository.go:17-18`.
-- [ ] `TestNewPGXPoolSpecialCredentials` (`internal/repository/repository_test.go`): a name that says what
-  should happen, and a comment on why it uses port 1 (style review, 2026-12-17).
-
 ### Timeout tests, end to end (owner: important, not urgent; 2026-12-18)
 - [ ] `cmd/api_integration_test.go`: the real handler from `api.setup()` with a real pool and
   `HTTP_TIMEOUT` 1 s. A second connection holds `LOCK TABLE contacts`; `GET /contacts` answers 408 (503
@@ -86,12 +75,11 @@ struct, so check where it's used:
 - [ ] Constructors that take a duration refuse 0 or less, like the nil checks (D03): e.g.
   `middleware.Deadline(next, 0, log)` panics at startup.
 - [ ] Optional: listen with `net.Listen` first and log `ln.Addr()`, so the real address shows.
-- [x] Rename the `api := api{...}` variable in `cmd/main.go:51` (e.g. `app`): it shadows the type (lint
-  warning), harmless otherwise. Done by the owner in `fix/db-pool-timeouts`.
 
 ### SMS outbox and worker (D07, design in `docs/design/d07-sms-outbox.md`)
-- [ ] The owner applies the new migration from its branch (D18, S13).
 - [ ] `internal/sms/service.go` still imports pgx: translate in the repository (D01).
+- [ ] Before the worker starts for the first time, rebuild the dev database: the old send code can leave
+  `pending` rows and zero-UUID `group_id`s behind, and there's no cleanup migration for them (design §4).
 - [ ] Rename the sms types without `DTO` (D03) and remove the `// check consistent naming` markers.
 - [ ] Unit test `deduplicateByPhone`.
 - [ ] Never log or store the provider's raw error text: it can contain the phone number. Today's send
@@ -162,7 +150,7 @@ struct, so check where it's used:
 
 ## Suggestions
 
-Open ones only. Closed and in the archive: S01, S02, S05, S06, S11, S15, S16, S21. S17 is planned above.
+Open ones only. Closed and in the archive: S01, S02, S05, S06, S08, S11, S15, S16, S21. S17 is planned above.
 
 - [S03] CI doesn't check formatting (CI; impact: med; effort: S)
   Why: an unformatted file once sat on main unnoticed (`internal/error/error.go`, deleted since), because CI is green (`.github/workflows/ci.yml` has no gofmt step and golangci-lint has no formatter enabled).
@@ -173,9 +161,6 @@ Open ones only. Closed and in the archive: S01, S02, S05, S06, S11, S15, S16, S2
 - [S07] Swagger output has no home (DX; impact: low; effort: S)
   Why: `docs/swagger.json` and `.yaml` are generated and untracked. The README plans to show them in the console.
   Proposal: a `make swagger` target, and either track the files or ignore them in git. Owner's call.
-- [S08] Missing index for contact → groups lookups (DB; impact: low; effort: S)
-  Why: `contact_group_members` PK is `(group_id, contact_id)` (`migrations/004_...up.sql:6`), so `GET /contacts/{id}/groups` (`internal/contact/repository.go:182`) and the cascade on contact delete scan the table.
-  Proposal: migration `CREATE INDEX ... ON contact_group_members (contact_id)` (number assigned when scheduled). `message_recipients(message_id)` is covered by the D07 migration.
 - [S09] API container runs as root (Docker; impact: med; effort: S)
   Why: `Dockerfile` has no `USER`; runtime image installs curl only for the healthcheck.
   Proposal: add a non-root user (`adduser -D app` + `USER app`); pin the alpine digest. Needs a brief that allows Docker changes.
@@ -197,9 +182,9 @@ Open ones only. Closed and in the archive: S01, S02, S05, S06, S11, S15, S16, S2
 - [S19] `.gitignore` is nearly empty (repo hygiene; impact: med; effort: S)
   Why: untracked in the owner's checkout: `.claude/` (with nested agent worktrees), `*.test` binaries, backup files, a zip and the Swagger output. Adding everything at once would commit them.
   Proposal: ignore `.claude/worktrees/`, `.claude/settings.local.json`, `*.test`, `*.zip` and coverage files. Owner's call.
-- [S20] Small consistency nits (schema/docs; impact: low; effort: S)
-  Why: `contact_group_members.created_at` is `TIMESTAMP` (no time zone), unlike every other table (`migrations/004_...up.sql:4`). Swagger has `@host localhost:8080` and `@BasePath /` (`cmd/main.go:7-8`), but behind nginx the API lives under `/api`.
-  Proposal: fix the column in a later migration (with D12 or S08); set `@BasePath` when the swagger tooling is settled (S07).
+- [S20] Swagger base path (docs; impact: low; effort: S)
+  Why: Swagger has `@host localhost:8080` and `@BasePath /` (`cmd/main.go:7-8`), but behind nginx the API lives under `/api`.
+  Proposal: set `@BasePath` when the swagger tooling is settled (S07). (The other half of S20, the `TIMESTAMP` column, is done in the migration baseline.)
 - [S22] Phone number edge cases E.164 can't catch (validation; impact: low; effort: S)
   Why: found in the D05 review (2026-12-11), updated for the "international notation only" rule (2026-12-14). `00` → `+` assumes the international prefix is exactly `00`, so other prefixes become another country (`009 1 212 555 1234` → `+91…`, `0011 44 20…` → `+1144…`). A trunk zero written without parentheses is kept (`+44 020 7946 0958` → `+4402079460958`); it can't be rejected in general (Italy keeps its `0`). A bare country code passes (`+44`, since E.164 allows 2 digits).
   Proposal: raise the minimum length to about 7 digits; leave other international prefixes to the D06 allowlist. Owner's call.

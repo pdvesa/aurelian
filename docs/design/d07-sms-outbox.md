@@ -80,44 +80,28 @@ No phone numbers or message body in the response (personal data stays out of sta
 polling). Invalid UUID → 400 `invalid message_id`; unknown → 404 `message not found`.
 Not scoped per sender until D08. At most 1000 recipients per message (D06), so no paging.
 
-## 4. Schema: two migrations (numbers assigned in the briefs, D18)
+## 4. Schema
 
-**Slice 2, new columns.** Up:
-- `ALTER TYPE recipient_status_enum ADD VALUE 'sending' AFTER 'pending';`
-- `message_recipients`: `attempts INT NOT NULL DEFAULT 0`,
-  `next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `claimed_at TIMESTAMPTZ NULL`.
+**In the migration baseline** (006, 2026-12-18, owner; replaces the planned slice-2 migration):
+- `status` is TEXT with `CHECK (status IN ('pending', 'sending', 'sent', 'failed'))`, not an enum,
+  so values can be added or removed in a normal transaction (the webhook statuses, D10).
+- `attempts INT NOT NULL DEFAULT 0`, `next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+  `claimed_at TIMESTAMPTZ`.
+- `CHECK ((status = 'sending') = (claimed_at IS NOT NULL))`: the rule from §8, enforced.
 - Indexes:
   - due rows: `ON message_recipients (next_attempt_at) WHERE status = 'pending'`
-  - stale claims: `ON message_recipients (claimed_at) WHERE claimed_at IS NOT NULL`
+  - stuck claims: `ON message_recipients (claimed_at) WHERE status = 'sending'`
   - `ON message_recipients (message_id)`
 
-Postgres can't *use* an enum value in the same transaction that added it, and
-golang-migrate runs a file as one statement batch. So nothing in this file may reference
-`'sending'`: that's why the stale-claim index uses `claimed_at IS NOT NULL` instead of
-`status = 'sending'`.
+**Slice 5, together with the new send path:** one migration drops `messages.status` and
+`message_status_enum` (derived now, §8). `main`'s old send path fails between applying it and
+merging the branch; accepted, nothing is in production (owner, 2026-12-16). Down re-adds the column
+with default `'pending'`; the old values can't be restored, the PR must say so (D18 exception).
 
-Down: drop the three indexes and three columns; mark any `sending` rows `failed`,
-`"outcome unknown: migration rolled back"` (never `pending`: they may already be with the provider);
-recreate `recipient_status_enum` without `sending` (rename old type, create new, drop the
-column default, `ALTER COLUMN ... TYPE ... USING status::text::recipient_status_enum`, set the
-default `'pending'` again, drop old). With the default in place Postgres refuses the type
-change.
+Old rows aren't cleaned up by a migration: today's code can leave `pending` rows and zero-UUID
+`group_id`s behind, so the dev database is rebuilt before the worker starts for the first time.
 
-**Slice 5, together with the new send path:**
-- cutover: every existing `pending` recipient → `failed`, `error_message =
-  'legacy: not sent by worker'`. (The message status is derived, §8, so nothing else to
-  update.) Earlier would be too early: today's code can leave `pending` rows behind until it's
-  removed, and the worker would send them.
-- `UPDATE message_recipients SET group_id = NULL WHERE group_id = '00000000-0000-0000-0000-000000000000'`.
-  Today's code writes the zero UUID until it's removed.
-- drop `messages.status` and `message_status_enum` (derived now, §8). `main`'s old send path
-  fails between applying this and merging the branch; accepted, nothing is in production
-  (owner, 2026-12-16).
-
-Down re-adds the column with default `'pending'`. The old values and the two data updates
-can't be restored; the PR must say so (D18 exception).
-
-Not in these migrations: webhook fields (`delivery_status`, `delivery_updated_at`, unique
+Not in the schema yet: webhook fields (`delivery_status`, `delivery_updated_at`, unique
 `(provider_name, provider_message_id)`). They come with the webhook design (D10).
 
 ## 5. Package layout (`internal/sms`)
@@ -236,12 +220,10 @@ old ones can exist. Recipients stored as `failed` at creation
 message (D06) through the `message_id` index. If filtering or listing messages by status
 is ever needed at scale, add a cached column or index then, not before.
 
-**Rule: `claimed_at` is set exactly while a row is `sending`.** `claimDue` sets it; `markSent`,
-`markRetry`, `markFailed` and `failStale` clear it. The stale-claims index
-(`WHERE claimed_at IS NOT NULL`) stands in for `status = 'sending'` and only stays small this way
-(migration 007 review). The integration tests check that `claimed_at` is NULL after each
-transition. Optionally enforce it in the slice-5 migration, once `'sending'` is committed:
-`CHECK ((status = 'sending') = (claimed_at IS NOT NULL))`.
+**Rule: `claimed_at` is set exactly while a row is `sending`.** `claimNext` sets it; `markSent`,
+`markRetry`, `markFailed` and `failStale` clear it. The database enforces it with a CHECK constraint
+(§4), so a forgotten clear fails at once, and the integration tests check `claimed_at` after each
+transition.
 
 `recoverStale(ctx) (int, error)`: `failStale(now − SMS_CLAIM_TTL)` sets `sending` rows
 (it filters on `status` and `claimed_at` both) with an older `claimed_at` to `failed`, `"outcome unknown: claim expired"`, clears
@@ -350,17 +332,19 @@ Tests come with the new code. Today's send path is replaced, so it gets none (ow
 The config work that used to be slice 0 is done in a smaller form (#34, D11). Each slice adds
 the §10 keys it uses.
 
-1. **D10 gateway** (`feat/sms-gateway`): `internal/gateway` with the dry-run gateway, delete
+1. **D10 gateway** (`feat/sms-gateway`, done in #42): `internal/gateway` with the dry-run gateway, delete
    the old gateways (the sentinels come with slice 4); adapt today's send goroutine to the new interface so nothing breaks.
-2. **Migration** (`feat/sms-outbox-schema`): §4, new columns only. The owner applies it from the
-   branch (D18).
-3. **Repository** (`feat/sms-outbox-store`): all three interfaces' SQL (§5, §6, §8), with
-   integration tests. Needs 2 applied. The methods go on a new type, because today's
-   `PGXRepository` already has a `createMessage`; slice 5 deletes the old type and its DTOs.
+2. **Schema:** done in the migration baseline (§4).
+3. **Repository**, in two branches. The methods go on a new type, because today's `PGXRepository`
+   already has a `createMessage`; slice 5 deletes the old type and its DTOs.
+   - `feat/sms-worker-store` first: `workerStore` (§5, §6, §8: claim, mark, failStale), with
+     integration tests.
+   - `feat/sms-outbox-store`: `recipientResolver` and `outboxStore` (createMessage in one
+     transaction, getMessage with the derived status).
 4. **Worker** (`feat/sms-worker`): §7, §8 (`recoverStale`) and `Run` from §9, with tests. The
    form of the loop must be decided first (§9). `main`
    does **not** start it yet: today's goroutine sends the same `pending` rows, so every message
-   would go out twice. Needs 3 and `fix/db-pool-timeouts` (D15).
+   would go out twice. Needs `feat/sms-worker-store`; `fix/db-pool-timeouts` is done (#45).
 5. **API switch** (`feat/send-message`): §2, §3, D16 route and body, remove the goroutine
    and `/send_sms`, start the worker in `main` with its own DB pool and the shutdown from §9, update the UI console
    and README; plus the second migration (§4).

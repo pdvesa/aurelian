@@ -74,7 +74,7 @@ Numbers are stable. A replaced decision stays in the file marked "superseded by 
   `uuid.Parse`, call the service and encode. Business rules live in the service.
 - Interfaces are unexported and defined where they're used. Constructors panic on nil
   dependencies, so nothing nil reaches a request or a goroutine. Still missing in
-  `middleware.Log` and `repository.NewPGXPool`: add it when a branch touches them.
+  `middleware.Log`: add it when a branch touches it.
 - **New** repository methods take explicit arguments (IDs, strings, or a small parameter struct
   from `repository.go`), not request types. The existing ones that take request types stay until
   D08 changes them (owner).
@@ -191,10 +191,12 @@ it. In short:
 - **Lifecycle:** no new claims on shutdown, running sends finish (D13). Every background goroutine
   has a `recover` that logs the panic and marks that recipient failed.
 - **Testing:** a single-pass `processNext(ctx) (bool, error)` and an injected clock, no sleeps.
+- **Schema:** in the migration baseline (006, 2026-12-18): `status` as TEXT with a CHECK list
+  including `sending`, the claim and retry columns, the rule "`claimed_at` is set exactly while
+  `sending`" as a constraint, and the indexes.
 - **Switch:** the worker starts in the same branch that removes the goroutine; together they would
-  send the same rows twice. A migration there marks old `pending` rows `failed`
-  (`legacy: not sent by worker`) and drops `messages.status`. An earlier migration adds the new
-  columns and indexes.
+  send the same rows twice. A migration there drops `messages.status`. Old rows aren't cleaned up:
+  the dev database is rebuilt before the worker starts (nothing is in production).
 
 **D07a** (owner, public API): the 202 has a JSON body (`status`, message ID, `status_url`,
 recipient count, rejected count, IDs not found), and `GET /messages/{id}` returns the status. Not
@@ -293,8 +295,8 @@ scheduled.
 ## D12: Data retention and delete semantics (ACCEPTED)
 
 Decided by the owner.
-- `messages.sender_id` changes from `ON DELETE CASCADE` to `ON DELETE RESTRICT` in a new migration,
-  so deleting a sender can't silently delete its messages.
+- `messages.sender_id` is `ON DELETE RESTRICT` (was `CASCADE`; changed in the migration baseline,
+  2026-12-18), so deleting a sender can't silently delete its messages.
 - Deleting a contact keeps its message history: `message_recipients` copies `phone_number` and
   has no foreign key to `contacts`.
 - Everything is kept for now. A production deployment needs a GDPR retention policy for phone
@@ -325,11 +327,11 @@ Decided by the owner.
 - **Request deadline** (owner): the `Deadline` middleware puts `HTTP_TIMEOUT` (default 10 s, > 0)
   on every request. `WriteTimeout` is 5 s longer, so the error still reaches the client; with both
   equal the client got an empty reply.
-- **`fix/db-pool-timeouts`:** `pgxpool.ParseConfig` with `MaxConns` 10, `MaxConnIdleTime` 5 min,
-  `MaxConnLifetime` 1 h, and `statement_timeout` = `HTTP_TIMEOUT` + 5 s (owner) in
-  `ConnConfig.RuntimeParams`. That's the backstop for background work. It must be longer than
-  `HTTP_TIMEOUT`, otherwise slow requests become a 500. Connect and ping with a 5 s timeout. Fix
-  the wrong comment at `internal/repository/repository.go:17-18`.
+- **Pool** (#45): `MaxConns` 10, `MaxConnIdleTime` 5 min, `MaxConnLifetime` 1 h, and
+  `statement_timeout` = `HTTP_TIMEOUT` + 5 s (owner). That's the backstop for queries nobody waits
+  for any more; pgx also sends Postgres a cancel request when a context ends. It must be longer than
+  `HTTP_TIMEOUT`, otherwise slow requests become a 500. Every new connection and the first ping give
+  up after 5 s (pgxpool's own default is 2 minutes per connect).
 - The values are constants in `internal/repository`, not env vars. `*pgxpool.Pool` is used
   directly, not through `database/sql`. The worker later gets a small pool of its own (D07,
   design §9).
@@ -372,11 +374,17 @@ Decided by the owner. Ships with D07, together with the UI console change.
 - Every brief's DONE WHEN contains: `gofmt -l .`, `go build ./...`, `go vet ./...`,
   `golangci-lint run`, `go test -race ./...`, and
   `flock /tmp/aurelian-db.lock go test -count=1 -p 1 -tags integration ./internal/<pkg>/...`.
+- **Migrations only with the owner's explicit permission** (owner, 2026-12-18): no brief writes or
+  changes one without it.
 - **Agents never run migrations.** The implementer pushes a new migration, the lead asks the owner
   to apply it to the dev DB from that branch, and only then do the tests that need it run. If the
   branch is dropped or changed, the owner rolls it back with its down migration.
 - A migration must work with `main`'s code (new columns have defaults), so `main`'s tests keep
   passing. Accepted exception (owner): the second D07 migration (design §4).
+- **Baseline, 2026-12-18 (owner, one time):** before production, migrations 004–006 were edited in
+  place (D12, S08, S20, the D07 worker schema) and the dev database was rebuilt. golang-migrate only
+  remembers the last version number, so editing applied files needs a rebuild. Forward-only again
+  from here.
 - The lead assigns migration numbers in merge order when writing the brief, because golang-migrate
   can't apply a lower number after a higher one. Next free: `007`. Only one open migration branch
   at a time unless they're stacked.
@@ -443,8 +451,8 @@ Updated 2026-12-17. **SMS sending comes first, then the infra it needs** (owner)
 waits until real SMS work.
 
 1. **SMS, in this order:**
-   - `fix/db-pool-timeouts` (D15) before the worker, which has no client that could disconnect
-   - the D07 slices: schema, store, worker, `POST /send_message`
+   - the D07 slices: the worker's SQL, then the request side's SQL, the worker, `POST /send_message`
+     (the schema is in the migration baseline)
    - the first real gateway, last (owner): until `POST /send_message` there is no recipient limit,
      and these messages cost money. Provider **open**: Finnish operators block unregistered senders
      since 2026-11-02, so Twilio needs a registered sender first. Candidate: SMSGate, an Android
@@ -454,7 +462,6 @@ waits until real SMS work.
    - `feat/log-status` (S17: `internal/middleware`)
    - `chore/nginx-json-errors` (D21 item 6, plus nginx's outer body limit
      `client_max_body_size 64k`; nginx only)
-   - `fix/sender-delete-restrict` (D12, as the next migration)
 3. **Then, one after another where they share files:**
    - `refactor/dto-rename` (D03; contact and group `handlers.go`, `service.go`, `repository.go` and
      the integration tests). Not at the same time as `fix/http-conformance` (same `handlers.go`);

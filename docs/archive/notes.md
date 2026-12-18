@@ -414,3 +414,41 @@ Finished in `test/secret-tests` (#44); `test/httpjson-tables` (#43) had no notes
   `TestSecretAllVerbs` already checks every verb of `TestSecretFormatting`, and `TestNewConfigSecrets`
   overlaps "debug log hides the password" in `config_test.go`. Merge them, but **every check stays**:
   no test is deleted without its cases living on elsewhere.
+
+---
+
+## Moved 2026-12-18
+
+Open bug, fixed by `fix/db-pool-timeouts` (#45):
+
+- **Background DB work has no time limit** (`internal/repository/repository.go:33`). Requests are
+  covered by `HTTP_TIMEOUT` since #35, the SMS goroutine and later the worker aren't.
+  → `fix/db-pool-timeouts` (D15).
+
+Open bug, fixed by the migration baseline (`refactor/migrations-baseline`, 005 with `ON DELETE RESTRICT`):
+
+- **Deleting a sender deletes its messages** (`migrations/005_create_message.up.sql`, `ON DELETE
+  CASCADE`). → `fix/sender-delete-restrict` (D12).
+
+Finished in `fix/db-pool-timeouts` (#45). The test item is superseded: the owner cut the repository tests down to one canary test, so the renamed test no longer exists.
+
+### `fix/db-pool-timeouts` (D15)
+- [x] Pool limits and `statement_timeout` = `HTTP_TIMEOUT` + 5 s. Fix the wrong comment at
+  `internal/repository/repository.go:17-18`.
+- [x] (superseded) `TestNewPGXPoolSpecialCredentials` (`internal/repository/repository_test.go`): a name that says what
+  should happen, and a comment on why it uses port 1 (style review, 2026-12-17).
+
+From "Next branch that touches `cmd/api.go`", done by the owner in `fix/db-pool-timeouts` (#45):
+
+- [x] Rename the `api := api{...}` variable in `cmd/main.go:51` (e.g. `app`): it shadows the type (lint
+  warning), harmless otherwise. Done by the owner in `fix/db-pool-timeouts`.
+
+From "SMS outbox and worker", superseded: the worker's schema is in the migration baseline, which the owner applies with a database rebuild.
+
+- [x] (superseded) The owner applies the new migration from its branch (D18, S13).
+
+Suggestion done in the migration baseline (004 has the index):
+
+- [S08] Missing index for contact → groups lookups (DB; impact: low; effort: S)
+  Why: `contact_group_members` PK is `(group_id, contact_id)` (`migrations/004_...up.sql:6`), so `GET /contacts/{id}/groups` (`internal/contact/repository.go:182`) and the cascade on contact delete scan the table.
+  Proposal: migration `CREATE INDEX ... ON contact_group_members (contact_id)` (number assigned when scheduled). `message_recipients(message_id)` is covered by the D07 migration.
