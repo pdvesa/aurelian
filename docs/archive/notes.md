@@ -388,3 +388,67 @@ The send flow is: parse request → split into contactIDs/groupIDs → fetch pho
   Why: on the D01 branches the stub-repo handler suites (312 and 389 lines) repeated cases the integration suite already covers and started an `httptest` server; they were removed by owner decision 2026-12-10. The lead's briefs caused it (every route listed, the integration `TestMain` given as the pattern).
   Proposal: add to `.claude/agents/test-engineer.md` › "What to write": "Unit tests cover only what the integration suite can't reach (timeouts, unexpected errors, pure logic). Test handlers in-process with `httptest.NewRecorder` or by calling the handler with `req.SetPathValue`; never start a server in a unit test." Lead briefs follow this from now on. Owner-only change.
   Status: **done** (2026-12-16): the owner added the rule to `test-engineer.md`.
+
+---
+
+## Moved 2026-12-17
+
+Finished in `feat/sms-gateway` (#42).
+
+### `feat/sms-gateway` (D10, D11)
+- [x] Delete `genericGateway`, `routerGateway`, `GatewayConfig` and all `GATEWAY_*` settings.
+- [x] `sms.NewService` only checks the logger for nil. Check the gateway and the repository too (D03).
+- [x] Dry-run logs a warning at startup. `docker-compose.yml` passes `SMS_PROVIDER` to the container.
+- [x] `HTTP_TIMEOUT` default 30 → 10 (owner, 2026-12-16; D15), in `config.go` and `.env_example`, plus a
+  `TestValidate` row "HTTP timeout 0" → `invalid HTTP timeout`.
+- [x] Clean up `config/secret_test.go` (owner, 2026-12-16):
+  - `TestStructsDoNotLeak` only covers exported fields: rename it to `TestExportedFieldsDoNotLeak`
+    and point to the known gap below.
+  - Drop its separate `db` struct and the inner loop over four strings (all contain `rawSecret`).
+  - `TestSlogDoesNotLeak`: the `text` row can go, the API only logs through tint and JSON.
+
+Finished in `test/secret-tests` (#44); `test/httpjson-tables` (#43) had no notes item.
+
+### `test/secret-tests` (owner, 2026-12-17)
+- [x] Make `config/secret_test.go` readable (CLAUDE.md › Test style). It repeats itself:
+  `TestSecretAllVerbs` already checks every verb of `TestSecretFormatting`, and `TestNewConfigSecrets`
+  overlaps "debug log hides the password" in `config_test.go`. Merge them, but **every check stays**:
+  no test is deleted without its cases living on elsewhere.
+
+---
+
+## Moved 2026-12-18
+
+Open bug, fixed by `fix/db-pool-timeouts` (#45):
+
+- **Background DB work has no time limit** (`internal/repository/repository.go:33`). Requests are
+  covered by `HTTP_TIMEOUT` since #35, the SMS goroutine and later the worker aren't.
+  → `fix/db-pool-timeouts` (D15).
+
+Open bug, fixed by the migration baseline (`refactor/migrations-baseline`, 005 with `ON DELETE RESTRICT`):
+
+- **Deleting a sender deletes its messages** (`migrations/005_create_message.up.sql`, `ON DELETE
+  CASCADE`). → `fix/sender-delete-restrict` (D12).
+
+Finished in `fix/db-pool-timeouts` (#45). The test item is superseded: the owner cut the repository tests down to one canary test, so the renamed test no longer exists.
+
+### `fix/db-pool-timeouts` (D15)
+- [x] Pool limits and `statement_timeout` = `HTTP_TIMEOUT` + 5 s. Fix the wrong comment at
+  `internal/repository/repository.go:17-18`.
+- [x] (superseded) `TestNewPGXPoolSpecialCredentials` (`internal/repository/repository_test.go`): a name that says what
+  should happen, and a comment on why it uses port 1 (style review, 2026-12-17).
+
+From "Next branch that touches `cmd/api.go`", done by the owner in `fix/db-pool-timeouts` (#45):
+
+- [x] Rename the `api := api{...}` variable in `cmd/main.go:51` (e.g. `app`): it shadows the type (lint
+  warning), harmless otherwise. Done by the owner in `fix/db-pool-timeouts`.
+
+From "SMS outbox and worker", superseded: the worker's schema is in the migration baseline, which the owner applies with a database rebuild.
+
+- [x] (superseded) The owner applies the new migration from its branch (D18, S13).
+
+Suggestion done in the migration baseline (004 has the index):
+
+- [S08] Missing index for contact → groups lookups (DB; impact: low; effort: S)
+  Why: `contact_group_members` PK is `(group_id, contact_id)` (`migrations/004_...up.sql:6`), so `GET /contacts/{id}/groups` (`internal/contact/repository.go:182`) and the cascade on contact delete scan the table.
+  Proposal: migration `CREATE INDEX ... ON contact_group_members (contact_id)` (number assigned when scheduled). `message_recipients(message_id)` is covered by the D07 migration.

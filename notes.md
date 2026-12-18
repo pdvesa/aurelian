@@ -10,41 +10,36 @@ Tick an item when it's done. The lead moves ticked items to the archive.
 
 ## Open bugs
 
-- **A panic in the send goroutine stops the whole server** (`internal/sms/service.go:208`).
+- **A panic in the send goroutine stops the whole server** (`internal/sms/service.go:215`).
   `net/http` only recovers panics in the request's own goroutine. → `recover` in the worker (D07).
-- **`POST /send_sms` with an unknown `sender_id` returns 500** (`internal/sms/service.go:181`, `:199`).
+- **`POST /send_sms` with an unknown `sender_id` returns 500** (`internal/sms/service.go:188`, `:206`).
   The foreign key fails before the sender lookup runs. → 400 in `POST /send_message` (D07, D21).
 - **An empty or too long `message` reaches the DB** (`internal/sms/handlers.go:53`). An empty one is
   "sent", more than 1028 characters returns 500. → D07, rules in D05.
-- **No limit on recipients** (`internal/sms/service.go:100`). One request can expand to any number
+- **No limit on recipients** (`internal/sms/service.go:107`). One request can expand to any number
   of paid messages. → D07, limits in D06.
-- **Misleading log "contact not found from group"** (`internal/sms/service.go:163`). It compares group
+- **Misleading log "contact not found from group"** (`internal/sms/service.go:170`). It compares group
   IDs with contact IDs, so every group is logged as not found. → D07.
 - **`message_recipients.group_id` stores the zero UUID instead of NULL**
   (`internal/sms/repository.go:218`). Nothing reads it. → D07.
-- **Background DB work has no time limit** (`internal/repository/repository.go:33`). Requests are
-  covered by `HTTP_TIMEOUT` since #35, the SMS goroutine and later the worker aren't.
-  → `fix/db-pool-timeouts` (D15).
-- **Deleting a sender deletes its messages** (`migrations/005_create_message.up.sql`, `ON DELETE
-  CASCADE`). → `fix/sender-delete-restrict` (D12).
+- **`HTTP_TIMEOUT` and `HTTP_SHUTDOWN_TIMEOUT` don't reach the container** (`docker-compose.yml`, found
+  in the `feat/sms-gateway` review). The `api` environment doesn't pass them, so values in `.env` do
+  nothing there and the defaults apply. → two lines in compose, any small branch.
+- **Shutdown can cut requests off with an empty reply** (`cmd/api.go` › `run`, `config/config.go`; owner,
+  2026-12-17). Shutdown waits `HTTP_SHUTDOWN_TIMEOUT` (default 15 s), but a request may run for
+  `HTTP_TIMEOUT` plus the 5 s write margin. If `HTTP_TIMEOUT` + 5 s is more than the shutdown timeout,
+  requests that started just before the signal get an empty reply instead of their answer. Nothing
+  checks the combination. The owner saw it with a larger `HTTP_TIMEOUT` in `.env` and fixed it there
+  for now. Options: derive the shutdown timeout from `HTTP_TIMEOUT`, or refuse to start when they
+  don't fit; either way it has to stay under Docker's 30 s. **Owner decides.** He'd rather not
+  scatter more "+ 5 s" margins: there are two already (`writeMargin` in `cmd/api.go`,
+  `statementMargin` in `internal/repository`), so a fix could put them in one place.
 
 ---
 
 ## To do, by branch
 
 The order is in `docs/decisions.md` › Planned order.
-
-### `feat/sms-gateway` (D10, D11)
-- [x] Delete `genericGateway`, `routerGateway`, `GatewayConfig` and all `GATEWAY_*` settings.
-- [x] `sms.NewService` only checks the logger for nil. Check the gateway and the repository too (D03).
-- [x] Dry-run logs a warning at startup. `docker-compose.yml` passes `SMS_PROVIDER` to the container.
-- [x] `HTTP_TIMEOUT` default 30 → 10 (owner, 2026-12-16; D15), in `config.go` and `.env_example`, plus a
-  `TestValidate` row "HTTP timeout 0" → `invalid HTTP timeout`.
-- [x] Clean up `config/secret_test.go` (owner, 2026-12-16):
-  - `TestStructsDoNotLeak` only covers exported fields: rename it to `TestExportedFieldsDoNotLeak`
-    and point to the known gap below.
-  - Drop its separate `db` struct and the inner loop over four strings (all contain `rawSecret`).
-  - `TestSlogDoesNotLeak`: the `text` row can go, the API only logs through tint and JSON.
 
 ### First real gateway (D10)
 - [ ] Choose the provider (owner). Research from 2026-12-15, nothing was sent or signed up for:
@@ -60,15 +55,36 @@ The order is in `docs/decisions.md` › Planned order.
   and may only offer `http`: look at the rule again if it's chosen.
 - [ ] Test that fails if a credential field in `Config` isn't a `config.Secret` (D11).
 
-### `fix/db-pool-timeouts` (D15)
-- [ ] Pool limits and `statement_timeout` = `HTTP_TIMEOUT` + 5 s. Fix the wrong comment at
-  `internal/repository/repository.go:17-18`.
+### Timeout tests, end to end (owner: important, not urgent; 2026-12-18)
+- [ ] `cmd/api_integration_test.go`: the real handler from `api.setup()` with a real pool and
+  `HTTP_TIMEOUT` 1 s. A second connection holds `LOCK TABLE contacts`; `GET /contacts` answers 408 (503
+  after D21) after about 1 s, and `pg_stat_activity` then shows the query gone (pgx's cancel request).
+  `t.Cleanup` releases the lock. Second case: more parallel requests than pool slots all answer within
+  the deadline, and `/status` still answers. No synctest (real DB). `cmd` is `package main`, which no
+  other package can import, so this is the one integration test inside its package; moving the wiring
+  to its own package would be the alternative.
+
+### Next branch that touches `cmd/api.go` (owner, 2026-12-18)
+A config built by hand without `NewConfig()` starts a server that seems to run but does nothing
+(found by the owner). An empty `Config` gives address `":0"`: every network interface (not just
+localhost, D08) on a random port, and the log only shows `":0"`. `HTTP_TIMEOUT` 0 makes every request
+that touches the DB fail at once with 408, while `/status` still answers. Go can't force a filled
+struct, so check where it's used:
+- [ ] `api.run` (or a small `newAPI`) refuses a config that doesn't pass `validate()`, exported as
+  `Validate()`. `NewConfig()` already calls it, so this only catches hand-built configs.
+- [ ] Constructors that take a duration refuse 0 or less, like the nil checks (D03): e.g.
+  `middleware.Deadline(next, 0, log)` panics at startup.
+- [ ] Optional: listen with `net.Listen` first and log `ln.Addr()`, so the real address shows.
 
 ### SMS outbox and worker (D07, design in `docs/design/d07-sms-outbox.md`)
-- [ ] The owner applies the new migration from its branch (D18, S13).
 - [ ] `internal/sms/service.go` still imports pgx: translate in the repository (D01).
+- [ ] Before the worker starts for the first time, rebuild the dev database: the old send code can leave
+  `pending` rows and zero-UUID `group_id`s behind, and there's no cleanup migration for them (design §4).
 - [ ] Rename the sms types without `DTO` (D03) and remove the `// check consistent naming` markers.
 - [ ] Unit test `deduplicateByPhone`.
+- [ ] Never log or store the provider's raw error text: it can contain the phone number. Today's send
+  goroutine does both (`internal/sms/service.go`, found in the `feat/sms-gateway` review); design §7
+  covers `error_message`, the worker brief must cover the log line too.
 - [ ] Shutdown: HTTP and worker stop at the same time, so both fit in Docker's 30 s (D13).
 - [ ] Write the shutdown tests again. The first ones were dropped on purpose (owner, 2026-12-15).
 
@@ -89,6 +105,10 @@ The order is in `docs/decisions.md` › Planned order.
 - [ ] One "not found" error per resource instead of `ErrNonExisting`: contact, membership, sender.
   `PgError.ConstraintName` tells them apart (`fk_cgm_group_id`, `fk_cgm_contact_id`).
 - [ ] Unit tests for the timeout and 500 mapping, in-process (owner, 2026-12-10).
+- [ ] A client that hangs up isn't a server error (owner, 2026-12-18). Today `GET /contacts` logs it at Error as
+  `contact request failed`, status 408, `context canceled`, though no one receives that answer. When the
+  context is `Canceled` and its deadline hasn't passed, log at Warn or Info instead (owner: either fits
+  better than Error). Found while testing `fix/db-pool-timeouts`.
 
 ### `refactor/dto-rename` (D03)
 - [ ] `group.ContactDTO` → `group.Member`, `contact.GroupDTO` → `contact.GroupRef`.
@@ -130,10 +150,10 @@ The order is in `docs/decisions.md` › Planned order.
 
 ## Suggestions
 
-Open ones only. Closed and in the archive: S01, S02, S05, S06, S11, S15, S16, S21. S17 is planned above.
+Open ones only. Closed and in the archive: S01, S02, S05, S06, S08, S11, S15, S16, S21. S17 is planned above.
 
 - [S03] CI doesn't check formatting (CI; impact: med; effort: S)
-  Why: `gofmt -l .` prints `internal/error/error.go` on main, yet CI is green (`.github/workflows/ci.yml` has no gofmt step and golangci-lint has no formatter enabled).
+  Why: an unformatted file once sat on main unnoticed (`internal/error/error.go`, deleted since), because CI is green (`.github/workflows/ci.yml` has no gofmt step and golangci-lint has no formatter enabled).
   Proposal: add a `test -z "$(gofmt -l .)"` step (or enable `formatters: gofmt` in `.golangci.yml`). Owner-only change.
 - [S04] Enforce D01 with a lint rule (lint; impact: med; effort: S)
   Why: contact and group no longer import pgx in the service, sms still does until D07. Nothing stops it from coming back.
@@ -141,9 +161,6 @@ Open ones only. Closed and in the archive: S01, S02, S05, S06, S11, S15, S16, S2
 - [S07] Swagger output has no home (DX; impact: low; effort: S)
   Why: `docs/swagger.json` and `.yaml` are generated and untracked. The README plans to show them in the console.
   Proposal: a `make swagger` target, and either track the files or ignore them in git. Owner's call.
-- [S08] Missing index for contact → groups lookups (DB; impact: low; effort: S)
-  Why: `contact_group_members` PK is `(group_id, contact_id)` (`migrations/004_...up.sql:6`), so `GET /contacts/{id}/groups` (`internal/contact/repository.go:182`) and the cascade on contact delete scan the table.
-  Proposal: migration `CREATE INDEX ... ON contact_group_members (contact_id)` (number assigned when scheduled). `message_recipients(message_id)` is covered by the D07 migration.
 - [S09] API container runs as root (Docker; impact: med; effort: S)
   Why: `Dockerfile` has no `USER`; runtime image installs curl only for the healthcheck.
   Proposal: add a non-root user (`adduser -D app` + `USER app`); pin the alpine digest. Needs a brief that allows Docker changes.
@@ -165,9 +182,9 @@ Open ones only. Closed and in the archive: S01, S02, S05, S06, S11, S15, S16, S2
 - [S19] `.gitignore` is nearly empty (repo hygiene; impact: med; effort: S)
   Why: untracked in the owner's checkout: `.claude/` (with nested agent worktrees), `*.test` binaries, backup files, a zip and the Swagger output. Adding everything at once would commit them.
   Proposal: ignore `.claude/worktrees/`, `.claude/settings.local.json`, `*.test`, `*.zip` and coverage files. Owner's call.
-- [S20] Small consistency nits (schema/docs; impact: low; effort: S)
-  Why: `contact_group_members.created_at` is `TIMESTAMP` (no time zone), unlike every other table (`migrations/004_...up.sql:4`). Swagger has `@host localhost:8080` and `@BasePath /` (`cmd/main.go:7-8`), but behind nginx the API lives under `/api`.
-  Proposal: fix the column in a later migration (with D12 or S08); set `@BasePath` when the swagger tooling is settled (S07).
+- [S20] Swagger base path (docs; impact: low; effort: S)
+  Why: Swagger has `@host localhost:8080` and `@BasePath /` (`cmd/main.go:7-8`), but behind nginx the API lives under `/api`.
+  Proposal: set `@BasePath` when the swagger tooling is settled (S07). (The other half of S20, the `TIMESTAMP` column, is done in the migration baseline.)
 - [S22] Phone number edge cases E.164 can't catch (validation; impact: low; effort: S)
   Why: found in the D05 review (2026-12-11), updated for the "international notation only" rule (2026-12-14). `00` → `+` assumes the international prefix is exactly `00`, so other prefixes become another country (`009 1 212 555 1234` → `+91…`, `0011 44 20…` → `+1144…`). A trunk zero written without parentheses is kept (`+44 020 7946 0958` → `+4402079460958`); it can't be rejected in general (Italy keeps its `0`). A bare country code passes (`+44`, since E.164 allows 2 digits).
   Proposal: raise the minimum length to about 7 digits; leave other international prefixes to the D06 allowlist. Owner's call.

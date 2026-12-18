@@ -80,58 +80,44 @@ No phone numbers or message body in the response (personal data stays out of sta
 polling). Invalid UUID → 400 `invalid message_id`; unknown → 404 `message not found`.
 Not scoped per sender until D08. At most 1000 recipients per message (D06), so no paging.
 
-## 4. Schema: two migrations (numbers assigned in the briefs, D18)
+## 4. Schema
 
-**Slice 2, new columns.** Up:
-- `ALTER TYPE recipient_status_enum ADD VALUE 'sending' AFTER 'pending';`
-- `message_recipients`: `attempts INT NOT NULL DEFAULT 0`,
-  `next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `claimed_at TIMESTAMPTZ NULL`.
+**In the migration baseline** (006, 2026-12-18, owner; replaces the planned slice-2 migration):
+- `status` is TEXT with `CHECK (status IN ('pending', 'sending', 'sent', 'failed'))`, not an enum,
+  so values can be added or removed in a normal transaction (the webhook statuses, D10).
+- `attempts INT NOT NULL DEFAULT 0`, `next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+  `claimed_at TIMESTAMPTZ`.
+- `CHECK ((status = 'sending') = (claimed_at IS NOT NULL))`: the rule from §8, enforced.
 - Indexes:
   - due rows: `ON message_recipients (next_attempt_at) WHERE status = 'pending'`
-  - stale claims: `ON message_recipients (claimed_at) WHERE claimed_at IS NOT NULL`
+  - stuck claims: `ON message_recipients (claimed_at) WHERE status = 'sending'`
   - `ON message_recipients (message_id)`
 
-Postgres can't *use* an enum value in the same transaction that added it, and
-golang-migrate runs a file as one statement batch. So nothing in this file may reference
-`'sending'`: that's why the stale-claim index uses `claimed_at IS NOT NULL` instead of
-`status = 'sending'`.
+**Slice 5, together with the new send path:** one migration drops `messages.status` and
+`message_status_enum` (derived now, §8). `main`'s old send path fails between applying it and
+merging the branch; accepted, nothing is in production (owner, 2026-12-16). Down re-adds the column
+with default `'pending'`; the old values can't be restored, the PR must say so (D18 exception).
 
-Down: drop the three indexes and three columns; set any `sending` rows back to `pending`;
-recreate `recipient_status_enum` without `sending` (rename old type, create new, drop the
-column default, `ALTER COLUMN ... TYPE ... USING status::text::recipient_status_enum`, set the
-default `'pending'` again, drop old). With the default in place Postgres refuses the type
-change.
+Old rows aren't cleaned up by a migration: today's code can leave `pending` rows and zero-UUID
+`group_id`s behind, so the dev database is rebuilt before the worker starts for the first time.
 
-**Slice 5, together with the new send path:**
-- cutover: every existing `pending` recipient → `failed`, `error_message =
-  'legacy: not sent by worker'`. (The message status is derived, §8, so nothing else to
-  update.) Earlier would be too early: today's code can leave `pending` rows behind until it's
-  removed, and the worker would send them.
-- `UPDATE message_recipients SET group_id = NULL WHERE group_id = '00000000-0000-0000-0000-000000000000'`.
-  Today's code writes the zero UUID until it's removed.
-- drop `messages.status` and `message_status_enum` (derived now, §8). `main`'s old send path
-  fails between applying this and merging the branch; accepted, nothing is in production
-  (owner, 2026-12-16).
-
-Down re-adds the column with default `'pending'`. The old values and the two data updates
-can't be restored; the PR must say so (D18 exception).
-
-Not in these migrations: webhook fields (`delivery_status`, `delivery_updated_at`, unique
+Not in the schema yet: webhook fields (`delivery_status`, `delivery_updated_at`, unique
 `(provider_name, provider_message_id)`). They come with the webhook design (D10).
 
 ## 5. Package layout (`internal/sms`)
 
 | File | Contents |
 |---|---|
-| `gateway.go` | `smsGateway` interface: `send(ctx, outboundSMS) (sendResult, error)`, `name() string`; `outboundSMS{From, To, Body}`, `sendResult{ProviderMessageID}` (D10) |
-| `gateway_dryrun.go` | `dryrunGateway`: no network; returns `dryrun-<uuid>`; logs message length at Debug |
-| `error.go` | gateway sentinels `errGatewayRetryable`, `errGatewayPermanent`, `errGatewayUnknown`; repo sentinels `errNotFound`, `errUnavailable` (D01, D21); API sentinels below |
+| `error.go` | repo sentinels `errNotFound`, `errUnavailable` (D01, D21); API sentinels below |
 | `service.go` | `recipientResolver` and `outboxStore` interfaces (consumer side, D03); `sendMessage`, `getMessage`; request types and `validate()` |
-| `worker.go` | `workerStore` interface; `worker`, `NewWorker`, `Run` (exported, `main` calls them), `processNext`, `recoverStale` |
+| `worker.go` | `workerStore` and `smsGateway` interfaces; `worker`, `NewWorker`, `Run` (exported, `main` calls them), `processNext`, `recoverStale` |
 | `repository.go` | one type implements all three interfaces; all SQL (name in the brief, §13 slice 3) |
 | `handlers.go` | `SendMessage` (`POST /send_message`), `GetMessage` (`GET /messages/{id}`) |
 
-`genericGateway` and `routerGateway` are deleted (D10). Constructors panic on nil (D03).
+The gateways are in their own package, `internal/gateway` (D10): the types `Message` and `Result`,
+the sentinels `ErrRetryable`, `ErrPermanent` and `ErrUnknown`, and one file per provider. The
+`smsGateway` interface is in `service.go` until the worker takes over the sending, then in
+`worker.go`. Constructors panic on nil (D03).
 
 Interfaces (unexported, each in the file that uses it):
 ```go
@@ -175,7 +161,8 @@ FROM due, messages m, senders s
 WHERE r.id = due.id AND m.id = r.message_id AND s.id = m.sender_id
 RETURNING r.id, r.message_id, r.phone_number, r.attempts, m.body, s.phonenumber
 ```
-`$1` = the worker's clock. `SKIP LOCKED` keeps two claims from getting the same row, also
+`$1` = the worker's clock. `'pending'` stays a literal, not a parameter: only then can Postgres use
+the partial due-rows index, also with the generic plans pgx's prepared statements get. `SKIP LOCKED` keeps two claims from getting the same row, also
 when several copies of the program run. All worker SQL takes `now` as a parameter; no
 `NOW()` in worker queries (testable with a fixed clock).
 
@@ -199,11 +186,11 @@ loop and step 3 in a goroutine, so the function is cut in two there.
 
 | Gateway result | Record |
 |---|---|
-| success | `markSent(id, now, gw.name(), providerMsgID)` |
-| `errGatewayRetryable` and `attempts < SMS_MAX_ATTEMPTS` | `markRetry(id, now + backoff(attempts), "retryable: <short>")`, back to `pending` |
-| `errGatewayRetryable` and attempts exhausted | `markFailed(id, "gave up after N attempts")` |
-| `errGatewayPermanent` | `markFailed(id, "rejected by provider")` |
-| `errGatewayUnknown` or anything else | `markFailed(id, "outcome unknown")`, never retried |
+| success | `markSent(id, now, gw.Name(), providerMsgID)` |
+| `gateway.ErrRetryable` and `attempts < SMS_MAX_ATTEMPTS` | `markRetry(id, now + backoff(attempts), "retryable: <short>")`, back to `pending` |
+| `gateway.ErrRetryable` and attempts exhausted | `markFailed(id, "gave up after N attempts")` |
+| `gateway.ErrPermanent` | `markFailed(id, "rejected by provider")` |
+| `gateway.ErrUnknown` or anything else | `markFailed(id, "outcome unknown")`, never retried |
 
    `backoff(n) = min(30s · 2^(n−1), 15 min)`. `error_message` never contains the phone
    number, the body or the provider's response text (personal data, size); at most 1028
@@ -233,8 +220,13 @@ old ones can exist. Recipients stored as `failed` at creation
 message (D06) through the `message_id` index. If filtering or listing messages by status
 is ever needed at scale, add a cached column or index then, not before.
 
+**Rule: `claimed_at` is set exactly while a row is `sending`.** `claimNext` sets it; `markSent`,
+`markRetry`, `markFailed` and `failStale` clear it. The database enforces it with a CHECK constraint
+(§4), so a forgotten clear fails at once, and the integration tests check `claimed_at` after each
+transition.
+
 `recoverStale(ctx) (int, error)`: `failStale(now − SMS_CLAIM_TTL)` sets `sending` rows
-with an older `claimed_at` to `failed`, `"outcome unknown: claim expired"`, clears
+(it filters on `status` and `claimed_at` both) with an older `claimed_at` to `failed`, `"outcome unknown: claim expired"`, clears
 `claimed_at`, and returns how many. A stale claim is never resent (the process may have
 died after the provider accepted it).
 
@@ -313,8 +305,13 @@ copies × `SMS_WORKER_CONCURRENCY`, which matters if the provider limits it.
 
 ## 12. Testing
 
+Tests come with the new code. Today's send path is replaced, so it gets none (owner, 2026-12-17).
+
 - **Unit:** `validate` (message rules, caps, dedup of IDs), `backoff`, outcome classification, `deduplicateByPhone`; handlers with a stub service
   in-process (`httptest.NewRecorder`, no server; notes S21).
+- **Clocks:** `next_attempt_at` defaults to the database's `NOW()`, but the worker compares it with
+  its injected clock. Test fixtures set `next_attempt_at` explicitly, otherwise a fixed clock in
+  the past finds nothing due.
 - **Integration (real DB, fake gateway, fixed clock):** `createMessage` is atomic (a
   failing batch leaves no message row); `claimNext` never hands the same row to two
   parallel `processNext` calls; one call claims one row and the rest stay `pending`; with
@@ -335,21 +332,23 @@ copies × `SMS_WORKER_CONCURRENCY`, which matters if the provider limits it.
 The config work that used to be slice 0 is done in a smaller form (#34, D11). Each slice adds
 the §10 keys it uses.
 
-1. **D10 gateway** (`feat/sms-gateway`): new interface, dry-run gateway, sentinels, delete
-   the old gateways; adapt today's send goroutine to the new interface so nothing breaks.
-2. **Migration** (`feat/sms-outbox-schema`): §4, new columns only. The owner applies it from the
-   branch (D18).
-3. **Repository** (`feat/sms-outbox-store`): all three interfaces' SQL (§5, §6, §8), with
-   integration tests. Needs 2 applied. The methods go on a new type, because today's
-   `PGXRepository` already has a `createMessage`; slice 5 deletes the old type and its DTOs.
+1. **D10 gateway** (`feat/sms-gateway`, done in #42): `internal/gateway` with the dry-run gateway, delete
+   the old gateways (the sentinels come with slice 4); adapt today's send goroutine to the new interface so nothing breaks.
+2. **Schema:** done in the migration baseline (§4).
+3. **Repository**, in two branches. The methods go on a new type, because today's `PGXRepository`
+   already has a `createMessage`; slice 5 deletes the old type and its DTOs.
+   - `feat/sms-worker-store` first: `workerStore` (§5, §6, §8: claim, mark, failStale), with
+     integration tests.
+   - `feat/sms-outbox-store`: `recipientResolver` and `outboxStore` (createMessage in one
+     transaction, getMessage with the derived status).
 4. **Worker** (`feat/sms-worker`): §7, §8 (`recoverStale`) and `Run` from §9, with tests. The
    form of the loop must be decided first (§9). `main`
    does **not** start it yet: today's goroutine sends the same `pending` rows, so every message
-   would go out twice. Needs 3 and `fix/db-pool-timeouts` (D15).
+   would go out twice. Needs `feat/sms-worker-store`; `fix/db-pool-timeouts` is done (#45).
 5. **API switch** (`feat/send-message`): §2, §3, D16 route and body, remove the goroutine
    and `/send_sms`, start the worker in `main` with its own DB pool and the shutdown from §9, update the UI console
    and README; plus the second migration (§4).
-6. **First real gateway** (`feat/sms-gateway-<provider>`, D10): last on purpose (owner,
+6. **First real gateway** (`feat/gateway-<provider>`, D10): last on purpose (owner,
    2026-12-16). Before slice 5 the send path has no recipient limit, and these messages cost
    money. The provider isn't chosen yet.
 
