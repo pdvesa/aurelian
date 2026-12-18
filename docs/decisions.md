@@ -371,6 +371,11 @@ Decided by the owner. Ships with D07, together with the UI console change.
 - Integration tests run against the shared Postgres, always through `flock /tmp/aurelian-db.lock`.
   Handler error paths and pure logic get unit tests with stub repositories. SMS uses a fake
   gateway and an injected clock, never the network.
+- **Unit tests inside the package, integration tests in their own package** (`<pkg>_test`, owner,
+  2026-12-18): integration tests check the code from outside. Exceptions, each with a comment at the
+  top of the file: the SMS worker's SQL (`internal/sms/store_integration_test.go`, unexported
+  methods, and races like SKIP LOCKED need a direct test), and `cmd/` (`package main` can't be
+  imported).
 - Every brief's DONE WHEN contains: `gofmt -l .`, `go build ./...`, `go vet ./...`,
   `golangci-lint run`, `go test -race ./...`, and
   `flock /tmp/aurelian-db.lock go test -count=1 -p 1 -tags integration ./internal/<pkg>/...`.
