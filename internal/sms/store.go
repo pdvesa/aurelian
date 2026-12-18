@@ -84,7 +84,7 @@ func (s *Store) markSent(ctx context.Context, id uuid.UUID, now time.Time, provi
 		UPDATE message_recipients
 		SET status = 'sent',
 			sent_at = $2,
-			provider_name = $3,
+			provider_name = NULLIF($3, ''),
 			provider_message_id = NULLIF($4, ''),
 			error_message = NULL,
 			claimed_at = NULL
@@ -112,7 +112,7 @@ func (s *Store) markRetry(ctx context.Context, id uuid.UUID, next time.Time, rea
 		UPDATE message_recipients
 		SET status = 'pending',
 			next_attempt_at = $2,
-			error_message = $3,
+			error_message = NULLIF($3, ''),
 			claimed_at = NULL
 		WHERE id = $1 AND status = 'sending'`
 
@@ -136,7 +136,7 @@ func (s *Store) markFailed(ctx context.Context, id uuid.UUID, reason string) err
 	const query = `
 		UPDATE message_recipients
 		SET status = 'failed',
-			error_message = $2,
+			error_message = NULLIF($2, ''),
 			claimed_at = NULL
 		WHERE id = $1 AND status = 'sending'`
 
