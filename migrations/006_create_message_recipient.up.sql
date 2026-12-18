@@ -1,5 +1,6 @@
 CREATE TYPE recipient_status_enum AS ENUM (
 	'pending',
+	'sending',
 	'sent',
 	'failed'
 );
@@ -15,9 +16,22 @@ CREATE TABLE message_recipients (
 	provider_message_id	VARCHAR(1028),
 	error_message		VARCHAR(1028),
 	sent_at				TIMESTAMPTZ,
+	attempts			INT						NOT NULL DEFAULT 0,
+	next_attempt_at		TIMESTAMPTZ				NOT NULL DEFAULT NOW(),
+	claimed_at			TIMESTAMPTZ,
 	created_at 			TIMESTAMPTZ				NOT NULL DEFAULT NOW(),
 	
 	CONSTRAINT	fk_message_recipients_message_id 
-		FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE
+		FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE,
+
+	-- claimed_at is set exactly while a worker sends the row (D07 design §8)
+	CONSTRAINT chk_message_recipients_claim
+		CHECK ((status = 'sending') = (claimed_at IS NOT NULL))
 );
- 
+
+CREATE INDEX idx_message_recipients_due
+	ON message_recipients (next_attempt_at) WHERE status = 'pending';
+CREATE INDEX idx_message_recipients_claimed
+	ON message_recipients (claimed_at) WHERE status = 'sending';
+CREATE INDEX idx_message_recipients_message_id
+	ON message_recipients (message_id);
