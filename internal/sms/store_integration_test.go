@@ -56,10 +56,109 @@ func TestMain(m *testing.M) {
 
 /* HELPERS */
 
-// truncate empties messages, which cascades to message_recipients. Never senders.
+// truncate empties messages (cascades to message_recipients), contacts and groups
+// (cascades to group members). Never senders.
 func truncate(t *testing.T) {
 	t.Helper()
 	testutil.Truncate(t, testPool, "messages")
+	testutil.Truncate(t, testPool, "contacts")
+	testutil.Truncate(t, testPool, "contact_groups")
+}
+
+// insertContact adds a contact and returns its id.
+func insertContact(t *testing.T, name, number string) uuid.UUID {
+	t.Helper()
+	const query = `INSERT INTO contacts (name, number) VALUES ($1, $2) RETURNING id`
+	var id uuid.UUID
+	if err := testPool.QueryRow(context.Background(), query, name, number).Scan(&id); err != nil {
+		t.Fatalf("insert contact: %v", err)
+	}
+	return id
+}
+
+// insertGroup adds a group owned by the seed sender and returns its id.
+func insertGroup(t *testing.T, name string) uuid.UUID {
+	t.Helper()
+	const query = `INSERT INTO contact_groups (sender_id, name) VALUES ($1, $2) RETURNING id`
+	var id uuid.UUID
+	if err := testPool.QueryRow(context.Background(), query, seedSenderID, name).Scan(&id); err != nil {
+		t.Fatalf("insert group: %v", err)
+	}
+	return id
+}
+
+// addMember puts a contact in a group.
+func addMember(t *testing.T, groupID, contactID uuid.UUID) {
+	t.Helper()
+	const query = `INSERT INTO contact_group_members (group_id, contact_id) VALUES ($1, $2)`
+	if _, err := testPool.Exec(context.Background(), query, groupID, contactID); err != nil {
+		t.Fatalf("add member: %v", err)
+	}
+}
+
+// setRecipientCreatedAt gives a recipient an explicit created_at, for ordering tests.
+func setRecipientCreatedAt(t *testing.T, id uuid.UUID, at time.Time) {
+	t.Helper()
+	if _, err := testPool.Exec(context.Background(), `UPDATE message_recipients SET created_at = $2 WHERE id = $1`, id, at); err != nil {
+		t.Fatalf("set recipient created_at: %v", err)
+	}
+}
+
+// recipientKey identifies a resolved recipient for order-independent comparison.
+func recipientKey(r resolvedRecipient) string {
+	group := "direct"
+	if r.GroupID != nil {
+		group = r.GroupID.String()
+	}
+	return r.ContactID.String() + "|" + group + "|" + r.Number
+}
+
+// requireSameRecipients compares resolved recipients ignoring order (the SQL has no ORDER BY).
+func requireSameRecipients(t *testing.T, got []resolvedRecipient, want ...resolvedRecipient) {
+	t.Helper()
+	counts := map[string]int{}
+	for _, r := range want {
+		counts[recipientKey(r)]++
+	}
+	for _, r := range got {
+		counts[recipientKey(r)]--
+	}
+	for k, n := range counts {
+		if n != 0 {
+			t.Errorf("recipient %s: want minus got = %d (positive: missing, negative: unexpected); got %v", k, n, got)
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("got %d recipients, want %d: %v", len(got), len(want), got)
+	}
+}
+
+// requireIDs checks a not-found list: exact order, and non-nil.
+func requireIDs(t *testing.T, what string, got []uuid.UUID, want ...uuid.UUID) {
+	t.Helper()
+	if got == nil {
+		t.Errorf("%s is nil, want a non-nil slice", what)
+	}
+	if len(got) != len(want) {
+		t.Fatalf("%s = %v, want %v", what, got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("%s = %v, want %v", what, got, want)
+			return
+		}
+	}
+}
+
+// countRows returns the number of rows in a table.
+func countRows(t *testing.T, table string) int {
+	t.Helper()
+	var n int
+	// table is always a literal from the test
+	if err := testPool.QueryRow(context.Background(), "SELECT count(*) FROM "+table).Scan(&n); err != nil {
+		t.Fatalf("count %s: %v", table, err)
+	}
+	return n
 }
 
 // insertMessage adds a message from the seed sender and returns its id.
@@ -478,6 +577,419 @@ func TestStoreFailStale(t *testing.T) {
 		}
 		if after := readRecipient(t, pending); after.String() != pendingBefore.String() {
 			t.Errorf("pending row changed\n before: %s\n after:  %s", pendingBefore, after)
+		}
+	})
+}
+
+func TestStoreSenderNumber(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("returns the number of the sender", func(t *testing.T) {
+		truncate(t)
+
+		got, err := testStore.senderNumber(ctx, uuid.MustParse(seedSenderID))
+		if err != nil {
+			t.Fatalf("senderNumber: %v", err)
+		}
+
+		if want := seedSenderNumber(t); got != want {
+			t.Errorf("number = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("returns not found for an unknown sender", func(t *testing.T) {
+		truncate(t)
+
+		_, err := testStore.senderNumber(ctx, uuid.New())
+
+		if !errors.Is(err, errNotFound) {
+			t.Errorf("err = %v, want it to wrap errNotFound", err)
+		}
+	})
+}
+
+func TestStoreResolve(t *testing.T) {
+	ctx := context.Background()
+
+	// One setup for all cases: contacts A, B, C; G1 has B and C; G2 is empty.
+	// Tests only read, so it is built once.
+	truncate(t)
+	a := insertContact(t, "A", "+358400000001")
+	b := insertContact(t, "B", "+358400000002")
+	c := insertContact(t, "C", "+358400000003")
+	g1 := insertGroup(t, "G1")
+	g2 := insertGroup(t, "G2")
+	addMember(t, g1, b)
+	addMember(t, g1, c)
+
+	t.Run("returns a direct contact without a group and group members with their group", func(t *testing.T) {
+		res, err := testStore.resolve(ctx, []uuid.UUID{a}, []uuid.UUID{g1})
+		if err != nil {
+			t.Fatalf("resolve: %v", err)
+		}
+
+		requireSameRecipients(t, res.Recipients,
+			resolvedRecipient{ContactID: a, Number: "+358400000001"},
+			resolvedRecipient{ContactID: b, GroupID: &g1, Number: "+358400000002"},
+			resolvedRecipient{ContactID: c, GroupID: &g1, Number: "+358400000003"},
+		)
+		requireIDs(t, "NotFoundContactIDs", res.NotFoundContactIDs)
+		requireIDs(t, "NotFoundGroupIDs", res.NotFoundGroupIDs)
+	})
+
+	t.Run("keeps duplicates, deduplicating is the service's job", func(t *testing.T) {
+		// B is named directly and is also a member of G1.
+		res, err := testStore.resolve(ctx, []uuid.UUID{b}, []uuid.UUID{g1})
+		if err != nil {
+			t.Fatalf("resolve: %v", err)
+		}
+
+		requireSameRecipients(t, res.Recipients,
+			resolvedRecipient{ContactID: b, Number: "+358400000002"},
+			resolvedRecipient{ContactID: b, GroupID: &g1, Number: "+358400000002"},
+			resolvedRecipient{ContactID: c, GroupID: &g1, Number: "+358400000003"},
+		)
+	})
+
+	t.Run("lists unknown contacts and groups in the order of the request", func(t *testing.T) {
+		unknownC1, unknownC2 := uuid.New(), uuid.New()
+		unknownG1, unknownG2 := uuid.New(), uuid.New()
+
+		res, err := testStore.resolve(ctx,
+			[]uuid.UUID{unknownC2, a, unknownC1},
+			[]uuid.UUID{unknownG2, g1, unknownG1},
+		)
+		if err != nil {
+			t.Fatalf("resolve: %v", err)
+		}
+
+		requireIDs(t, "NotFoundContactIDs", res.NotFoundContactIDs, unknownC2, unknownC1)
+		requireIDs(t, "NotFoundGroupIDs", res.NotFoundGroupIDs, unknownG2, unknownG1)
+	})
+
+	t.Run("finds an empty group and adds no recipients for it", func(t *testing.T) {
+		res, err := testStore.resolve(ctx, nil, []uuid.UUID{g2})
+		if err != nil {
+			t.Fatalf("resolve: %v", err)
+		}
+
+		requireIDs(t, "NotFoundGroupIDs", res.NotFoundGroupIDs)
+		requireSameRecipients(t, res.Recipients)
+	})
+
+	t.Run("returns empty non-nil slices for nil and empty input", func(t *testing.T) {
+		inputs := []struct {
+			name       string
+			contactIDs []uuid.UUID
+			groupIDs   []uuid.UUID
+		}{
+			{"nil", nil, nil},
+			{"empty", []uuid.UUID{}, []uuid.UUID{}},
+		}
+		for _, in := range inputs {
+			t.Run(in.name, func(t *testing.T) {
+				res, err := testStore.resolve(ctx, in.contactIDs, in.groupIDs)
+				if err != nil {
+					t.Fatalf("resolve: %v", err)
+				}
+
+				if res.Recipients == nil || len(res.Recipients) != 0 {
+					t.Errorf("Recipients = %#v, want empty non-nil", res.Recipients)
+				}
+				requireIDs(t, "NotFoundContactIDs", res.NotFoundContactIDs)
+				requireIDs(t, "NotFoundGroupIDs", res.NotFoundGroupIDs)
+			})
+		}
+	})
+}
+
+func TestStoreCreateMessage(t *testing.T) {
+	ctx := context.Background()
+	sender := uuid.MustParse(seedSenderID)
+
+	t.Run("saves the message and its recipients with the caller's clock", func(t *testing.T) {
+		truncate(t)
+		direct, grouped, noNumber := uuid.New(), uuid.New(), uuid.New()
+		group := uuid.New() // no FK on group_id, history outlives groups
+		m := newMessage{
+			SenderID: sender,
+			Body:     "hello",
+			Recipients: []newRecipient{
+				{ContactID: direct, Number: "+358400000001", Status: "pending"},
+				{ContactID: grouped, GroupID: &group, Number: "+358400000002", Status: "pending"},
+				{ContactID: noNumber, Number: "", Status: "failed", ErrorMessage: "no number"},
+			},
+		}
+
+		id, err := testStore.createMessage(ctx, m, base)
+		if err != nil {
+			t.Fatalf("createMessage: %v", err)
+		}
+
+		var gotSender uuid.UUID
+		var body string
+		var createdAt time.Time
+		err = testPool.QueryRow(ctx, `SELECT sender_id, body, created_at FROM messages WHERE id = $1`, id).Scan(&gotSender, &body, &createdAt)
+		if err != nil {
+			t.Fatalf("read message: %v", err)
+		}
+		if gotSender != sender || body != "hello" || !createdAt.Equal(base) {
+			t.Errorf("message = sender %s body %q created_at %s, want %s %q %s", gotSender, body, createdAt, sender, "hello", base)
+		}
+
+		type row struct {
+			GroupID      *uuid.UUID
+			Phone        string
+			Status       string
+			ErrorMessage *string
+			NextAttempt  time.Time
+			CreatedAt    time.Time
+			Attempts     int
+			ClaimedAt    *time.Time
+		}
+		rows := map[uuid.UUID]row{}
+		q, err := testPool.Query(ctx, `
+			SELECT contact_id, group_id, phone_number, status, error_message, next_attempt_at, created_at, attempts, claimed_at
+			FROM message_recipients WHERE message_id = $1`, id)
+		if err != nil {
+			t.Fatalf("read recipients: %v", err)
+		}
+		defer q.Close()
+		for q.Next() {
+			var contact uuid.UUID
+			var r row
+			if err := q.Scan(&contact, &r.GroupID, &r.Phone, &r.Status, &r.ErrorMessage, &r.NextAttempt, &r.CreatedAt, &r.Attempts, &r.ClaimedAt); err != nil {
+				t.Fatalf("scan recipient: %v", err)
+			}
+			rows[contact] = r
+		}
+		if len(rows) != 3 {
+			t.Fatalf("got %d recipients, want 3: %v", len(rows), rows)
+		}
+
+		wants := []struct {
+			name         string
+			contact      uuid.UUID
+			group        *uuid.UUID
+			phone        string
+			status       string
+			errorMessage string // "" means NULL
+		}{
+			{"direct pending", direct, nil, "+358400000001", "pending", ""},
+			{"group pending", grouped, &group, "+358400000002", "pending", ""},
+			{"failed without number", noNumber, nil, "", "failed", "no number"},
+		}
+		for _, w := range wants {
+			r := rows[w.contact]
+			if (r.GroupID == nil) != (w.group == nil) || (w.group != nil && *r.GroupID != *w.group) {
+				t.Errorf("%s: group_id = %v, want %v", w.name, r.GroupID, w.group)
+			}
+			if r.Phone != w.phone || r.Status != w.status {
+				t.Errorf("%s: phone %q status %q, want %q %q", w.name, r.Phone, r.Status, w.phone, w.status)
+			}
+			if w.errorMessage == "" {
+				requireNull(t, w.name+": error_message", r.ErrorMessage)
+			} else {
+				requireText(t, w.name+": error_message", r.ErrorMessage, w.errorMessage)
+			}
+			requireTimeEqual(t, w.name+": next_attempt_at", &r.NextAttempt, base)
+			requireTimeEqual(t, w.name+": created_at", &r.CreatedAt, base)
+			if r.Attempts != 0 {
+				t.Errorf("%s: attempts = %d, want 0", w.name, r.Attempts)
+			}
+			requireNull(t, w.name+": claimed_at", r.ClaimedAt)
+		}
+	})
+
+	t.Run("returns errForeignKey for an unknown sender and saves nothing", func(t *testing.T) {
+		truncate(t)
+		m := newMessage{
+			SenderID:   uuid.New(),
+			Body:       "hello",
+			Recipients: []newRecipient{{ContactID: uuid.New(), Number: "+358400000001", Status: "pending"}},
+		}
+
+		_, err := testStore.createMessage(ctx, m, base)
+
+		if !errors.Is(err, errForeignKey) {
+			t.Errorf("err = %v, want it to wrap errForeignKey", err)
+		}
+		if n := countRows(t, "messages"); n != 0 {
+			t.Errorf("messages has %d rows, want 0", n)
+		}
+	})
+
+	t.Run("saves nothing when a recipient is rejected", func(t *testing.T) {
+		truncate(t)
+		m := newMessage{
+			SenderID: sender,
+			Body:     "hello",
+			Recipients: []newRecipient{
+				{ContactID: uuid.New(), Number: "+358400000001", Status: "pending"},
+				{ContactID: uuid.New(), Number: "+358400000002", Status: "bogus"}, // violates the status CHECK
+			},
+		}
+
+		_, err := testStore.createMessage(ctx, m, base)
+
+		if err == nil {
+			t.Fatal("createMessage succeeded, want an error")
+		}
+		if n := countRows(t, "messages"); n != 0 {
+			t.Errorf("messages has %d rows, want 0 (rolled back)", n)
+		}
+		if n := countRows(t, "message_recipients"); n != 0 {
+			t.Errorf("message_recipients has %d rows, want 0 (rolled back)", n)
+		}
+	})
+
+	t.Run("creates a message without recipients", func(t *testing.T) {
+		truncate(t)
+
+		id, err := testStore.createMessage(ctx, newMessage{SenderID: sender, Body: "empty"}, base)
+		if err != nil {
+			t.Fatalf("createMessage: %v", err)
+		}
+
+		var n int
+		if err := testPool.QueryRow(ctx, `SELECT count(*) FROM messages WHERE id = $1`, id).Scan(&n); err != nil || n != 1 {
+			t.Errorf("messages with id = %d, %v, want 1", n, err)
+		}
+		if n := countRows(t, "message_recipients"); n != 0 {
+			t.Errorf("message_recipients has %d rows, want 0", n)
+		}
+	})
+}
+
+func TestStoreGetMessage(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("returns not found for an unknown message", func(t *testing.T) {
+		truncate(t)
+
+		_, err := testStore.getMessage(ctx, uuid.New())
+
+		if !errors.Is(err, errNotFound) {
+			t.Errorf("err = %v, want it to wrap errNotFound", err)
+		}
+	})
+
+	t.Run("derives the message status from its recipients", func(t *testing.T) {
+		cases := []struct {
+			name     string
+			statuses []string
+			want     string
+		}{
+			{"no recipients", nil, "failed"},
+			{"one pending", []string{"pending"}, "pending"},
+			{"one still sending and one sent", []string{"sending", "sent"}, "pending"},
+			{"all sent", []string{"sent", "sent"}, "sent"},
+			{"all failed", []string{"failed", "failed"}, "failed"},
+			{"one sent and one failed", []string{"sent", "failed"}, "partial"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				truncate(t)
+				msg := insertMessage(t, "status")
+				for i, status := range tc.statuses {
+					var claimed *time.Time
+					if status == "sending" {
+						claimed = &base
+					}
+					insertRecipient(t, msg, fmt.Sprintf("+35840000000%d", i), status, base, claimed)
+				}
+
+				got, err := testStore.getMessage(ctx, msg)
+				if err != nil {
+					t.Fatalf("getMessage: %v", err)
+				}
+
+				if got.Status != tc.want {
+					t.Errorf("status = %q, want %q", got.Status, tc.want)
+				}
+				if len(got.Recipients) != len(tc.statuses) {
+					t.Errorf("got %d recipients, want %d", len(got.Recipients), len(tc.statuses))
+				}
+			})
+		}
+	})
+
+	t.Run("returns recipients ordered by created_at with their fields", func(t *testing.T) {
+		truncate(t)
+		msg := insertMessage(t, "order")
+		contact := uuid.New()
+		late := insertRecipient(t, msg, "+358400000001", "failed", base, nil)
+		early := insertRecipient(t, msg, "+358400000002", "sent", base, nil)
+		setRecipientCreatedAt(t, late, base.Add(time.Minute))
+		setRecipientCreatedAt(t, early, base)
+		sentAt := base.Add(time.Second)
+		_, err := testPool.Exec(ctx, `UPDATE message_recipients SET contact_id = $2, attempts = 2, sent_at = $3 WHERE id = $1`, early, contact, sentAt)
+		if err != nil {
+			t.Fatalf("update early: %v", err)
+		}
+		_, err = testPool.Exec(ctx, `UPDATE message_recipients SET error_message = 'boom' WHERE id = $1`, late)
+		if err != nil {
+			t.Fatalf("update late: %v", err)
+		}
+
+		got, err := testStore.getMessage(ctx, msg)
+		if err != nil {
+			t.Fatalf("getMessage: %v", err)
+		}
+
+		if got.ID != msg || got.SenderID != uuid.MustParse(seedSenderID) {
+			t.Errorf("id/sender = %s/%s, want %s/%s", got.ID, got.SenderID, msg, seedSenderID)
+		}
+		if len(got.Recipients) != 2 {
+			t.Fatalf("got %d recipients, want 2: %+v", len(got.Recipients), got.Recipients)
+		}
+		first, second := got.Recipients[0], got.Recipients[1]
+		if first.Status != "sent" || first.Attempts != 2 {
+			t.Errorf("first = status %q attempts %d, want sent 2", first.Status, first.Attempts)
+		}
+		if first.ContactID == nil || *first.ContactID != contact {
+			t.Errorf("first ContactID = %v, want %s", first.ContactID, contact)
+		}
+		requireTimeEqual(t, "first SentAt", first.SentAt, sentAt)
+		requireNull(t, "first ErrorMessage", first.ErrorMessage)
+		if second.Status != "failed" || second.Attempts != 0 {
+			t.Errorf("second = status %q attempts %d, want failed 0", second.Status, second.Attempts)
+		}
+		if second.ContactID != nil {
+			t.Errorf("second ContactID = %v, want nil for a NULL contact_id", second.ContactID)
+		}
+		requireNull(t, "second SentAt", second.SentAt)
+		requireText(t, "second ErrorMessage", second.ErrorMessage, "boom")
+	})
+
+	t.Run("orders recipients by created_at, whatever their ids are", func(t *testing.T) {
+		truncate(t)
+		msg := insertMessage(t, "order")
+		// Random ids, so five rows in the wrong order make an accidental pass unlikely.
+		numbers := make(map[int]string)
+		for i := 4; i >= 0; i-- {
+			number := fmt.Sprintf("+35840000000%d", i)
+			id := insertRecipient(t, msg, number, "pending", base, nil)
+			setRecipientCreatedAt(t, id, base.Add(time.Duration(i)*time.Minute))
+			numbers[i] = number
+		}
+		// The view has no number, so mark each row with its attempts count instead.
+		for i := 0; i < 5; i++ {
+			_, err := testPool.Exec(ctx, `UPDATE message_recipients SET attempts = $1 WHERE phone_number = $2`, i, numbers[i])
+			if err != nil {
+				t.Fatalf("set attempts: %v", err)
+			}
+		}
+
+		got, err := testStore.getMessage(ctx, msg)
+		if err != nil {
+			t.Fatalf("getMessage: %v", err)
+		}
+
+		for i, r := range got.Recipients {
+			if r.Attempts != i {
+				t.Fatalf("recipient %d has attempts %d, want %d (oldest first)", i, r.Attempts, i)
+			}
 		}
 	})
 }
