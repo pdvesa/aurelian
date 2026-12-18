@@ -220,6 +220,11 @@ old ones can exist. Recipients stored as `failed` at creation
 message (D06) through the `message_id` index. If filtering or listing messages by status
 is ever needed at scale, add a cached column or index then, not before.
 
+**Rule: a result is only recorded on a row that is still `sending`** (lead, 2026-12-18).
+`markSent`, `markRetry` and `markFailed` have `WHERE id = $1 AND status = 'sending'` and return
+`errNotFound` when nothing changed: a slow send may have been failed by `failStale` in the
+meantime, and its late result must not overwrite that. The worker logs it and moves on.
+
 **Rule: `claimed_at` is set exactly while a row is `sending`.** `claimNext` sets it; `markSent`,
 `markRetry`, `markFailed` and `failStale` clear it. The database enforces it with a CHECK constraint
 (§4), so a forgotten clear fails at once, and the integration tests check `claimed_at` after each
