@@ -254,7 +254,7 @@ func (repo *PGXRepository) updateRecipient(ctx context.Context, id uuid.UUID, st
 	// could do some magic here to decide if sent is stamped or not, idc
 	const query = `
 		UPDATE message_recipients
-		SET status = $2::recipient_status_enum,
+		SET status = $2,
 			error_message = NULLIF($3, ''),
 			provider_name = $4,
 			provider_message_id = NULLIF($5, ''),
