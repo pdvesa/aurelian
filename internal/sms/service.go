@@ -26,7 +26,7 @@ type smsGateway interface {
 
 type svc struct {
 	gateway smsGateway
-	repo    repository
+	repo    legacyRepository
 	log     logging.Logger
 }
 
@@ -64,7 +64,7 @@ type SendSMSRequest struct {
 	Recipients []SMSRecipient `json:"recipient"`
 }
 
-func NewService(g smsGateway, r repository, l logging.Logger) service {
+func NewService(g smsGateway, r legacyRepository, l logging.Logger) service {
 	if g == nil || r == nil || l == nil {
 		panic("no nils please")
 	}
@@ -87,9 +87,9 @@ func handleRepoError(err error) error {
 
 // deduplicateByPhone removes entries with duplicate phone numbers, keeping the first occurrence.
 // This prevents double-sends when a contact appears both directly and as a group member.
-func deduplicateByPhone(recipients []RecipientDTO) []RecipientDTO {
+func deduplicateByPhone(recipients []LegacyRecipientDTO) []LegacyRecipientDTO {
 	seen := make(map[string]struct{})
-	unique := make([]RecipientDTO, 0, len(recipients))
+	unique := make([]LegacyRecipientDTO, 0, len(recipients))
 	for _, r := range recipients {
 		_, found := seen[r.Number]
 		if !found {
@@ -119,7 +119,7 @@ func (s *svc) sendSMS(ctx context.Context, req SendSMSRequest) error {
 	}
 
 	// could just remove this block to func
-	recipients := make([]RecipientDTO, 0, len(contactIDs)+len(groupIDs))
+	recipients := make([]LegacyRecipientDTO, 0, len(contactIDs)+len(groupIDs))
 	if len(contactIDs) > 0 {
 		contacts, err := s.repo.getContacts(ctx, contactIDs)
 		if err != nil {
@@ -130,7 +130,7 @@ func (s *svc) sendSMS(ctx context.Context, req SendSMSRequest) error {
 		seen := make(map[uuid.UUID]struct{}, len(contacts))
 		for _, c := range contacts {
 			seen[c.ContactID] = struct{}{}
-			recipients = append(recipients, RecipientDTO{
+			recipients = append(recipients, LegacyRecipientDTO{
 				RecipientID: uuid.Nil,
 				ContactID:   c.ContactID,
 				Number:      c.Number,
@@ -156,7 +156,7 @@ func (s *svc) sendSMS(ctx context.Context, req SendSMSRequest) error {
 		seen := make(map[uuid.UUID]struct{}, len(groupContacts))
 		for _, c := range groupContacts {
 			seen[c.ContactID] = struct{}{}
-			recipients = append(recipients, RecipientDTO{
+			recipients = append(recipients, LegacyRecipientDTO{
 				RecipientID: uuid.Nil,
 				ContactID:   c.ContactID,
 				Number:      c.Number,
@@ -223,7 +223,7 @@ func (s *svc) sendSMS(ctx context.Context, req SendSMSRequest) error {
 		for _, r := range recipients {
 			limit <- struct{}{}
 			wg.Add(1)
-			go func(r RecipientDTO) {
+			go func(r LegacyRecipientDTO) {
 				defer wg.Done()
 				defer func() { <-limit }()
 
@@ -273,6 +273,6 @@ type outboxStore interface {
 }
 
 var (
-	_ recipientResolver = (*Store)(nil)
-	_ outboxStore       = (*Store)(nil)
+	_ recipientResolver = (*PGXRepository)(nil)
+	_ outboxStore       = (*PGXRepository)(nil)
 )

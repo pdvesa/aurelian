@@ -16,4 +16,4 @@ type workerStore interface {
 	failStale(ctx context.Context, cutoff time.Time) (int, error)
 }
 
-var _ workerStore = (*Store)(nil)
+var _ workerStore = (*PGXRepository)(nil)

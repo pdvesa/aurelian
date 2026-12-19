@@ -22,9 +22,9 @@ import (
 )
 
 var (
-	testPool  *pgxpool.Pool
-	testStore *Store
-	debug     = flag.Bool("debug", false, "enable debug info")
+	testPool *pgxpool.Pool
+	testRepo *PGXRepository
+	debug    = flag.Bool("debug", false, "enable debug info")
 )
 
 // seedSenderID is the sender created by migration 001. Tests never truncate senders.
@@ -45,7 +45,7 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	testPool = pool
-	testStore = NewStore(pool)
+	testRepo = NewPGXRepository(pool)
 
 	status := m.Run()
 
@@ -292,7 +292,7 @@ func TestStoreClaimNext(t *testing.T) {
 		insertRecipient(t, msg, "+358400000002", "pending", base.Add(-1*time.Minute), nil)
 		oldest := insertRecipient(t, msg, "+358400000001", "pending", base.Add(-10*time.Minute), nil)
 
-		got, err := testStore.claimNext(context.Background(), base)
+		got, err := testRepo.claimNext(context.Background(), base)
 		if err != nil {
 			t.Fatalf("claimNext: %v", err)
 		}
@@ -331,7 +331,7 @@ func TestStoreClaimNext(t *testing.T) {
 		msg := insertMessage(t, "later")
 		future := insertRecipient(t, msg, "+358400000001", "pending", base.Add(time.Second), nil)
 
-		_, err := testStore.claimNext(context.Background(), base)
+		_, err := testRepo.claimNext(context.Background(), base)
 
 		if !errors.Is(err, errNotFound) {
 			t.Fatalf("err = %v, want it to wrap errNotFound", err)
@@ -364,7 +364,7 @@ func TestStoreClaimNext(t *testing.T) {
 		// A timeout turns "waits for the lock" into a failure instead of a hang.
 		claimCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		got, err := testStore.claimNext(claimCtx, base)
+		got, err := testRepo.claimNext(claimCtx, base)
 		if err != nil {
 			t.Fatalf("claimNext: %v", err)
 		}
@@ -383,15 +383,15 @@ func TestStoreClaimNext(t *testing.T) {
 		insertRecipient(t, msg, "+358400000001", "pending", base.Add(-10*time.Minute), nil)
 		insertRecipient(t, msg, "+358400000002", "pending", base.Add(-5*time.Minute), nil)
 
-		first, err := testStore.claimNext(context.Background(), base)
+		first, err := testRepo.claimNext(context.Background(), base)
 		if err != nil {
 			t.Fatalf("first claimNext: %v", err)
 		}
-		second, err := testStore.claimNext(context.Background(), base)
+		second, err := testRepo.claimNext(context.Background(), base)
 		if err != nil {
 			t.Fatalf("second claimNext: %v", err)
 		}
-		_, err = testStore.claimNext(context.Background(), base)
+		_, err = testRepo.claimNext(context.Background(), base)
 
 		if first.ID == second.ID {
 			t.Errorf("both claims returned %s", first.ID)
@@ -409,7 +409,7 @@ func TestStoreMarkSent(t *testing.T) {
 		id := insertSending(t, msg, base)
 		sentAt := base.Add(2 * time.Second)
 
-		err := testStore.markSent(context.Background(), id, sentAt, "twilio", "SM123")
+		err := testRepo.markSent(context.Background(), id, sentAt, "twilio", "SM123")
 		if err != nil {
 			t.Fatalf("markSent: %v", err)
 		}
@@ -430,7 +430,7 @@ func TestStoreMarkSent(t *testing.T) {
 		msg := insertMessage(t, "sent")
 		id := insertSending(t, msg, base)
 
-		err := testStore.markSent(context.Background(), id, base, "dryrun", "")
+		err := testRepo.markSent(context.Background(), id, base, "dryrun", "")
 		if err != nil {
 			t.Fatalf("markSent: %v", err)
 		}
@@ -448,7 +448,7 @@ func TestStoreMarkRetry(t *testing.T) {
 		id := insertSending(t, msg, base)
 		next := base.Add(5 * time.Minute)
 
-		err := testStore.markRetry(context.Background(), id, next, "provider busy")
+		err := testRepo.markRetry(context.Background(), id, next, "provider busy")
 		if err != nil {
 			t.Fatalf("markRetry: %v", err)
 		}
@@ -464,11 +464,11 @@ func TestStoreMarkRetry(t *testing.T) {
 		requireNull(t, "claimed_at", row.ClaimedAt)
 
 		// Not due one second before, due at the time.
-		_, err = testStore.claimNext(context.Background(), next.Add(-time.Second))
+		_, err = testRepo.claimNext(context.Background(), next.Add(-time.Second))
 		if !errors.Is(err, errNotFound) {
 			t.Errorf("claimNext before the retry time: err = %v, want it to wrap errNotFound", err)
 		}
-		got, err := testStore.claimNext(context.Background(), next)
+		got, err := testRepo.claimNext(context.Background(), next)
 		if err != nil {
 			t.Fatalf("claimNext at the retry time: %v", err)
 		}
@@ -484,7 +484,7 @@ func TestStoreMarkFailed(t *testing.T) {
 		msg := insertMessage(t, "fail")
 		id := insertSending(t, msg, base)
 
-		err := testStore.markFailed(context.Background(), id, "invalid number")
+		err := testRepo.markFailed(context.Background(), id, "invalid number")
 		if err != nil {
 			t.Fatalf("markFailed: %v", err)
 		}
@@ -506,9 +506,9 @@ func TestStoreMarkIgnoresRowsNotSending(t *testing.T) {
 		name string
 		call func(id uuid.UUID) error
 	}{
-		{"markSent", func(id uuid.UUID) error { return testStore.markSent(ctx, id, base, "twilio", "SM1") }},
-		{"markRetry", func(id uuid.UUID) error { return testStore.markRetry(ctx, id, base.Add(time.Hour), "later") }},
-		{"markFailed", func(id uuid.UUID) error { return testStore.markFailed(ctx, id, "late failure") }},
+		{"markSent", func(id uuid.UUID) error { return testRepo.markSent(ctx, id, base, "twilio", "SM1") }},
+		{"markRetry", func(id uuid.UUID) error { return testRepo.markRetry(ctx, id, base.Add(time.Hour), "later") }},
+		{"markFailed", func(id uuid.UUID) error { return testRepo.markFailed(ctx, id, "late failure") }},
 	}
 	// Rows are built per case: failed by failStale, and still pending.
 	rows := []struct {
@@ -517,7 +517,7 @@ func TestStoreMarkIgnoresRowsNotSending(t *testing.T) {
 	}{
 		{"failed by failStale", func(t *testing.T, msg uuid.UUID) uuid.UUID {
 			id := insertSending(t, msg, base.Add(-time.Hour))
-			if n, err := testStore.failStale(ctx, base); err != nil || n != 1 {
+			if n, err := testRepo.failStale(ctx, base); err != nil || n != 1 {
 				t.Fatalf("failStale = %d, %v, want 1, nil", n, err)
 			}
 			return id
@@ -557,7 +557,7 @@ func TestStoreFailStale(t *testing.T) {
 		pending := insertRecipient(t, msg, "+358400000001", "pending", cutoff.Add(-time.Hour), nil)
 		pendingBefore := readRecipient(t, pending)
 
-		n, err := testStore.failStale(context.Background(), cutoff)
+		n, err := testRepo.failStale(context.Background(), cutoff)
 		if err != nil {
 			t.Fatalf("failStale: %v", err)
 		}
@@ -587,7 +587,7 @@ func TestStoreSenderNumber(t *testing.T) {
 	t.Run("returns the number of the sender", func(t *testing.T) {
 		truncate(t)
 
-		got, err := testStore.senderNumber(ctx, uuid.MustParse(seedSenderID))
+		got, err := testRepo.senderNumber(ctx, uuid.MustParse(seedSenderID))
 		if err != nil {
 			t.Fatalf("senderNumber: %v", err)
 		}
@@ -600,7 +600,7 @@ func TestStoreSenderNumber(t *testing.T) {
 	t.Run("returns not found for an unknown sender", func(t *testing.T) {
 		truncate(t)
 
-		_, err := testStore.senderNumber(ctx, uuid.New())
+		_, err := testRepo.senderNumber(ctx, uuid.New())
 
 		if !errors.Is(err, errNotFound) {
 			t.Errorf("err = %v, want it to wrap errNotFound", err)
@@ -623,7 +623,7 @@ func TestStoreResolve(t *testing.T) {
 	addMember(t, g1, c)
 
 	t.Run("returns a direct contact without a group and group members with their group", func(t *testing.T) {
-		res, err := testStore.resolve(ctx, []uuid.UUID{a}, []uuid.UUID{g1})
+		res, err := testRepo.resolve(ctx, []uuid.UUID{a}, []uuid.UUID{g1})
 		if err != nil {
 			t.Fatalf("resolve: %v", err)
 		}
@@ -639,7 +639,7 @@ func TestStoreResolve(t *testing.T) {
 
 	t.Run("keeps duplicates, deduplicating is the service's job", func(t *testing.T) {
 		// B is named directly and is also a member of G1.
-		res, err := testStore.resolve(ctx, []uuid.UUID{b}, []uuid.UUID{g1})
+		res, err := testRepo.resolve(ctx, []uuid.UUID{b}, []uuid.UUID{g1})
 		if err != nil {
 			t.Fatalf("resolve: %v", err)
 		}
@@ -655,7 +655,7 @@ func TestStoreResolve(t *testing.T) {
 		unknownC1, unknownC2 := uuid.New(), uuid.New()
 		unknownG1, unknownG2 := uuid.New(), uuid.New()
 
-		res, err := testStore.resolve(ctx,
+		res, err := testRepo.resolve(ctx,
 			[]uuid.UUID{unknownC2, a, unknownC1},
 			[]uuid.UUID{unknownG2, g1, unknownG1},
 		)
@@ -668,7 +668,7 @@ func TestStoreResolve(t *testing.T) {
 	})
 
 	t.Run("finds an empty group and adds no recipients for it", func(t *testing.T) {
-		res, err := testStore.resolve(ctx, nil, []uuid.UUID{g2})
+		res, err := testRepo.resolve(ctx, nil, []uuid.UUID{g2})
 		if err != nil {
 			t.Fatalf("resolve: %v", err)
 		}
@@ -688,7 +688,7 @@ func TestStoreResolve(t *testing.T) {
 		}
 		for _, in := range inputs {
 			t.Run(in.name, func(t *testing.T) {
-				res, err := testStore.resolve(ctx, in.contactIDs, in.groupIDs)
+				res, err := testRepo.resolve(ctx, in.contactIDs, in.groupIDs)
 				if err != nil {
 					t.Fatalf("resolve: %v", err)
 				}
@@ -721,7 +721,7 @@ func TestStoreCreateMessage(t *testing.T) {
 			},
 		}
 
-		id, err := testStore.createMessage(ctx, m, base)
+		id, err := testRepo.createMessage(ctx, m, base)
 		if err != nil {
 			t.Fatalf("createMessage: %v", err)
 		}
@@ -809,7 +809,7 @@ func TestStoreCreateMessage(t *testing.T) {
 			Recipients: []newRecipient{{ContactID: uuid.New(), Number: "+358400000001", Status: "pending"}},
 		}
 
-		_, err := testStore.createMessage(ctx, m, base)
+		_, err := testRepo.createMessage(ctx, m, base)
 
 		if !errors.Is(err, errForeignKey) {
 			t.Errorf("err = %v, want it to wrap errForeignKey", err)
@@ -830,7 +830,7 @@ func TestStoreCreateMessage(t *testing.T) {
 			},
 		}
 
-		_, err := testStore.createMessage(ctx, m, base)
+		_, err := testRepo.createMessage(ctx, m, base)
 
 		if err == nil {
 			t.Fatal("createMessage succeeded, want an error")
@@ -850,7 +850,7 @@ func TestStoreGetMessage(t *testing.T) {
 	t.Run("returns not found for an unknown message", func(t *testing.T) {
 		truncate(t)
 
-		_, err := testStore.getMessage(ctx, uuid.New())
+		_, err := testRepo.getMessage(ctx, uuid.New())
 
 		if !errors.Is(err, errNotFound) {
 			t.Errorf("err = %v, want it to wrap errNotFound", err)
@@ -878,7 +878,7 @@ func TestStoreGetMessage(t *testing.T) {
 					insertRecipient(t, msg, fmt.Sprintf("+35840000000%d", i), status, base, claimed)
 				}
 
-				got, err := testStore.getMessage(ctx, msg)
+				got, err := testRepo.getMessage(ctx, msg)
 				if err != nil {
 					t.Fatalf("getMessage: %v", err)
 				}
@@ -911,7 +911,7 @@ func TestStoreGetMessage(t *testing.T) {
 			t.Fatalf("update late: %v", err)
 		}
 
-		got, err := testStore.getMessage(ctx, msg)
+		got, err := testRepo.getMessage(ctx, msg)
 		if err != nil {
 			t.Fatalf("getMessage: %v", err)
 		}
@@ -960,7 +960,7 @@ func TestStoreGetMessage(t *testing.T) {
 			}
 		}
 
-		got, err := testStore.getMessage(ctx, msg)
+		got, err := testRepo.getMessage(ctx, msg)
 		if err != nil {
 			t.Fatalf("getMessage: %v", err)
 		}

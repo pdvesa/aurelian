@@ -12,17 +12,17 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Store is the SQL the SMS worker needs (D07).
-type Store struct {
+// PGXRepository is the SQL of the D07 outbox: the request side and the worker.
+type PGXRepository struct {
 	db *pgxpool.Pool
 }
 
-// NewStore returns a Store on the given pool. It panics on a nil pool (D03).
-func NewStore(db *pgxpool.Pool) *Store {
+// NewPGXRepository returns a PGXRepository on the given pool. It panics on a nil pool (D03).
+func NewPGXRepository(db *pgxpool.Pool) *PGXRepository {
 	if db == nil {
-		panic("sms: NewStore: db is nil")
+		panic("sms: NewPGXRepository: db is nil")
 	}
-	return &Store{db: db}
+	return &PGXRepository{db: db}
 }
 
 // claimedRecipient is one recipient taken by the worker. To is the recipient's
@@ -38,7 +38,7 @@ type claimedRecipient struct {
 
 // claimNext takes one due recipient and marks it 'sending'. Returns errNotFound
 // when nothing is due.
-func (s *Store) claimNext(ctx context.Context, now time.Time) (claimedRecipient, error) {
+func (s *PGXRepository) claimNext(ctx context.Context, now time.Time) (claimedRecipient, error) {
 	// 'pending' stays a literal so Postgres can use the partial index with a generic plan.
 	const query = `
 		WITH due AS (
@@ -78,7 +78,7 @@ func (s *Store) claimNext(ctx context.Context, now time.Time) (claimedRecipient,
 }
 
 // markSent records a successful send.
-func (s *Store) markSent(ctx context.Context, id uuid.UUID, now time.Time, provider, providerMsgID string) error {
+func (s *PGXRepository) markSent(ctx context.Context, id uuid.UUID, now time.Time, provider, providerMsgID string) error {
 	// Like markRetry and markFailed: only a row still 'sending' changes. A slow send
 	// may have been failed by failStale meanwhile, and its late result must not overwrite that.
 	const query = `
@@ -108,7 +108,7 @@ func (s *Store) markSent(ctx context.Context, id uuid.UUID, now time.Time, provi
 }
 
 // markRetry puts the recipient back to 'pending' for another attempt at next.
-func (s *Store) markRetry(ctx context.Context, id uuid.UUID, next time.Time, reason string) error {
+func (s *PGXRepository) markRetry(ctx context.Context, id uuid.UUID, next time.Time, reason string) error {
 	const query = `
 		UPDATE message_recipients
 		SET status = 'pending',
@@ -133,7 +133,7 @@ func (s *Store) markRetry(ctx context.Context, id uuid.UUID, next time.Time, rea
 }
 
 // markFailed gives up on the recipient.
-func (s *Store) markFailed(ctx context.Context, id uuid.UUID, reason string) error {
+func (s *PGXRepository) markFailed(ctx context.Context, id uuid.UUID, reason string) error {
 	const query = `
 		UPDATE message_recipients
 		SET status = 'failed',
@@ -157,7 +157,7 @@ func (s *Store) markFailed(ctx context.Context, id uuid.UUID, reason string) err
 
 // failStale fails recipients claimed before cutoff (the worker died mid-send, so
 // the outcome is unknown). Returns how many rows changed.
-func (s *Store) failStale(ctx context.Context, cutoff time.Time) (int, error) {
+func (s *PGXRepository) failStale(ctx context.Context, cutoff time.Time) (int, error) {
 	const query = `
 		UPDATE message_recipients
 		SET status = 'failed',
@@ -232,7 +232,7 @@ func isForeignKeyViolation(err error) bool {
 }
 
 // senderNumber returns the sender's phone number. Returns errNotFound for an unknown sender.
-func (s *Store) senderNumber(ctx context.Context, senderID uuid.UUID) (string, error) {
+func (s *PGXRepository) senderNumber(ctx context.Context, senderID uuid.UUID) (string, error) {
 	const query = `SELECT phonenumber FROM senders WHERE id = $1`
 
 	var number string
@@ -251,7 +251,7 @@ func (s *Store) senderNumber(ctx context.Context, senderID uuid.UUID) (string, e
 
 // resolve turns contact and group IDs into numbers. It does not remove duplicates.
 // A group without members is found, it just adds no recipients.
-func (s *Store) resolve(ctx context.Context, contactIDs, groupIDs []uuid.UUID) (resolved, error) {
+func (s *PGXRepository) resolve(ctx context.Context, contactIDs, groupIDs []uuid.UUID) (resolved, error) {
 	res := resolved{
 		Recipients:         []resolvedRecipient{},
 		NotFoundContactIDs: []uuid.UUID{},
@@ -350,7 +350,7 @@ func (s *Store) resolve(ctx context.Context, contactIDs, groupIDs []uuid.UUID) (
 // createMessage saves the message and all its recipients in one transaction.
 // now is the caller's clock, used for created_at and next_attempt_at. A missing
 // sender returns errForeignKey and nothing is saved.
-func (s *Store) createMessage(ctx context.Context, m newMessage, now time.Time) (_ uuid.UUID, retErr error) {
+func (s *PGXRepository) createMessage(ctx context.Context, m newMessage, now time.Time) (_ uuid.UUID, retErr error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("createMessage: begin: %w", err)
@@ -429,7 +429,7 @@ func (s *Store) createMessage(ctx context.Context, m newMessage, now time.Time) 
 // Returns errNotFound for an unknown message. Recipient order is stable between
 // polls but not insertion order: createMessage gives every recipient the same
 // created_at, so the id decides.
-func (s *Store) getMessage(ctx context.Context, id uuid.UUID) (messageView, error) {
+func (s *PGXRepository) getMessage(ctx context.Context, id uuid.UUID) (messageView, error) {
 	const messageQuery = `SELECT id, sender_id, created_at FROM messages WHERE id = $1`
 
 	var v messageView
