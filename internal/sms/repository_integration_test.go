@@ -31,7 +31,9 @@ var (
 const seedSenderID = "11111111-1111-1111-1111-111111111111"
 
 // base is the fixed clock of every test. The database default NOW() would not match
-// the worker's clock (design section 12), so fixtures always set times explicitly.
+// the worker's clock (design section 12), so the times the code under test compares
+// are set explicitly. created_at is left to NOW() except where order matters, and
+// those tests set it with setRecipientCreatedAt.
 var base = time.Date(2030, 1, 1, 12, 0, 0, 0, time.UTC)
 
 func TestMain(m *testing.M) {
@@ -150,12 +152,22 @@ func requireIDs(t *testing.T, what string, got []uuid.UUID, want ...uuid.UUID) {
 	}
 }
 
-// countRows returns the number of rows in a table.
+// countRows returns the number of rows in messages or message_recipients.
 func countRows(t *testing.T, table string) int {
 	t.Helper()
+	var query string
+	switch table {
+	case "messages":
+		const q = `SELECT count(*) FROM messages`
+		query = q
+	case "message_recipients":
+		const q = `SELECT count(*) FROM message_recipients`
+		query = q
+	default:
+		t.Fatalf("countRows: unsupported table %q", table)
+	}
 	var n int
-	// table is always a literal from the test
-	if err := testPool.QueryRow(context.Background(), "SELECT count(*) FROM "+table).Scan(&n); err != nil {
+	if err := testPool.QueryRow(context.Background(), query).Scan(&n); err != nil {
 		t.Fatalf("count %s: %v", table, err)
 	}
 	return n
@@ -377,7 +389,7 @@ func TestStoreClaimNext(t *testing.T) {
 		}
 	})
 
-	t.Run("does not claim a row twice", func(t *testing.T) {
+	t.Run("a claimed row is not claimed again", func(t *testing.T) {
 		truncate(t)
 		msg := insertMessage(t, "two rows")
 		insertRecipient(t, msg, "+358400000001", "pending", base.Add(-10*time.Minute), nil)
@@ -421,6 +433,31 @@ func TestStoreMarkSent(t *testing.T) {
 		requireTimeEqual(t, "sent_at", row.SentAt, sentAt)
 		requireText(t, "provider_name", row.ProviderName, "twilio")
 		requireText(t, "provider_message_id", row.ProviderMessageID, "SM123")
+		requireNull(t, "error_message", row.ErrorMessage)
+		requireNull(t, "claimed_at", row.ClaimedAt)
+	})
+
+	t.Run("records a late success on a row failStale already failed", func(t *testing.T) {
+		truncate(t)
+		msg := insertMessage(t, "late")
+		id := insertSending(t, msg, base.Add(-time.Hour))
+		if n, err := testRepo.failStale(context.Background(), base); err != nil || n != 1 {
+			t.Fatalf("failStale = %d, %v, want 1, nil", n, err)
+		}
+		sentAt := base.Add(time.Minute)
+
+		err := testRepo.markSent(context.Background(), id, sentAt, "twilio", "SM9")
+		if err != nil {
+			t.Fatalf("markSent: %v", err)
+		}
+
+		row := readRecipient(t, id)
+		if row.Status != "sent" {
+			t.Errorf("status = %q, want sent (%s)", row.Status, row)
+		}
+		requireTimeEqual(t, "sent_at", row.SentAt, sentAt)
+		requireText(t, "provider_name", row.ProviderName, "twilio")
+		requireText(t, "provider_message_id", row.ProviderMessageID, "SM9")
 		requireNull(t, "error_message", row.ErrorMessage)
 		requireNull(t, "claimed_at", row.ClaimedAt)
 	})
@@ -498,53 +535,91 @@ func TestStoreMarkFailed(t *testing.T) {
 	})
 }
 
-// A slow send can finish after failStale gave up on it. Its late result must not
-// overwrite the row.
+// A slow send can finish after failStale gave up on it. A late retry or failure must not
+// overwrite the row. A late success may (design section 8), but only on a row failStale
+// failed, see TestStoreMarkSent.
 func TestStoreMarkIgnoresRowsNotSending(t *testing.T) {
 	ctx := context.Background()
-	marks := []struct {
-		name string
-		call func(id uuid.UUID) error
-	}{
-		{"markSent", func(id uuid.UUID) error { return testRepo.markSent(ctx, id, base, "twilio", "SM1") }},
-		{"markRetry", func(id uuid.UUID) error { return testRepo.markRetry(ctx, id, base.Add(time.Hour), "later") }},
-		{"markFailed", func(id uuid.UUID) error { return testRepo.markFailed(ctx, id, "late failure") }},
-	}
-	// Rows are built per case: failed by failStale, and still pending.
-	rows := []struct {
-		name  string
-		setup func(t *testing.T, msg uuid.UUID) uuid.UUID
-	}{
-		{"failed by failStale", func(t *testing.T, msg uuid.UUID) uuid.UUID {
-			id := insertSending(t, msg, base.Add(-time.Hour))
-			if n, err := testRepo.failStale(ctx, base); err != nil || n != 1 {
-				t.Fatalf("failStale = %d, %v, want 1, nil", n, err)
-			}
-			return id
-		}},
-		{"still pending", func(t *testing.T, msg uuid.UUID) uuid.UUID {
-			return insertRecipient(t, msg, "+358400000001", "pending", base, nil)
-		}},
-	}
 
-	for _, m := range marks {
-		for _, r := range rows {
-			t.Run(m.name+" on a row "+r.name+" returns not found and changes nothing", func(t *testing.T) {
-				truncate(t)
-				id := r.setup(t, insertMessage(t, "late"))
-				before := readRecipient(t, id)
+	// assertNotFoundAndUnchanged runs call against the row built by setup.
+	assertNotFoundAndUnchanged := func(t *testing.T, setup func(t *testing.T, msg uuid.UUID) uuid.UUID, call func(id uuid.UUID) error) {
+		t.Helper()
+		truncate(t)
+		id := setup(t, insertMessage(t, "late"))
+		before := readRecipient(t, id)
 
-				err := m.call(id)
+		err := call(id)
 
-				if !errors.Is(err, errNotFound) {
-					t.Errorf("err = %v, want it to wrap errNotFound", err)
-				}
-				if after := readRecipient(t, id); after.String() != before.String() {
-					t.Errorf("row changed\n before: %s\n after:  %s", before, after)
-				}
-			})
+		if !errors.Is(err, errNotFound) {
+			t.Errorf("err = %v, want it to wrap errNotFound", err)
+		}
+		if after := readRecipient(t, id); after.String() != before.String() {
+			t.Errorf("row changed\n before: %s\n after:  %s", before, after)
 		}
 	}
+	failedByStale := func(t *testing.T, msg uuid.UUID) uuid.UUID {
+		id := insertSending(t, msg, base.Add(-time.Hour))
+		if n, err := testRepo.failStale(ctx, base); err != nil || n != 1 {
+			t.Fatalf("failStale = %d, %v, want 1, nil", n, err)
+		}
+		return id
+	}
+	stillPending := func(t *testing.T, msg uuid.UUID) uuid.UUID {
+		return insertRecipient(t, msg, "+358400000001", "pending", base, nil)
+	}
+
+	t.Run("markRetry and markFailed", func(t *testing.T) {
+		marks := []struct {
+			name string
+			call func(id uuid.UUID) error
+		}{
+			{name: "markRetry", call: func(id uuid.UUID) error { return testRepo.markRetry(ctx, id, base.Add(time.Hour), "later") }},
+			{name: "markFailed", call: func(id uuid.UUID) error { return testRepo.markFailed(ctx, id, "late failure") }},
+		}
+		rows := []struct {
+			name  string
+			setup func(t *testing.T, msg uuid.UUID) uuid.UUID
+		}{
+			{name: "failed by failStale", setup: failedByStale},
+			{name: "still pending", setup: stillPending},
+		}
+		for _, m := range marks {
+			for _, r := range rows {
+				t.Run(m.name+" on a row "+r.name+" returns not found and changes nothing", func(t *testing.T) {
+					assertNotFoundAndUnchanged(t, r.setup, m.call)
+				})
+			}
+		}
+	})
+
+	t.Run("markSent", func(t *testing.T) {
+		call := func(id uuid.UUID) error { return testRepo.markSent(ctx, id, base, "twilio", "SM1") }
+		rows := []struct {
+			name  string
+			setup func(t *testing.T, msg uuid.UUID) uuid.UUID
+		}{
+			{name: "failed by markFailed for another reason", setup: func(t *testing.T, msg uuid.UUID) uuid.UUID {
+				id := insertSending(t, msg, base)
+				if err := testRepo.markFailed(ctx, id, "invalid number"); err != nil {
+					t.Fatalf("markFailed: %v", err)
+				}
+				return id
+			}},
+			{name: "already sent", setup: func(t *testing.T, msg uuid.UUID) uuid.UUID {
+				id := insertSending(t, msg, base)
+				if err := testRepo.markSent(ctx, id, base, "twilio", "SM0"); err != nil {
+					t.Fatalf("markSent: %v", err)
+				}
+				return id
+			}},
+			{name: "still pending", setup: stillPending},
+		}
+		for _, r := range rows {
+			t.Run("on a row "+r.name+" returns not found and changes nothing", func(t *testing.T) {
+				assertNotFoundAndUnchanged(t, r.setup, call)
+			})
+		}
+	})
 }
 
 func TestStoreFailStale(t *testing.T) {
@@ -683,8 +758,8 @@ func TestStoreResolve(t *testing.T) {
 			contactIDs []uuid.UUID
 			groupIDs   []uuid.UUID
 		}{
-			{"nil", nil, nil},
-			{"empty", []uuid.UUID{}, []uuid.UUID{}},
+			{name: "nil", contactIDs: nil, groupIDs: nil},
+			{name: "empty", contactIDs: []uuid.UUID{}, groupIDs: []uuid.UUID{}},
 		}
 		for _, in := range inputs {
 			t.Run(in.name, func(t *testing.T) {
@@ -775,9 +850,9 @@ func TestStoreCreateMessage(t *testing.T) {
 			status       string
 			errorMessage string // "" means NULL
 		}{
-			{"direct pending", direct, nil, "+358400000001", "pending", ""},
-			{"group pending", grouped, &group, "+358400000002", "pending", ""},
-			{"failed without number", noNumber, nil, "", "failed", "no number"},
+			{name: "direct pending", contact: direct, group: nil, phone: "+358400000001", status: "pending", errorMessage: ""},
+			{name: "group pending", contact: grouped, group: &group, phone: "+358400000002", status: "pending", errorMessage: ""},
+			{name: "failed without number", contact: noNumber, group: nil, phone: "", status: "failed", errorMessage: "no number"},
 		}
 		for _, w := range wants {
 			r := rows[w.contact]
@@ -863,19 +938,15 @@ func TestStoreGetMessage(t *testing.T) {
 			statuses []string
 			want     string
 		}{
-			{"no recipients", nil, "failed"},
-			{"one sent and one failed", []string{"sent", "failed"}, "partial"},
+			{name: "no recipients", statuses: nil, want: "failed"},
+			{name: "one sent and one failed", statuses: []string{"sent", "failed"}, want: "partial"},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
 				truncate(t)
 				msg := insertMessage(t, "status")
 				for i, status := range tc.statuses {
-					var claimed *time.Time
-					if status == "sending" {
-						claimed = &base
-					}
-					insertRecipient(t, msg, fmt.Sprintf("+35840000000%d", i), status, base, claimed)
+					insertRecipient(t, msg, fmt.Sprintf("+35840000000%d", i), status, base, nil)
 				}
 
 				got, err := testRepo.getMessage(ctx, msg)

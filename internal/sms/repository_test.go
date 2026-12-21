@@ -8,15 +8,15 @@ func TestDeriveStatus(t *testing.T) {
 		statuses []string
 		want     string
 	}{
-		{"nil slice has no recipients and counts as failed", nil, "failed"},
-		{"empty slice counts as failed", []string{}, "failed"},
-		{"one pending", []string{"pending"}, "pending"},
-		{"one sending and one sent", []string{"sending", "sent"}, "pending"},
-		{"pending wins over failed even though none is sent", []string{"pending", "failed"}, "pending"},
-		{"sending wins over sent and failed", []string{"sending", "sent", "failed"}, "pending"},
-		{"all sent", []string{"sent", "sent"}, "sent"},
-		{"all failed", []string{"failed", "failed"}, "failed"},
-		{"one sent and one failed", []string{"sent", "failed"}, "partial"},
+		{name: "nil slice has no recipients and counts as failed", statuses: nil, want: "failed"},
+		{name: "empty slice counts as failed", statuses: []string{}, want: "failed"},
+		{name: "one pending", statuses: []string{"pending"}, want: "pending"},
+		{name: "one sending and one sent", statuses: []string{"sending", "sent"}, want: "pending"},
+		{name: "pending wins over failed even though none is sent", statuses: []string{"pending", "failed"}, want: "pending"},
+		{name: "sending wins over sent and failed", statuses: []string{"sending", "sent", "failed"}, want: "pending"},
+		{name: "all sent", statuses: []string{"sent", "sent"}, want: "sent"},
+		{name: "all failed", statuses: []string{"failed", "failed"}, want: "failed"},
+		{name: "one sent and one failed", statuses: []string{"sent", "failed"}, want: "partial"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
