@@ -95,6 +95,7 @@ const (
 )
 
 // staleReason is what failStale writes; markSent may still record a success on such a row (design §8).
+// markSent matches the exact text: changing it strands rows already failed with the old one.
 const staleReason = "outcome unknown: claim expired"
 
 const pgForeignKeyViolation = "23503"
