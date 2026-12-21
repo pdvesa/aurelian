@@ -106,6 +106,27 @@ func TestCheckNewMessage(t *testing.T) {
 			},
 		},
 		{
+			name: "only failed recipients",
+			now:  now,
+			build: func() newMessage {
+				m := validMessage()
+				m.Recipients = []newRecipient{
+					failedRecipient("+358400000001", "invalid number"),
+					failedRecipient("+358400000002", "invalid number"),
+				}
+				return m
+			},
+		},
+		{
+			name: "a pending recipient with an error message",
+			now:  now,
+			build: func() newMessage {
+				m := validMessage()
+				m.Recipients[0].ErrorMessage = "invalid number"
+				return m
+			},
+		},
+		{
 			name: "status sent",
 			now:  now,
 			build: func() newMessage {
