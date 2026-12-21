@@ -299,6 +299,7 @@ func (repo *PGXRepository) senderNumber(ctx context.Context, senderID uuid.UUID)
 
 // resolve turns contact and group IDs into numbers. It does not remove duplicates.
 // A group without members is found, it just adds no recipients.
+// Recipients can be empty for valid input (every ID unknown, or only empty groups): the caller must check.
 func (repo *PGXRepository) resolve(ctx context.Context, contactIDs, groupIDs []uuid.UUID) (resolved, error) {
 	res := resolved{
 		Recipients:         []resolvedRecipient{},
@@ -450,22 +451,16 @@ func (repo *PGXRepository) resolveGroupMembers(ctx context.Context, groupIDs []u
 
 // createMessage saves the message and all its recipients in one transaction.
 // now is the caller's clock, used for created_at and next_attempt_at. A missing
-// sender returns errForeignKey and nothing is saved. It rejects an empty
-// recipient list and any status other than pending or failed.
+// sender returns errForeignKey and nothing is saved. Input that checkNewMessage
+// rejects is a caller bug: it returns an error and saves nothing.
 func (repo *PGXRepository) createMessage(ctx context.Context, m newMessage, now time.Time) (uuid.UUID, error) {
-	// A message nothing will send must not be saved silently. The service
-	// guarantees both checks, so a violation is a bug.
-	if len(m.Recipients) == 0 {
-		return uuid.Nil, errors.New("createMessage: no recipients")
-	}
-	for _, r := range m.Recipients {
-		if r.Status != statusPending && r.Status != statusFailed {
-			return uuid.Nil, fmt.Errorf("createMessage: recipient status %q, want pending or failed", r.Status)
-		}
+	err := checkNewMessage(m, now)
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("createMessage: %w", err)
 	}
 
 	var id uuid.UUID
-	err := pgx.BeginFunc(ctx, repo.db, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, repo.db, func(tx pgx.Tx) error {
 		// messages.status is left to its column default until the column is dropped.
 		const messageQuery = `
 			INSERT INTO messages (sender_id, body, created_at)
@@ -519,6 +514,47 @@ func (repo *PGXRepository) createMessage(ctx context.Context, m newMessage, now 
 	}
 
 	return id, nil
+}
+
+// checkNewMessage rejects input the database would store without complaint but
+// that is always a caller bug: the service validates first (D05).
+func checkNewMessage(m newMessage, now time.Time) error {
+	if now.IsZero() {
+		return errors.New("zero time")
+	}
+	if m.Body == "" {
+		return errors.New("empty body")
+	}
+	if len(m.Recipients) == 0 {
+		return errors.New("no recipients")
+	}
+
+	// The service deduplicates sendable recipients by phone (design §5 step 5), a
+	// duplicate would be sent twice. Failed recipients are never sent, so they may repeat.
+	pending := make(map[string]bool, len(m.Recipients))
+	for i, r := range m.Recipients {
+		if r.ContactID == uuid.Nil {
+			return fmt.Errorf("recipient %d: no contact", i)
+		}
+		switch r.Status {
+		case statusPending:
+			if r.Number == "" {
+				return fmt.Errorf("recipient %d: pending without a number", i)
+			}
+			if pending[r.Number] {
+				return fmt.Errorf("recipient %d: number already pending in this message", i)
+			}
+			pending[r.Number] = true
+		case statusFailed:
+			if r.ErrorMessage == "" {
+				return fmt.Errorf("recipient %d: failed without an error message", i)
+			}
+		default:
+			return fmt.Errorf("recipient %d: status %q, want pending or failed", i, r.Status)
+		}
+	}
+
+	return nil
 }
 
 // getMessage reads a message with its recipients.
