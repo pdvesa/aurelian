@@ -90,7 +90,11 @@ still uses the legacy send path.
 - [ ] `GroupID` goes out of `resolvedRecipient` and `newRecipient`; `createMessage` no longer
   writes `group_id` (NULL; the column goes in the migration fix pass).
 - [ ] The guards return `errInvalidInput` bare. Wrap it with the function name like every other
-  repository error (D01): `fmt.Errorf("markRetry: %w", errInvalidInput)`.
+  repository error (D01, owner 2026-12-22): `fmt.Errorf("markRetry: %w", errInvalidInput)`.
+- [ ] `markSent` refuses an empty provider name with `errInvalidInput` (owner, 2026-12-22): it's
+  `gateway.Name()`, so empty is a bug. Its `NULLIF` on `provider_name` goes. An empty provider
+  message ID is still stored as NULL: it comes from the provider, and refusing it would leave an
+  SMS that went out as `sending` until `failStale` fails it.
 - [ ] `internal/sms/repository_test.go` is `// REWRITE`: unit tests without a database for
   `checkNewMessage` (each case breaks exactly one rule) and each guard (zero time, empty reason).
   `markRetry` and `markFailed` refuse an empty reason since `4b408b0` (owner; corrects the lead's
@@ -99,11 +103,8 @@ still uses the legacy send path.
   NULL" tests (the behavior is now the opposite); rewrite the skipped `TestRepositoryResolve` for
   §2.1, marked temporary (D18) and limited to the slice 5 carry-over list below; the
   `createMessage` test without `GroupID`; mark the other request-side direct tests temporary. No
-  `t.Skip` is left afterwards (CLAUDE.md allows only `t.Skip("BUG: ...")`).
-- [ ] Owner decides: `markSent` stores an empty provider name as NULL. Lead's proposal: refuse an
-  empty provider name with `errInvalidInput` (it's `gateway.Name()`, so empty is a bug), but keep
-  NULL for an empty provider message ID: it comes from the provider, and refusing it would leave
-  an SMS that went out as `sending` until `failStale` fails it. Unchanged until the owner decides.
+  `t.Skip` is left afterwards (CLAUDE.md allows only `t.Skip("BUG: ...")`; the skips on `main` are
+  the owner's one-time exception, 2026-12-22).
 
 ### SMS outbox and worker (D07, design in `docs/design/d07-sms-outbox.md`)
 - [ ] `internal/sms/service.go` still imports pgx: translate in the repository (D01).
@@ -124,8 +125,8 @@ still uses the legacy send path.
 - [ ] Slice 4 brief (silent-failure check of the repository, 2026-12-21): the worker computes
   `failStale`'s cutoff as now − `SMS_CLAIM_TTL`; a cutoff in the future would silently fail every
   in-flight send, so a worker test must pin it. The worker always passes `gateway.Name()` to
-  `markSent` (an empty provider name is stored as NULL without an error). The worker never passes
-  `staleReason` to `markFailed`.
+  `markSent` (an empty one is refused after `feat/sms-resolve`; until then it's stored as NULL).
+  The worker never passes `staleReason` to `markFailed`.
 - [ ] Slice 5 brief: the service validates first (design §2 steps 1–6). `createMessage`'s
   `checkNewMessage` only catches bugs (`errInvalidInput`, so 500, D01): zero time, empty body, no
   recipient, no pending recipient, a recipient without a contact, a status other than

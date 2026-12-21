@@ -239,7 +239,9 @@ loop and step 3 in a goroutine, so the function is cut in two there.
    characters. The worker cuts reasons and the provider's ID to the column length (1028, by
    characters) and drops NUL bytes before `mark…`: otherwise the update fails, and a sent SMS later
    shows as "claim expired" (worker-store review, 2026-12-18). The real gateway checks the
-   provider's ID too.
+   provider's ID too. `markSent` refuses an empty provider name (`errInvalidInput`, a bug), but
+   stores an empty provider ID as NULL: the SMS went out, and refusing it would later show it as
+   "claim expired" (owner, 2026-12-22).
 4. Return `true`.
 
 ## 8. Message status (derived) and stale claims
