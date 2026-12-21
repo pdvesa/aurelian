@@ -94,6 +94,9 @@ const (
 	statusPartial = "partial"
 )
 
+// staleReason is what failStale writes; markSent may still record a success on such a row (design §8).
+const staleReason = "outcome unknown: claim expired"
+
 const pgForeignKeyViolation = "23503"
 
 func isForeignKeyViolation(err error) bool {
@@ -124,8 +127,7 @@ func (repo *PGXRepository) claimNext(ctx context.Context, now time.Time) (claime
 		RETURNING r.id, r.message_id, r.phone_number, s.phonenumber, m.body, r.attempts`
 
 	var c claimedRecipient
-	err := repo.db.QueryRow(
-		ctx,
+	err := repo.db.QueryRow(ctx,
 		query,
 		now, //$1
 	).Scan(
@@ -148,8 +150,9 @@ func (repo *PGXRepository) claimNext(ctx context.Context, now time.Time) (claime
 
 // markSent records a successful send.
 func (repo *PGXRepository) markSent(ctx context.Context, id uuid.UUID, now time.Time, provider, providerMsgID string) error {
-	// Like markRetry and markFailed: only a row still 'sending' changes. A slow send
-	// may have been failed by failStale meanwhile, and its late result must not overwrite that.
+	// Only a row still 'sending' changes, except a row failStale failed meanwhile: the
+	// send did happen, so the late success is recorded (it can't cause a resend).
+	// markRetry and markFailed stay strict.
 	const query = `
 		UPDATE message_recipients
 		SET status = 'sent',
@@ -158,15 +161,15 @@ func (repo *PGXRepository) markSent(ctx context.Context, id uuid.UUID, now time.
 			provider_message_id = NULLIF($4, ''),
 			error_message = NULL,
 			claimed_at = NULL
-		WHERE id = $1 AND status = 'sending'`
+		WHERE id = $1 AND (status = 'sending' OR (status = 'failed' AND error_message = $5))`
 
-	ct, err := repo.db.Exec(
-		ctx,
+	ct, err := repo.db.Exec(ctx,
 		query,
 		id,            //$1
 		now,           //$2
 		provider,      //$3
 		providerMsgID, //$4
+		staleReason,   //$5
 	)
 	if err != nil {
 		return fmt.Errorf("markSent: %w", err)
@@ -188,8 +191,7 @@ func (repo *PGXRepository) markRetry(ctx context.Context, id uuid.UUID, next tim
 			claimed_at = NULL
 		WHERE id = $1 AND status = 'sending'`
 
-	ct, err := repo.db.Exec(
-		ctx,
+	ct, err := repo.db.Exec(ctx,
 		query,
 		id,     //$1
 		next,   //$2
@@ -214,8 +216,7 @@ func (repo *PGXRepository) markFailed(ctx context.Context, id uuid.UUID, reason 
 			claimed_at = NULL
 		WHERE id = $1 AND status = 'sending'`
 
-	ct, err := repo.db.Exec(
-		ctx,
+	ct, err := repo.db.Exec(ctx,
 		query,
 		id,     //$1
 		reason, //$2
@@ -236,14 +237,14 @@ func (repo *PGXRepository) failStale(ctx context.Context, cutoff time.Time) (int
 	const query = `
 		UPDATE message_recipients
 		SET status = 'failed',
-			error_message = 'outcome unknown: claim expired',
+			error_message = $2,
 			claimed_at = NULL
 		WHERE status = 'sending' AND claimed_at < $1`
 
-	ct, err := repo.db.Exec(
-		ctx,
+	ct, err := repo.db.Exec(ctx,
 		query,
-		cutoff, //$1
+		cutoff,      //$1
+		staleReason, //$2
 	)
 	if err != nil {
 		return 0, fmt.Errorf("failStale: %w", err)
@@ -259,8 +260,7 @@ func (repo *PGXRepository) senderNumber(ctx context.Context, senderID uuid.UUID)
 	const query = `SELECT phonenumber FROM senders WHERE id = $1`
 
 	var number string
-	err := repo.db.QueryRow(
-		ctx,
+	err := repo.db.QueryRow(ctx,
 		query,
 		senderID, //$1
 	).Scan(&number)
@@ -314,8 +314,7 @@ func (repo *PGXRepository) resolve(ctx context.Context, contactIDs, groupIDs []u
 func (repo *PGXRepository) resolveContacts(ctx context.Context, ids []uuid.UUID) (found []resolvedRecipient, notFound []uuid.UUID, err error) {
 	const query = `SELECT id, number FROM contacts WHERE id = ANY($1)`
 
-	rows, err := repo.db.Query(
-		ctx,
+	rows, err := repo.db.Query(ctx,
 		query,
 		ids, //$1
 	)
@@ -350,8 +349,7 @@ func (repo *PGXRepository) resolveContacts(ctx context.Context, ids []uuid.UUID)
 func (repo *PGXRepository) resolveGroups(ctx context.Context, ids []uuid.UUID) (notFound []uuid.UUID, err error) {
 	const query = `SELECT id FROM contact_groups WHERE id = ANY($1)`
 
-	rows, err := repo.db.Query(
-		ctx,
+	rows, err := repo.db.Query(ctx,
 		query,
 		ids, //$1
 	)
@@ -389,8 +387,7 @@ func (repo *PGXRepository) resolveGroupMembers(ctx context.Context, groupIDs []u
 		JOIN contacts c ON c.id = cgm.contact_id
 		WHERE cgm.group_id = ANY($1)`
 
-	rows, err := repo.db.Query(
-		ctx,
+	rows, err := repo.db.Query(ctx,
 		query,
 		groupIDs, //$1
 	)
@@ -428,8 +425,7 @@ func (repo *PGXRepository) createMessage(ctx context.Context, m newMessage, now 
 			VALUES ($1, $2, $3)
 			RETURNING id`
 
-		err := tx.QueryRow(
-			ctx,
+		err := tx.QueryRow(ctx,
 			messageQuery,
 			m.SenderID, //$1
 			m.Body,     //$2
@@ -453,8 +449,7 @@ func (repo *PGXRepository) createMessage(ctx context.Context, m newMessage, now 
 
 		batch := &pgx.Batch{}
 		for _, r := range m.Recipients {
-			batch.Queue(
-				recipientQuery,
+			batch.Queue(recipientQuery,
 				id,             //$1
 				r.GroupID,      //$2 nil becomes NULL
 				r.ContactID,    //$3
@@ -488,8 +483,7 @@ func (repo *PGXRepository) getMessage(ctx context.Context, id uuid.UUID) (messag
 	const messageQuery = `SELECT id, sender_id, created_at FROM messages WHERE id = $1`
 
 	var v messageView
-	err := repo.db.QueryRow(
-		ctx,
+	err := repo.db.QueryRow(ctx,
 		messageQuery,
 		id, //$1
 	).Scan(&v.ID, &v.SenderID, &v.CreatedAt)
@@ -506,8 +500,7 @@ func (repo *PGXRepository) getMessage(ctx context.Context, id uuid.UUID) (messag
 		WHERE message_id = $1
 		ORDER BY created_at, id`
 
-	rows, err := repo.db.Query(
-		ctx,
+	rows, err := repo.db.Query(ctx,
 		recipientsQuery,
 		id, //$1
 	)
