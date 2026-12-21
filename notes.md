@@ -115,6 +115,14 @@ struct, so check where it's used:
 - [ ] Readable durations in the JSON log (`duration` and `limit` are nanoseconds today).
 - [ ] Test that `/status` isn't logged.
 
+### `refactor/return-structs` (D03, owner 2026-12-21; right after the sms outbox PR)
+- [ ] Constructors return the concrete type: contact and group `NewPGXRepository`, `NewService`;
+  legacy sms the same. Parameters stay interfaces. `cmd/` needs no change (type inference).
+- [ ] sms: move `recipientResolver`, `outboxStore` and `workerStore` into `repository.go`, next to
+  `PGXRepository` (D03 placement rule). Update design §5.
+- [ ] Not at the same time as `refactor/dto-rename` or `fix/http-conformance` (same contact and
+  group files).
+
 ### `feat/body-limit` (D06)
 - [ ] 64 KiB `http.MaxBytesReader` middleware, 413 `request body too large`. Today Go has no limit
   and nginx stops at 1 MB.

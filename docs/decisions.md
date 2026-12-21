@@ -74,9 +74,17 @@ Numbers are stable. A replaced decision stays in the file marked "superseded by 
 
 - handler → service → repository inside one package. Handlers decode, parse path IDs with
   `uuid.Parse`, call the service and encode. Business rules live in the service.
-- Interfaces are unexported and defined where they're used. Constructors panic on nil
-  dependencies, so nothing nil reaches a request or a goroutine. Still missing in
-  `middleware.Log`: add it when a branch touches it.
+- **Interfaces** are unexported and sit next to the type that implements them (`repository` in
+  `repository.go`, `service` in `service.go`). Exception: an interface for a type from *another*
+  package sits where we use it (`smsGateway` in `sms`, implemented by `internal/gateway`), because
+  that package must not import ours (owner, 2026-12-21).
+- **Names:** plain `repository` / `service` when a type has one role. Role names when one type
+  has several (sms: `recipientResolver`, `outboxStore`, `workerStore`) (owner, 2026-12-21).
+- **Constructors return the concrete type** (`*PGXRepository`), not the interface; their
+  parameters are interfaces. Today contact, group and the legacy sms code still return
+  interfaces: `refactor/return-structs` after the sms outbox PR (owner, 2026-12-21).
+- Constructors panic on nil dependencies, so nothing nil reaches a request or a goroutine. Still
+  missing in `middleware.Log`: add it when a branch touches it.
 - **New** repository methods take explicit arguments (IDs, strings, or a small parameter struct
   from `repository.go`), not request types. The existing ones that take request types stay until
   D08 changes them (owner).

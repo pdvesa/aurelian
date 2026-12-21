@@ -69,9 +69,11 @@ docs/archive/        old notes and the background of decisions, not needed for d
 - **Layering:** handler → service → repository, all inside one domain package. Handlers
   never touch the DB; repositories never know about HTTP. No imports between domain
   packages (D02).
-- **Interfaces are defined on the consumer side** (service interface in `service.go`,
-  repository interface in `repository.go`, gateway interface in `sms/service.go`). Keep them
-  unexported. Constructors panic on nil dependencies, matching existing code.
+- **Interfaces sit next to the type that implements them** (`repository` in `repository.go`,
+  `service` in `service.go`). Exception: an interface for a type from another package sits
+  where we use it (`smsGateway` in `sms`), because that package must not import ours. Keep them
+  unexported. Constructors return the concrete type, not the interface, and panic on nil
+  dependencies (D03).
 - **Errors:** each package has sentinel errors in `error.go`. The repo layer wraps with
   `fmt.Errorf("funcName: %w", err)` and translates driver errors (`pgx.ErrNoRows`, pg
   error codes) into package sentinels, so the service never imports pgx (D01). The
