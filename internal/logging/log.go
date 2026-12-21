@@ -27,5 +27,13 @@ func NewSlogLogger(debug bool) *slog.Logger {
 			TimeFormat: time.DateTime,
 		}))
 	}
-	return slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	return slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{ReplaceAttr: readableDurations}))
+}
+
+// readableDurations writes durations as Go duration strings ("1.5ms") instead of nanoseconds (D22).
+func readableDurations(_ []string, a slog.Attr) slog.Attr {
+	if a.Value.Kind() == slog.KindDuration {
+		return slog.String(a.Key, a.Value.Duration().String())
+	}
+	return a
 }

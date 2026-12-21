@@ -8,20 +8,49 @@ import (
 	"errors"
 	"net/http"
 	"time"
+
+	"github.com/google/uuid"
 )
 
+// statusRecorder remembers the response status for the request log line (D22).
+type statusRecorder struct {
+	http.ResponseWriter
+	status      int
+	wroteHeader bool
+}
+
+func (r *statusRecorder) WriteHeader(code int) {
+	if !r.wroteHeader {
+		r.status = code
+		r.wroteHeader = true
+	}
+	r.ResponseWriter.WriteHeader(code)
+}
+
+// Unwrap lets http.ResponseController reach the inner writer.
+func (r *statusRecorder) Unwrap() http.ResponseWriter {
+	return r.ResponseWriter
+}
+
+// Log writes one line per request with method, path, status, duration and a new request ID,
+// which it also sends back as X-Request-ID (D22).
 func Log(next http.Handler, log logging.Logger) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
+		id := uuid.NewString()
+		w.Header().Set("X-Request-ID", id)
+		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(rec, r)
 
 		// hardcoded to lessen healthcheck noise
 		if r.URL.Path != "/status" {
 			log.Info("request",
 				"method", r.Method,
 				"path", r.URL.Path,
+				"status", rec.status,
 				"duration", time.Since(start),
+				"request_id", id,
 			)
 		}
 	})
