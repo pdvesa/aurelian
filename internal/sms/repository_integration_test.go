@@ -14,6 +14,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -924,12 +925,15 @@ func TestRepositoryCreateMessage(t *testing.T) {
 
 	t.Run("saves nothing when a recipient is rejected", func(t *testing.T) {
 		truncate(t)
+		// The middle recipient fails in the database, mid-batch: its number is longer
+		// than the VARCHAR(30) column. The first one was already written by then.
+		tooLong := "+" + strings.Repeat("1", 40)
 		m := newMessage{
 			SenderID: sender,
 			Body:     "hello",
 			Recipients: []newRecipient{
 				{ContactID: uuid.New(), Number: "+358400000001", Status: "pending"},
-				{ContactID: uuid.New(), Number: "+358400000002", Status: "bogus"}, // violates the status CHECK
+				{ContactID: uuid.New(), Number: tooLong, Status: "pending"},
 				{ContactID: uuid.New(), Number: "+358400000003", Status: "pending"},
 			},
 		}
@@ -944,6 +948,72 @@ func TestRepositoryCreateMessage(t *testing.T) {
 		}
 		if n := countRows(t, "message_recipients"); n != 0 {
 			t.Errorf("message_recipients has %d rows, want 0 (rolled back)", n)
+		}
+	})
+
+	// The service validates first, so these are bug guards: nothing is saved.
+	t.Run("rejects a message without recipients and saves nothing", func(t *testing.T) {
+		rejected := []struct {
+			name       string
+			recipients []newRecipient
+		}{
+			{name: "nil recipients", recipients: nil},
+			{name: "empty recipients", recipients: []newRecipient{}},
+		}
+		for _, tc := range rejected {
+			t.Run(tc.name, func(t *testing.T) {
+				truncate(t)
+				m := newMessage{SenderID: sender, Body: "hello", Recipients: tc.recipients}
+
+				_, err := testRepo.createMessage(ctx, m, base)
+
+				if err == nil {
+					t.Fatal("createMessage succeeded, want an error")
+				}
+				if n := countRows(t, "messages"); n != 0 {
+					t.Errorf("messages has %d rows, want 0", n)
+				}
+				if n := countRows(t, "message_recipients"); n != 0 {
+					t.Errorf("message_recipients has %d rows, want 0", n)
+				}
+			})
+		}
+	})
+
+	t.Run("rejects a recipient status other than pending or failed and saves nothing", func(t *testing.T) {
+		// "sent" and "sending" pass the DB CHECK, so only the guard stops them.
+		rejected := []struct {
+			name       string
+			recipients []newRecipient
+		}{
+			{name: "sent", recipients: []newRecipient{
+				{ContactID: uuid.New(), Number: "+358400000001", Status: "sent"},
+			}},
+			{name: "sending", recipients: []newRecipient{
+				{ContactID: uuid.New(), Number: "+358400000001", Status: "sending"},
+			}},
+			{name: "one pending and one sent", recipients: []newRecipient{
+				{ContactID: uuid.New(), Number: "+358400000001", Status: "pending"},
+				{ContactID: uuid.New(), Number: "+358400000002", Status: "sent"},
+			}},
+		}
+		for _, tc := range rejected {
+			t.Run(tc.name, func(t *testing.T) {
+				truncate(t)
+				m := newMessage{SenderID: sender, Body: "hello", Recipients: tc.recipients}
+
+				_, err := testRepo.createMessage(ctx, m, base)
+
+				if err == nil {
+					t.Fatal("createMessage succeeded, want an error")
+				}
+				if n := countRows(t, "messages"); n != 0 {
+					t.Errorf("messages has %d rows, want 0", n)
+				}
+				if n := countRows(t, "message_recipients"); n != 0 {
+					t.Errorf("message_recipients has %d rows, want 0", n)
+				}
+			})
 		}
 	})
 }
