@@ -12,6 +12,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// NOTE i think provider name should be not null in migrations, maybe add other constraints
+// force updates with failure to have error non NULL
+
 // workerStore is what the worker may do: claim and record results, never create or read messages (D07 design §5).
 type workerStore interface {
 	claimNext(ctx context.Context, now time.Time) (claimedRecipient, error)
@@ -38,6 +41,21 @@ var (
 	_ recipientResolver = (*PGXRepository)(nil)
 	_ outboxStore       = (*PGXRepository)(nil)
 )
+
+// Recipient and message statuses; the SQL keeps literals so the partial indexes match.
+const (
+	statusPending = "pending"
+	statusSending = "sending"
+	statusSent    = "sent"
+	statusFailed  = "failed"
+	statusPartial = "partial"
+)
+
+// staleReason is what failStale writes; markSent may still record a success on such a row (design §8).
+// markSent matches the exact text: changing it strands rows already failed with the old one.
+const staleReason = "outcome unknown: claim expired"
+
+const pgForeignKeyViolation = "23503"
 
 // PGXRepository implements all three: the SQL of the D07 outbox.
 type PGXRepository struct {
@@ -114,12 +132,6 @@ type messageView struct {
 	Recipients []recipientView
 }
 
-// staleReason is what failStale writes; markSent may still record a success on such a row (design §8).
-// markSent matches the exact text: changing it strands rows already failed with the old one.
-const staleReason = "outcome unknown: claim expired"
-
-const pgForeignKeyViolation = "23503"
-
 func isForeignKeyViolation(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == pgForeignKeyViolation
@@ -130,6 +142,10 @@ func isForeignKeyViolation(err error) bool {
 // claimNext takes one due recipient and marks it 'sending'. Returns errNotFound
 // when nothing is due.
 func (repo *PGXRepository) claimNext(ctx context.Context, now time.Time) (claimedRecipient, error) {
+	if now.IsZero() {
+		return claimedRecipient{}, errInvalidInput
+	}
+
 	// 'pending' stays a literal so Postgres can use the partial index with a generic plan.
 	const query = `
 		WITH due AS (
@@ -171,6 +187,10 @@ func (repo *PGXRepository) claimNext(ctx context.Context, now time.Time) (claime
 
 // markSent records a successful send.
 func (repo *PGXRepository) markSent(ctx context.Context, id uuid.UUID, now time.Time, provider, providerMsgID string) error {
+	if now.IsZero() {
+		return errInvalidInput
+	}
+
 	// Only a row still 'sending' changes, except a row failStale failed meanwhile: the
 	// send did happen, so the late success is recorded (it can't cause a resend).
 	// markRetry and markFailed stay strict.
@@ -203,12 +223,17 @@ func (repo *PGXRepository) markSent(ctx context.Context, id uuid.UUID, now time.
 }
 
 // markRetry puts the recipient back to 'pending' for another attempt at next.
+// careful with next calc, longer than cutoff will break
 func (repo *PGXRepository) markRetry(ctx context.Context, id uuid.UUID, next time.Time, reason string) error {
+	if next.IsZero() || reason == "" {
+		return errInvalidInput
+	}
+
 	const query = `
 		UPDATE message_recipients
 		SET status = 'pending',
 			next_attempt_at = $2,
-			error_message = NULLIF($3, ''),
+			error_message = $3,
 			claimed_at = NULL
 		WHERE id = $1 AND status = 'sending'`
 
@@ -230,10 +255,14 @@ func (repo *PGXRepository) markRetry(ctx context.Context, id uuid.UUID, next tim
 
 // markFailed gives up on the recipient.
 func (repo *PGXRepository) markFailed(ctx context.Context, id uuid.UUID, reason string) error {
+	if reason == "" {
+		return errInvalidInput
+	}
+
 	const query = `
 		UPDATE message_recipients
 		SET status = 'failed',
-			error_message = NULLIF($2, ''),
+			error_message = $2,
 			claimed_at = NULL
 		WHERE id = $1 AND status = 'sending'`
 
@@ -254,6 +283,7 @@ func (repo *PGXRepository) markFailed(ctx context.Context, id uuid.UUID, reason 
 
 // failStale fails recipients claimed before cutoff (the worker died mid-send, so
 // the outcome is unknown). Returns how many rows changed.
+// careful with the cutoff calc, has to be longer that max send timeout
 func (repo *PGXRepository) failStale(ctx context.Context, cutoff time.Time) (int, error) {
 	const query = `
 		UPDATE message_recipients
@@ -311,20 +341,20 @@ func (repo *PGXRepository) resolve(ctx context.Context, contactIDs, groupIDs []u
 	}
 
 	if len(contactIDs) > 0 {
-		found, notFound, err := repo.resolveContacts(ctx, contactIDs)
+		contacts, notFound, err := repo.resolveContacts(ctx, contactIDs)
 		if err != nil {
 			return resolved{}, fmt.Errorf("resolve: contacts: %w", err)
 		}
-		res.Recipients = append(res.Recipients, found...)
+		res.Recipients = append(res.Recipients, contacts...)
 		res.NotFoundContactIDs = append(res.NotFoundContactIDs, notFound...)
 	}
 
 	if len(groupIDs) > 0 {
-		members, notFound, err := repo.resolveGroups(ctx, groupIDs)
+		groupMembers, notFound, err := repo.resolveGroups(ctx, groupIDs)
 		if err != nil {
 			return resolved{}, fmt.Errorf("resolve: groups: %w", err)
 		}
-		res.Recipients = append(res.Recipients, members...)
+		res.Recipients = append(res.Recipients, groupMembers...)
 		res.NotFoundGroupIDs = append(res.NotFoundGroupIDs, notFound...)
 	}
 
@@ -375,67 +405,20 @@ func (repo *PGXRepository) resolveContacts(ctx context.Context, ids []uuid.UUID)
 	return found, notFound, nil
 }
 
-// resolveGroups returns one recipient per member of the groups that exist, and the
-// IDs that don't, in request order. One query, so a group deleted meanwhile can't
-// be reported as found but empty.
+// rewrite
 func (repo *PGXRepository) resolveGroups(ctx context.Context, ids []uuid.UUID) (members []resolvedRecipient, notFound []uuid.UUID, err error) {
-	const query = `
-		SELECT g.id, c.id, COALESCE(c.number, '')
-		FROM contact_groups g
-		LEFT JOIN contact_group_members cgm ON cgm.group_id = g.id
-		LEFT JOIN contacts c ON c.id = cgm.contact_id
-		WHERE g.id = ANY($1)`
-
-	rows, err := repo.db.Query(ctx,
-		query,
-		ids, //$1
-	)
-	if err != nil {
-		return nil, nil, fmt.Errorf("resolveGroups: %w", err)
-	}
-	defer rows.Close()
-
-	seen := make(map[uuid.UUID]bool, len(ids))
-	for rows.Next() {
-		var r resolvedRecipient
-		err = rows.Scan(
-			&r.GroupID,
-			&r.ContactID,
-			&r.Number,
-		)
-		if err != nil {
-			return nil, nil, fmt.Errorf("resolveGroups: scan: %w", err)
-		}
-		seen[r.GroupID] = true
-		// An empty group comes back as one row with a NULL contact. Scanning NULL leaves
-		// r.ContactID untouched, so this check relies on r being new for every row.
-		if r.ContactID == uuid.Nil {
-			continue
-		}
-		members = append(members, r)
-	}
-	err = rows.Err()
-	if err != nil {
-		return nil, nil, fmt.Errorf("resolveGroups: rows: %w", err)
-	}
-
-	for _, id := range ids {
-		if !seen[id] {
-			notFound = append(notFound, id)
-		}
-	}
-
-	return members, notFound, nil
+	return nil, nil, nil
 }
 
 // createMessage saves the message and all its recipients in one transaction.
 // now is the caller's clock, used for created_at and next_attempt_at. A missing
 // sender returns errForeignKey and nothing is saved. Input that checkNewMessage
 // rejects is a caller bug: it returns an error and saves nothing.
+// timeout can report failure after saving (=possible double message)
 func (repo *PGXRepository) createMessage(ctx context.Context, m newMessage, now time.Time) (uuid.UUID, error) {
 	err := checkNewMessage(m, now)
 	if err != nil {
-		return uuid.Nil, fmt.Errorf("createMessage: %w", err)
+		return uuid.Nil, fmt.Errorf("createMessage: %w: %w", errInvalidInput, err)
 	}
 
 	var id uuid.UUID

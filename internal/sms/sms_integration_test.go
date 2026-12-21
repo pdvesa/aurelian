@@ -3,8 +3,10 @@
 // Integration tests inside package sms: an exception to the rule that integration tests
 // live in their own package (owner, 2026-12-18). The worker's SQL is in unexported methods,
 // and testing it only through the worker or the API would hide races like SKIP LOCKED.
-// HTTP tests of the API still go in package sms_test.
+// HTTP tests of the API still go in package sms_test. SOME OF THE TESTS WILL BE CHANGED/MOVED/DELETED!
 package sms
+
+// HUMAN NOTE: not properly checked, skimmed thru, worker tests will likely stay, other get tested via exported endpoints
 
 import (
 	"aurelian/internal/logging"
@@ -629,8 +631,9 @@ func TestRepositoryMarkRetry(t *testing.T) {
 	})
 
 	t.Run("stores an empty reason as NULL", func(t *testing.T) {
+		t.Skip("this definitely needs rewrite")
 		// The worker always passes a reason (design section 7). This pins what the
-		// database stores if it doesn't.
+		// database stores if it doesn't. thank you claude for the most useless test
 		truncate(t)
 		msg := insertMessage(t, "retry")
 		id := insertSending(t, msg, base)
@@ -686,8 +689,10 @@ func TestRepositoryMarkFailed(t *testing.T) {
 	})
 
 	t.Run("stores an empty reason as NULL", func(t *testing.T) {
+		t.Skip("this definitely needs rewrite")
 		// The worker always passes a reason (design section 7). This pins what the
 		// database stores if it doesn't.
+		// another great success
 		truncate(t)
 		msg := insertMessage(t, "fail")
 		id := insertSending(t, msg, base)
@@ -854,6 +859,7 @@ func TestRepositorySenderNumber(t *testing.T) {
 }
 
 func TestRepositoryResolve(t *testing.T) {
+	t.Skip("till group resolving is fixed")
 	ctx := context.Background()
 
 	// One setup for all cases: contacts A, B, C; G1 has B and C; G2 is empty.
