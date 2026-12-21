@@ -52,6 +52,10 @@ Numbers are stable. A replaced decision stays in the file marked "superseded by 
   - `errNotFound`: `pgx.ErrNoRows`, or 0 rows affected on UPDATE/DELETE by ID
   - `errForeignKey`: pg error code `23503`
   - `errUnique`: pg error code `23505` (only once a UNIQUE constraint exists)
+  - sms only: `errInvalidInput`, input the repository refuses before touching the database (a
+    caller bug, so the service lets it become **500**, never 400; owner 2026-12-22), and
+    `errTooMany`, more contacts than `resolve`'s `limit` (the service maps it to
+    `ErrTooManyRecipients`, D06)
 - The repository wraps as `fmt.Errorf("<funcName>: %w", errNotFound)`. Context errors
   (`context.DeadlineExceeded`, `context.Canceled`) pass through unchanged.
 - The service maps `errNotFound` to `Err<Entity>NotFound`, and `errForeignKey` to
@@ -170,9 +174,10 @@ it first. Trimming and checking in one place keeps them in the right order for e
   **413** `request body too large`; each `handleError` gets an `ErrBodyTooLarge` case before
   `ErrInvalidJSON`. Not done yet: `feat/body-limit`. nginx may set the same limit, but the Go one
   stays, so the API protects itself without nginx.
-- `POST /send_message`: at most **100** IDs in the request and **1000** unique recipients after
-  expanding groups. Over either: 400 `ErrTooManyRecipients` (`too many recipients`), nothing is
-  stored.
+- `POST /send_message`: at most **100** IDs in the request and **1000** unique contacts after
+  expanding groups, counted by `resolve` before any number is validated (owner, 2026-12-22; it
+  used to count unique valid numbers). Over either: 400 `ErrTooManyRecipients`
+  (`too many recipients`), nothing is stored.
 - `SMS_ALLOWED_PREFIXES` (comma-separated, e.g. `+358`) limits where SMS can go, checked before
   anything is stored. Unset: everything is allowed, with a warning at startup.
 
@@ -383,9 +388,19 @@ Decided by the owner. Ships with D07, together with the UI console change.
   gateway and an injected clock, never the network.
 - **Unit tests inside the package, integration tests in their own package** (`<pkg>_test`, owner,
   2026-12-18): integration tests check the code from outside. Exceptions, each with a comment at the
-  top of the file: the SMS SQL (`internal/sms/repository_integration_test.go`, unexported
+  top of the file: the SMS SQL (`internal/sms/sms_integration_test.go` for now, unexported
   methods, and races like SKIP LOCKED need a direct test), and `cmd/` (`package main` can't be
   imported).
+- **Test each behavior once, at the highest level that can see it** (owner, 2026-12-22), for sms:
+  - public API (`sms_test`, from slice 5): everything the request side does (`resolve`, the sender
+    lookup, the stored recipients, `GET /messages/{id}`, the derived status);
+  - direct SQL (`sms`): only what the API can't reach: the worker SQL, and `createMessage`'s
+    rollback and foreign-key race;
+  - unit tests without a database: pure logic and the guards that refuse input before the database.
+
+  Until slice 5's HTTP tests exist, the request-side SQL keeps direct tests, each marked
+  temporary with a comment. Slice 5 covers their list (`notes.md`) over HTTP and deletes them in
+  the same PR. File names for the split are still open (owner).
 - **One `TestMain` per directory** (owner, 2026-12-21): `<pkg>` and `<pkg>_test` build into one
   test binary, and Go rejects a second `TestMain`. Where both have integration tests (sms from
   slice 5), the `TestMain` stays in `<pkg>` and an `export_test.go` (integration tag) hands the

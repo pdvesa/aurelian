@@ -37,21 +37,28 @@ Request:
      `len(contact_ids) + len(group_ids)` ≤ 100, else `ErrTooManyRecipients` (400). The limit
      counts the IDs as sent; duplicates are removed after it (D16).
 2. `resolver.senderNumber(ctx, senderID)`: not found → `ErrSenderNotFound` (400, D21).
-3. `resolver.resolve(ctx, contactIDs, groupIDs)` → recipients `[{contact_id, group_id, number}]`
-   plus `notFound{contact_ids, group_ids}`. A group that exists but has no members is
-   *not* "not found"; it just contributes nothing.
+3. `resolver.resolve(ctx, contactIDs, groupIDs, maxRecipients)` → recipients
+   `[{contact_id, number}]`, **each contact once** whether named directly or through any number
+   of groups, plus `notFound{contact_ids, group_ids}` in request order, each ID once. A group
+   that exists but has no members is *not* "not found"; it just contributes nothing. More than
+   1000 contacts → `errTooMany` → `ErrTooManyRecipients` (400), nothing stored (D06, owner
+   2026-12-22). How `resolve` works: §2.1.
 4. Per recipient, before anything is stored:
    - the stored number goes through `validate.PhoneNumber` (D05); not E.164 → recipient is
      stored as `failed`, `error_message = "invalid number"`, never sent;
    - if `SMS_ALLOWED_PREFIXES` is set and the number matches none → stored as `failed`,
      `"destination not allowed"`, never sent; the rest of the message goes out (D06; §14.1).
-5. `deduplicateByPhone` on the sendable recipients (kept from today's code).
-6. Sendable recipients > 1000 → `ErrTooManyRecipients` (400), nothing stored. Zero
-   sendable recipients → `ErrNoValidRecipients` (400, "no valid recipients"), nothing stored.
-7. `outbox.createMessage(ctx, newMessage)`: **one transaction** inserts the `messages` row
+5. `deduplicateByPhone` on the sendable recipients, by the **normalized** number from step 4,
+   and that same normalized text is stored: `checkNewMessage` compares pending numbers as exact
+   text (two contacts can share one phone).
+6. Zero sendable recipients → `ErrNoValidRecipients` (400, "no valid recipients"), nothing
+   stored. (No second cap here: `resolve` already allows at most 1000 contacts.)
+7. `outbox.createMessage(ctx, newMessage, now)`: **one transaction** inserts the `messages` row
    and all recipient rows (sendable ones `pending`, the rest `failed` as above)
-   with a pgx batch inside the transaction. `group_id` is NULL for direct contacts (today
-   the zero UUID is written; Known Bug).
+   with a pgx batch inside the transaction. `group_id` is no longer recorded, always NULL: a
+   contact can come through several groups (owner, 2026-12-22; the column goes in the migration
+   fix pass). The request timeout must not turn a saved message into an error reply (owner,
+   2026-12-22; how is open, see `notes.md`).
 8. Response **202**, `Content-Type: application/json` (D07a, D21):
    ```json
    {"message_id": "uuid", "status": "pending", "status_url": "/messages/uuid",
@@ -64,6 +71,39 @@ Request:
    obsoleted by RFC 9111), so the count lives in the body.
 
 No goroutine is started; nothing is sent on the request path. `/send_sms` is removed (D16).
+
+### 2.1 `resolve` (owner, 2026-12-22)
+
+Three small queries in **one read-only REPEATABLE READ transaction**, so they share one
+snapshot: a group deleted between the queries can't be reported as found but empty. Read-only,
+so it takes no locks and can't fail on conflicts. An empty ID list skips its query.
+
+```sql
+-- 1. groups that exist (an empty group is simply found)
+SELECT id FROM contact_groups WHERE id = ANY($1)
+
+-- 2. direct contacts that exist
+SELECT id FROM contacts WHERE id = ANY($1)
+
+-- 3. every contact once, named directly or through any group
+SELECT id, number FROM contacts WHERE id = ANY($1)
+UNION
+SELECT c.id, c.number
+FROM contact_group_members m
+JOIN contacts c ON c.id = m.contact_id
+WHERE m.group_id = ANY($2)
+LIMIT $3          -- limit + 1, so "more than limit" is visible
+```
+
+- More than `limit` rows → `errTooMany`. The `+ 1` stays inside the repository; the service passes
+  `maxRecipients` (1000, D06) and only sees the sentinel.
+- The not-found lists come from queries 1 and 2 in Go (`missing`): request order, each ID once.
+- Numbers come back as stored; the service validates them (step 4).
+- Only what comes back is bounded: the database still reads every member row of the requested
+  groups (`UNION` needs them all). Fine at this scale; a hard bound on database work would need
+  a group size cap.
+- With D08, `resolve` takes the sender ID, and queries 1 and 3 filter on
+  `contact_groups.sender_id`.
 
 ## 3. `GET /messages/{id}` (D07a)
 
@@ -108,8 +148,8 @@ Not in the schema yet: webhook fields (`delivery_status`, `delivery_updated_at`,
 
 | File | Contents |
 |---|---|
-| `error.go` | repo sentinels `errNotFound`, `errForeignKey`; `errUnavailable` comes in slice 5 with the 503 mapping (D01, D21, owner 2026-12-21); API sentinels below |
-| `service.go` | `smsGateway` interface (implemented in another package, D03); `sendMessage`, `getMessage`; request types and `validate()`; `NewService` returns the concrete type (D03) |
+| `error.go` | repo sentinels `errNotFound`, `errForeignKey`, `errInvalidInput` (refused before the database, 500) and `errTooMany` (`resolve` over `limit`); `errUnavailable` comes in slice 5 with the 503 mapping (D01, D21, owner 2026-12-21); API sentinels below |
+| `service.go` | `smsGateway` interface (implemented in another package, D03); `sendMessage`, `getMessage`, `deriveStatus` (back with the slice 5 service, owner 2026-12-22); request types and `validate()`; `NewService` returns the concrete type (D03) |
 | `worker.go` | `worker`, `NewWorker`, `Run` (exported, `main` calls them), `processNext`, `recoverStale` |
 | `repository.go` | the three role interfaces `workerStore`, `recipientResolver`, `outboxStore` next to `PGXRepository`, which implements them (D03); all SQL |
 | `repository_legacy.go` | the old send path (`LegacyPGXRepository`, `Legacy*` types) until slice 5 deletes it |
@@ -127,7 +167,7 @@ read messages:
 ```go
 type recipientResolver interface {
     senderNumber(ctx context.Context, senderID uuid.UUID) (string, error)
-    resolve(ctx context.Context, contactIDs, groupIDs []uuid.UUID) (resolved, error)
+    resolve(ctx context.Context, contactIDs, groupIDs []uuid.UUID, limit int) (resolved, error) // §2.1; errTooMany over limit
 }
 
 type outboxStore interface {
@@ -312,7 +352,8 @@ copies × `SMS_WORKER_CONCURRENCY`, which matters if the provider limits it.
 | `ErrMessageNotFound` | 404 | `message not found` |
 | `ErrServiceUnavailable` | 503 | `service temporarily unavailable` (D21) |
 
-413 comes from `feat/body-limit` (D06).
+413 comes from `feat/body-limit` (D06). The repository's `errInvalidInput` has no case of its
+own: it's a caller bug and falls through to 500 (D01, owner 2026-12-22).
 
 ## 12. Testing
 

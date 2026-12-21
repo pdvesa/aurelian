@@ -104,35 +104,48 @@ struct, so check where it's used:
   failed recipient without an error message. The service validates first (design §2 steps 1–6).
   Tests that need a message with no pending recipient (the "none sent" status in §12) can't
   create it through `createMessage`: claim and `markFailed`, or insert with SQL.
-- [ ] Slice 5 brief: optionally cap pending recipients in `checkNewMessage` too, with one shared
-  constant for the 1000 sendable recipients (D06), so service and repository can't drift.
-- In flight (lead, 2026-12-21): `feat/sms-outbox-store` is done at `43aa0ed`, ready for the
-  owner's PR: code reviewed again and kept (owner); SQL and `resolveGroups` correct. A mutation
-  check found 9 rules no test noticed (attempts counter, empty → NULL, a guard check, repeated IDs,
-  body limits at the database); the test-only pass covers them, all 24 mutations now fail a test,
-  full suite green. `feat/log-status` is ready
-  for its PR. `refactor/return-structs` (contact, group) comes after the sms PR. Remove this line
-  when done.
+- [ ] Slice 5: one constant `maxRecipients` (1000, D06) in `service.go`, passed to `resolve` as
+  `limit`; `checkNewMessage` may use the same one.
+- In flight (lead, 2026-12-22): `feat/sms-outbox-store` is the owner's work in progress at
+  `4b408b0` (`resolveGroups` stubbed, guards refuse empty reasons and zero times, `deriveStatus`
+  moved to slice 5). Group resolution decided: Option 1, design §2.1. The lead's changes go on
+  `feat/sms-outbox-resolve` (based on `4b408b0`); the owner reviews its whole diff and merges it
+  into `feat/sms-outbox-store` himself, then the PR. `feat/log-status` is ready for its PR.
+  `refactor/return-structs` (contact, group) comes after the sms PR. Remove this line when done.
 - [ ] Slice 5 brief: normalize each number first, then dedup and store that same E.164 string.
   `checkNewMessage` compares pending numbers as exact text, so two spellings of one number
   (`+358 40 …` and `+35840…`) both pass it and are both sent.
-- `markRetry` and `markFailed` store an empty reason as NULL instead of refusing it (unlike
-  `createMessage` for a failed recipient). Kept as is and tested (lead, 2026-12-21); the worker
-  brief makes sure a reason is always passed.
+- `markRetry` and `markFailed` refuse an empty reason with `errInvalidInput` (owner, `4b408b0`;
+  corrects the lead's "kept as is" of 2026-12-21). Unit tests on `feat/sms-outbox-resolve`.
 - [ ] Write the shutdown tests again. The first ones were dropped on purpose (owner, 2026-12-15).
-- [ ] Before slice 5, bound the group fan-out: groups have no size cap, so `resolve` loads every
-  member of up to 100 groups before the service can apply the 1000-recipient cap (D06). Options: a
-  group size cap, or `resolve` stops after a raw bound and returns a sentinel that maps to
-  `ErrTooManyRecipients`. Not `DISTINCT` in SQL (dedup is the service's job). Review of
-  `feat/sms-outbox-store`.
-- [ ] Slice 5 service: dedup the requested IDs in `validate()` (an unknown ID listed twice is
-  reported twice). `resolve` has no `ORDER BY`, so when dedup collapses one number, which
-  `contact_id`/`group_id` is kept is arbitrary; order the queries if that ever matters.
-- [ ] Owner decides: `createMessage` commits with the request ctx. If the deadline fires during
-  COMMIT, the client gets 503 although the message may be saved and later sent, and a retry
-  sends it twice. Fix would be committing with `context.WithoutCancel` plus a short timeout,
-  which adds one more fixed timeout (see the timeout note above). Only an idempotency key (S32)
-  closes the gap fully.
+- [x] Bound the group fan-out: decided 2026-12-22 (owner), Option 1 in design §2.1: `resolve`
+  returns each contact once, at most `limit + 1` rows, then `errTooMany`. The database still reads
+  all member rows; a group size cap only if that ever matters.
+- [x] Not-found IDs listed twice, and which `group_id` survives dedup: gone with Option 1
+  (`missing` lists each ID once; `group_id` is no longer recorded).
+- [ ] Slice 5: the request timeout must not turn a saved message into an error reply (owner,
+  2026-12-22). Today `createMessage` commits with the request ctx: if the deadline fires during
+  COMMIT, the client gets an error although the message may be saved and later sent, and a retry
+  sends it twice. How is open: commit with `context.WithoutCancel` plus a short timeout (one
+  more fixed timeout, see the timeout note above), or an idempotency key (S32).
+- [ ] Slice 5: `deriveStatus` and its unit test come back with the service rewrite (owner removed
+  them from slice 3, 2026-12-22); design §5 and §8 unchanged.
+- [ ] Slice 5, carry-over from the temporary direct tests (D18, owner 2026-12-22). The HTTP tests
+  cover these, then the same PR deletes every test marked temporary in the sms integration file:
+  - `resolve`: each contact once (named directly, through one group, through two groups); empty
+    vs unknown group; not-found in request order, each ID once; 1000 contacts pass, 1001 give
+    400 `too many recipients`; a stored number that isn't E.164 is stored `failed`, "invalid
+    number"; unknown sender → 400.
+  - stored rows: `created_at` and `next_attempt_at` from the injected clock, `group_id` NULL,
+    pending rows without an error message, failed rows with one, attempts 0, no claim.
+  - `GET /messages/{id}`: fields, stable order, no number or body in the response, 404.
+  - body: 1028 multi-byte characters reach the fake gateway intact (the response never shows the
+    body); 1029 characters or a NUL byte → 400 before the database.
+- [ ] Migration fix pass (owner, 2026-12-22; number assigned when scheduled, owner's permission
+  per D18): more constraints, e.g. a `failed` row needs `error_message`, a `sent` row needs
+  `provider_name`; drop `message_recipients.group_id`. The owner decides the list.
+- [ ] Test split and file names for sms (owner, open): worker SQL stays in package `sms`, the rest
+  moves to the HTTP tests in `sms_test` (D18).
 
 ### `feat/log-status` (S17, approved 2026-12-10; details in D22)
 - [ ] Log the response status. Wrap the `ResponseWriter` in `middleware.Log`.
@@ -277,6 +290,6 @@ Open ones only. Closed and in the archive: S01, S02, S05, S06, S08, S11, S15, S1
 - [S38] Check that each rule has a test that fails without it (tests/agents; impact: high; effort: S)
   Why: `feat/sms-outbox-store` was green and reviewed several times, yet changing one rule at a time in `internal/sms/repository.go` went unnoticed by every test in 9 of 25 cases (lead, 2026-12-21): `attempts = 1` instead of `+ 1`, a retry resetting attempts, three `NULLIF`s, a `checkNewMessage` check, repeated IDs in `resolve`. The test-engineer's "see each test fail once" changes the test's expectation, which proves the assertion runs, not that a rule is covered. Table cases that break two rules at once hide a missing check.
   Proposal: the lead runs a short mutation pass (one literal change per SQL guard, counter, `NULLIF` and validation branch, script in the session scratchpad) before asking for a PR on risky branches, and lists surviving mutations as test gaps. Add to `test-engineer.md`: "Each rejected case breaks exactly one rule; the rest of the input stays valid." Owner-only change for the agent file.
-- [S39] `resolveGroups` scans a NULL contact ID into `uuid.UUID` (readability; impact: low; effort: S)
+- [S39] `resolveGroups` scans a NULL contact ID into `uuid.UUID` (readability; impact: low; effort: S) (closed 2026-12-22: `resolveGroups` is replaced by design §2.1)
   Why: `internal/sms/repository.go` › `resolveGroups` relies on `uuid.UUID.Scan(nil)` leaving the value untouched to spot an empty group; a comment explains the trap. It works and a test catches reuse of the variable.
   Proposal: scan into `uuid.NullUUID` (google/uuid v1.6.0) and skip when `!Valid`, then drop the trap comment. Only if the file is touched again (owner prefers not to rewrite working code).
