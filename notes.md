@@ -106,8 +106,8 @@ struct, so check where it's used:
   create it through `createMessage`: claim and `markFailed`, or insert with SQL.
 - [ ] Slice 5 brief: optionally cap pending recipients in `checkNewMessage` too, with one shared
   constant for the 1000 sendable recipients (D06), so service and repository can't drift.
-- In flight (lead, 2026-12-21): `feat/sms-outbox-store` gets the reviewer's fixes on
-  `checkNewMessage`, then tests; the owner reviews it and opens the PR. `feat/log-status` is ready for its PR.
+- In flight (lead, 2026-12-21): `feat/sms-outbox-store` is done at `53fb044` (checkNewMessage,
+  resolveGroups in one query, reviewer fixes, tests, full suite green); the owner opens the PR. `feat/log-status` is ready for its PR.
   `refactor/return-structs` (contact, group) comes after the sms PR. Remove this line when done.
 - [ ] Write the shutdown tests again. The first ones were dropped on purpose (owner, 2026-12-15).
 - [ ] Before slice 5, bound the group fan-out: groups have no size cap, so `resolve` loads every
