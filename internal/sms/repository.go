@@ -63,10 +63,10 @@ type claimedRecipient struct {
 	Attempts  int
 }
 
-// resolvedRecipient is one number to send to. GroupID is nil for a contact named directly.
+// resolvedRecipient is one number to send to. GroupID is uuid.Nil for a contact named directly.
 type resolvedRecipient struct {
 	ContactID uuid.UUID
-	GroupID   *uuid.UUID
+	GroupID   uuid.UUID
 	Number    string
 }
 
@@ -77,11 +77,11 @@ type resolved struct {
 	NotFoundGroupIDs   []uuid.UUID
 }
 
-// newRecipient is a recipient to save. Status is 'pending' or 'failed';
-// ErrorMessage is only set for 'failed'.
+// newRecipient is a recipient to save. GroupID is uuid.Nil for a contact named
+// directly. Status is 'pending' or 'failed'; ErrorMessage is only set for 'failed'.
 type newRecipient struct {
 	ContactID    uuid.UUID
-	GroupID      *uuid.UUID
+	GroupID      uuid.UUID
 	Number       string
 	Status       string
 	ErrorMessage string
@@ -95,31 +95,24 @@ type newMessage struct {
 }
 
 // recipientView has no number and no body: personal data stays out of status polling.
+// A NULL contact_id reads as uuid.Nil and a NULL error_message as "". SentAt is the
+// only pointer because a NULL timestamp has no clean zero value (nil = not sent yet).
 type recipientView struct {
-	ContactID    *uuid.UUID
+	ContactID    uuid.UUID
 	Status       string
 	Attempts     int
 	SentAt       *time.Time
-	ErrorMessage *string
+	ErrorMessage string
 }
 
-// messageView is a message with its derived status (design §8) and recipients.
+// messageView is a message with its recipients. The repository returns what it
+// read; the service derives the status from these rows (design §8).
 type messageView struct {
 	ID         uuid.UUID
 	SenderID   uuid.UUID
-	Status     string
 	CreatedAt  time.Time
 	Recipients []recipientView
 }
-
-// Recipient and message statuses; the SQL keeps literals so the partial indexes match.
-const (
-	statusPending = "pending"
-	statusSending = "sending"
-	statusSent    = "sent"
-	statusFailed  = "failed"
-	statusPartial = "partial"
-)
 
 // staleReason is what failStale writes; markSent may still record a success on such a row (design §8).
 // markSent matches the exact text: changing it strands rows already failed with the old one.
@@ -291,7 +284,9 @@ func (repo *PGXRepository) senderNumber(ctx context.Context, senderID uuid.UUID)
 	err := repo.db.QueryRow(ctx,
 		query,
 		senderID, //$1
-	).Scan(&number)
+	).Scan(
+		&number,
+	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return "", fmt.Errorf("senderNumber: %w", errNotFound)
@@ -354,7 +349,11 @@ func (repo *PGXRepository) resolveContacts(ctx context.Context, ids []uuid.UUID)
 	seen := make(map[uuid.UUID]bool, len(ids))
 	for rows.Next() {
 		var r resolvedRecipient
-		if err := rows.Scan(&r.ContactID, &r.Number); err != nil {
+		err := rows.Scan(
+			&r.ContactID,
+			&r.Number,
+		)
+		if err != nil {
 			return nil, nil, fmt.Errorf("resolveContacts: scan: %w", err)
 		}
 		seen[r.ContactID] = true
@@ -389,7 +388,10 @@ func (repo *PGXRepository) resolveGroups(ctx context.Context, ids []uuid.UUID) (
 	seen := make(map[uuid.UUID]bool, len(ids))
 	for rows.Next() {
 		var id uuid.UUID
-		if err := rows.Scan(&id); err != nil {
+		err := rows.Scan(
+			&id,
+		)
+		if err != nil {
 			return nil, fmt.Errorf("resolveGroups: scan: %w", err)
 		}
 		seen[id] = true
@@ -428,10 +430,15 @@ func (repo *PGXRepository) resolveGroupMembers(ctx context.Context, groupIDs []u
 	for rows.Next() {
 		var r resolvedRecipient
 		var groupID uuid.UUID
-		if err := rows.Scan(&groupID, &r.ContactID, &r.Number); err != nil {
+		err := rows.Scan(
+			&groupID,
+			&r.ContactID,
+			&r.Number,
+		)
+		if err != nil {
 			return nil, fmt.Errorf("resolveGroupMembers: scan: %w", err)
 		}
-		r.GroupID = &groupID
+		r.GroupID = groupID
 		members = append(members, r)
 	}
 	if err := rows.Err(); err != nil {
@@ -458,7 +465,9 @@ func (repo *PGXRepository) createMessage(ctx context.Context, m newMessage, now 
 			m.SenderID, //$1
 			m.Body,     //$2
 			now,        //$3
-		).Scan(&id)
+		).Scan(
+			&id,
+		)
 		if err != nil {
 			if isForeignKeyViolation(err) {
 				return fmt.Errorf("insert message: %w", errForeignKey)
@@ -470,16 +479,17 @@ func (repo *PGXRepository) createMessage(ctx context.Context, m newMessage, now 
 			return nil
 		}
 
+		// uuid.Nil must be stored as NULL, not the zero UUID (the legacy path got this wrong).
 		const recipientQuery = `
 			INSERT INTO message_recipients
 				(message_id, group_id, contact_id, phone_number, status, error_message, next_attempt_at, created_at)
-			VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), $7, $8)`
+			VALUES ($1, NULLIF($2, '00000000-0000-0000-0000-000000000000'::uuid), $3, $4, $5, NULLIF($6, ''), $7, $8)`
 
 		batch := &pgx.Batch{}
 		for _, r := range m.Recipients {
 			batch.Queue(recipientQuery,
 				id,             //$1
-				r.GroupID,      //$2 nil becomes NULL
+				r.GroupID,      //$2 uuid.Nil becomes NULL
 				r.ContactID,    //$3
 				r.Number,       //$4
 				r.Status,       //$5
@@ -503,7 +513,7 @@ func (repo *PGXRepository) createMessage(ctx context.Context, m newMessage, now 
 	return id, nil
 }
 
-// getMessage reads a message with its recipients and derived status (design §8).
+// getMessage reads a message with its recipients.
 // Returns errNotFound for an unknown message. Recipient order is stable between
 // polls but not insertion order: createMessage gives every recipient the same
 // created_at, so the id decides.
@@ -514,7 +524,11 @@ func (repo *PGXRepository) getMessage(ctx context.Context, id uuid.UUID) (messag
 	err := repo.db.QueryRow(ctx,
 		messageQuery,
 		id, //$1
-	).Scan(&v.ID, &v.SenderID, &v.CreatedAt)
+	).Scan(
+		&v.ID,
+		&v.SenderID,
+		&v.CreatedAt,
+	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return messageView{}, fmt.Errorf("getMessage: %w", errNotFound)
@@ -523,7 +537,7 @@ func (repo *PGXRepository) getMessage(ctx context.Context, id uuid.UUID) (messag
 	}
 
 	const recipientsQuery = `
-		SELECT contact_id, status, attempts, sent_at, error_message
+		SELECT contact_id, status, attempts, sent_at, COALESCE(error_message, '')
 		FROM message_recipients
 		WHERE message_id = $1
 		ORDER BY created_at, id`
@@ -540,7 +554,14 @@ func (repo *PGXRepository) getMessage(ctx context.Context, id uuid.UUID) (messag
 	v.Recipients = []recipientView{}
 	for rows.Next() {
 		var r recipientView
-		if err := rows.Scan(&r.ContactID, &r.Status, &r.Attempts, &r.SentAt, &r.ErrorMessage); err != nil {
+		err := rows.Scan(
+			&r.ContactID,
+			&r.Status,
+			&r.Attempts,
+			&r.SentAt,
+			&r.ErrorMessage,
+		)
+		if err != nil {
 			return messageView{}, fmt.Errorf("getMessage: scan recipient: %w", err)
 		}
 		v.Recipients = append(v.Recipients, r)
@@ -549,38 +570,5 @@ func (repo *PGXRepository) getMessage(ctx context.Context, id uuid.UUID) (messag
 		return messageView{}, fmt.Errorf("getMessage: recipients rows: %w", err)
 	}
 
-	statuses := make([]string, len(v.Recipients))
-	for i, r := range v.Recipients {
-		statuses[i] = r.Status
-	}
-	v.Status = deriveStatus(statuses)
-
 	return v, nil
-}
-
-// deriveStatus is the message status from its recipients' statuses (design §8).
-func deriveStatus(statuses []string) string {
-	if len(statuses) == 0 {
-		return statusFailed
-	}
-	sent := 0
-	for _, st := range statuses {
-		switch st {
-		case statusPending, statusSending:
-			return statusPending
-		case statusSent:
-			sent++
-		case statusFailed:
-			// Not sent. Any other value counts the same: D10 webhook statuses
-			// (delivered/undelivered) must be added here.
-		}
-	}
-	switch sent {
-	case len(statuses):
-		return statusSent
-	case 0:
-		return statusFailed
-	default:
-		return statusPartial
-	}
 }

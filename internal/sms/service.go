@@ -259,3 +259,39 @@ func (s *svc) sendSMS(ctx context.Context, req SendSMSRequest) error {
 
 	return nil
 }
+
+// Recipient and message statuses; the SQL keeps literals so the partial indexes match.
+const (
+	statusPending = "pending"
+	statusSending = "sending"
+	statusSent    = "sent"
+	statusFailed  = "failed"
+	statusPartial = "partial"
+)
+
+// deriveStatus is the message status from its recipients' statuses (design §8).
+func deriveStatus(statuses []string) string {
+	if len(statuses) == 0 {
+		return statusFailed
+	}
+	sent := 0
+	for _, st := range statuses {
+		switch st {
+		case statusPending, statusSending:
+			return statusPending
+		case statusSent:
+			sent++
+		case statusFailed:
+			// Not sent. Any other value counts the same: D10 webhook statuses
+			// (delivered/undelivered) must be added here.
+		}
+	}
+	switch sent {
+	case len(statuses):
+		return statusSent
+	case 0:
+		return statusFailed
+	default:
+		return statusPartial
+	}
+}

@@ -109,7 +109,7 @@ func setRecipientCreatedAt(t *testing.T, id uuid.UUID, at time.Time) {
 // recipientKey identifies a resolved recipient for order-independent comparison.
 func recipientKey(r resolvedRecipient) string {
 	group := "direct"
-	if r.GroupID != nil {
+	if r.GroupID != uuid.Nil {
 		group = r.GroupID.String()
 	}
 	return r.ContactID.String() + "|" + group + "|" + r.Number
@@ -732,8 +732,8 @@ func TestRepositoryResolve(t *testing.T) {
 
 		requireSameRecipients(t, res.Recipients,
 			resolvedRecipient{ContactID: a, Number: "+358400000001"},
-			resolvedRecipient{ContactID: b, GroupID: &g1, Number: "+358400000002"},
-			resolvedRecipient{ContactID: c, GroupID: &g1, Number: "+358400000003"},
+			resolvedRecipient{ContactID: b, GroupID: g1, Number: "+358400000002"},
+			resolvedRecipient{ContactID: c, GroupID: g1, Number: "+358400000003"},
 		)
 		requireIDs(t, "NotFoundContactIDs", res.NotFoundContactIDs)
 		requireIDs(t, "NotFoundGroupIDs", res.NotFoundGroupIDs)
@@ -748,8 +748,8 @@ func TestRepositoryResolve(t *testing.T) {
 
 		requireSameRecipients(t, res.Recipients,
 			resolvedRecipient{ContactID: b, Number: "+358400000002"},
-			resolvedRecipient{ContactID: b, GroupID: &g1, Number: "+358400000002"},
-			resolvedRecipient{ContactID: c, GroupID: &g1, Number: "+358400000003"},
+			resolvedRecipient{ContactID: b, GroupID: g1, Number: "+358400000002"},
+			resolvedRecipient{ContactID: c, GroupID: g1, Number: "+358400000003"},
 		)
 	})
 
@@ -818,7 +818,7 @@ func TestRepositoryCreateMessage(t *testing.T) {
 			Body:     "hello",
 			Recipients: []newRecipient{
 				{ContactID: direct, Number: "+358400000001", Status: "pending"},
-				{ContactID: grouped, GroupID: &group, Number: "+358400000002", Status: "pending"},
+				{ContactID: grouped, GroupID: group, Number: "+358400000002", Status: "pending"},
 				{ContactID: noNumber, Number: "", Status: "failed", ErrorMessage: "no number"},
 			},
 		}
@@ -872,19 +872,20 @@ func TestRepositoryCreateMessage(t *testing.T) {
 		wants := []struct {
 			name         string
 			contact      uuid.UUID
-			group        *uuid.UUID
+			group        uuid.UUID
 			phone        string
 			status       string
 			errorMessage string // "" means NULL
 		}{
-			{name: "direct pending", contact: direct, group: nil, phone: "+358400000001", status: "pending", errorMessage: ""},
-			{name: "group pending", contact: grouped, group: &group, phone: "+358400000002", status: "pending", errorMessage: ""},
-			{name: "failed without number", contact: noNumber, group: nil, phone: "", status: "failed", errorMessage: "no number"},
+			{name: "direct pending", contact: direct, group: uuid.Nil, phone: "+358400000001", status: "pending", errorMessage: ""},
+			{name: "group pending", contact: grouped, group: group, phone: "+358400000002", status: "pending", errorMessage: ""},
+			{name: "failed without number", contact: noNumber, group: uuid.Nil, phone: "", status: "failed", errorMessage: "no number"},
 		}
 		for _, w := range wants {
 			r := rows[w.contact]
-			if (r.GroupID == nil) != (w.group == nil) || (w.group != nil && *r.GroupID != *w.group) {
-				t.Errorf("%s: group_id = %v, want %v", w.name, r.GroupID, w.group)
+			wantNull := w.group == uuid.Nil
+			if (r.GroupID == nil) != wantNull || (!wantNull && *r.GroupID != w.group) {
+				t.Errorf("%s: group_id = %v, want %v (uuid.Nil means NULL)", w.name, r.GroupID, w.group)
 			}
 			if r.Phone != w.phone || r.Status != w.status {
 				t.Errorf("%s: phone %q status %q, want %q %q", w.name, r.Phone, r.Status, w.phone, w.status)
@@ -960,38 +961,6 @@ func TestRepositoryGetMessage(t *testing.T) {
 		}
 	})
 
-	t.Run("derives the message status from its stored recipients", func(t *testing.T) {
-		cases := []struct {
-			name     string
-			statuses []string
-			want     string
-		}{
-			{name: "no recipients", statuses: nil, want: "failed"},
-			{name: "one sent and one failed", statuses: []string{"sent", "failed"}, want: "partial"},
-		}
-		for _, tc := range cases {
-			t.Run(tc.name, func(t *testing.T) {
-				truncate(t)
-				msg := insertMessage(t, "status")
-				for i, status := range tc.statuses {
-					insertRecipient(t, msg, fmt.Sprintf("+35840000000%d", i), status, base, nil)
-				}
-
-				got, err := testRepo.getMessage(ctx, msg)
-				if err != nil {
-					t.Fatalf("getMessage: %v", err)
-				}
-
-				if got.Status != tc.want {
-					t.Errorf("status = %q, want %q", got.Status, tc.want)
-				}
-				if len(got.Recipients) != len(tc.statuses) {
-					t.Errorf("got %d recipients, want %d", len(got.Recipients), len(tc.statuses))
-				}
-			})
-		}
-	})
-
 	t.Run("returns recipients ordered by created_at with their fields", func(t *testing.T) {
 		truncate(t)
 		msg := insertMessage(t, "order")
@@ -1025,19 +994,23 @@ func TestRepositoryGetMessage(t *testing.T) {
 		if first.Status != "sent" || first.Attempts != 2 {
 			t.Errorf("first = status %q attempts %d, want sent 2", first.Status, first.Attempts)
 		}
-		if first.ContactID == nil || *first.ContactID != contact {
-			t.Errorf("first ContactID = %v, want %s", first.ContactID, contact)
+		if first.ContactID != contact {
+			t.Errorf("first ContactID = %s, want %s", first.ContactID, contact)
 		}
 		requireTimeEqual(t, "first SentAt", first.SentAt, sentAt)
-		requireNull(t, "first ErrorMessage", first.ErrorMessage)
+		if first.ErrorMessage != "" {
+			t.Errorf("first ErrorMessage = %q, want empty for a NULL error_message", first.ErrorMessage)
+		}
 		if second.Status != "failed" || second.Attempts != 0 {
 			t.Errorf("second = status %q attempts %d, want failed 0", second.Status, second.Attempts)
 		}
-		if second.ContactID != nil {
-			t.Errorf("second ContactID = %v, want nil for a NULL contact_id", second.ContactID)
+		if second.ContactID != uuid.Nil {
+			t.Errorf("second ContactID = %s, want uuid.Nil for a NULL contact_id", second.ContactID)
 		}
 		requireNull(t, "second SentAt", second.SentAt)
-		requireText(t, "second ErrorMessage", second.ErrorMessage, "boom")
+		if second.ErrorMessage != "boom" {
+			t.Errorf("second ErrorMessage = %q, want %q", second.ErrorMessage, "boom")
+		}
 	})
 
 	t.Run("orders recipients by created_at, whatever their ids are", func(t *testing.T) {
