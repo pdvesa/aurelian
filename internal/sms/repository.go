@@ -349,7 +349,7 @@ func (repo *PGXRepository) resolveContacts(ctx context.Context, ids []uuid.UUID)
 	seen := make(map[uuid.UUID]bool, len(ids))
 	for rows.Next() {
 		var r resolvedRecipient
-		err := rows.Scan(
+		err = rows.Scan(
 			&r.ContactID,
 			&r.Number,
 		)
@@ -388,7 +388,7 @@ func (repo *PGXRepository) resolveGroups(ctx context.Context, ids []uuid.UUID) (
 	seen := make(map[uuid.UUID]bool, len(ids))
 	for rows.Next() {
 		var id uuid.UUID
-		err := rows.Scan(
+		err = rows.Scan(
 			&id,
 		)
 		if err != nil {
@@ -430,7 +430,7 @@ func (repo *PGXRepository) resolveGroupMembers(ctx context.Context, groupIDs []u
 	for rows.Next() {
 		var r resolvedRecipient
 		var groupID uuid.UUID
-		err := rows.Scan(
+		err = rows.Scan(
 			&groupID,
 			&r.ContactID,
 			&r.Number,
@@ -554,7 +554,7 @@ func (repo *PGXRepository) getMessage(ctx context.Context, id uuid.UUID) (messag
 	v.Recipients = []recipientView{}
 	for rows.Next() {
 		var r recipientView
-		err := rows.Scan(
+		err = rows.Scan(
 			&r.ContactID,
 			&r.Status,
 			&r.Attempts,
