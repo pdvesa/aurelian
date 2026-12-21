@@ -981,7 +981,7 @@ func TestRepositoryCreateMessage(t *testing.T) {
 	})
 
 	t.Run("rejects a recipient status other than pending or failed and saves nothing", func(t *testing.T) {
-		// "sent" and "sending" pass the DB CHECK, so only the guard stops them.
+		// Only the guard stops "sent"; "sending" also fails chk_message_recipients_claim (no claimed_at).
 		rejected := []struct {
 			name       string
 			recipients []newRecipient
