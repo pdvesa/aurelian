@@ -97,10 +97,17 @@ struct, so check where it's used:
   in-flight send, so a worker test must pin it. The worker always passes `gateway.Name()` to
   `markSent` (an empty provider name is stored as NULL without an error). The worker never passes
   `staleReason` to `markFailed`.
-- [ ] Slice 5 brief: `createMessage` now rejects an empty recipient list and statuses other than
-  `pending`/`failed` with a plain error (a bug, so 500). The service validates first (design §2).
-- In flight (lead, 2026-12-21): `feat/sms-outbox-store` is done at `c90c3cf` (guards, tests, full
-  suite green); the owner reviews it and opens the PR. `feat/log-status` is ready for its PR.
+- [ ] Slice 5 brief: `createMessage` runs `checkNewMessage` first and returns a plain error (a bug,
+  so 500) for input the database would store silently: zero time, empty body, no recipient, no
+  pending recipient, a recipient without a contact, a status other than `pending`/`failed`, a
+  pending recipient without a number, with an error message or with a number already pending, a
+  failed recipient without an error message. The service validates first (design §2 steps 1–6).
+  Tests that need a message with no pending recipient (the "none sent" status in §12) can't
+  create it through `createMessage`: claim and `markFailed`, or insert with SQL.
+- [ ] Slice 5 brief: optionally cap pending recipients in `checkNewMessage` too, with one shared
+  constant for the 1000 sendable recipients (D06), so service and repository can't drift.
+- In flight (lead, 2026-12-21): `feat/sms-outbox-store` gets the reviewer's fixes on
+  `checkNewMessage`, then tests; the owner reviews it and opens the PR. `feat/log-status` is ready for its PR.
   `refactor/return-structs` (contact, group) comes after the sms PR. Remove this line when done.
 - [ ] Write the shutdown tests again. The first ones were dropped on purpose (owner, 2026-12-15).
 - [ ] Before slice 5, bound the group fan-out: groups have no size cap, so `resolve` loads every
