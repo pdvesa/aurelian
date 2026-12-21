@@ -450,8 +450,20 @@ func (repo *PGXRepository) resolveGroupMembers(ctx context.Context, groupIDs []u
 
 // createMessage saves the message and all its recipients in one transaction.
 // now is the caller's clock, used for created_at and next_attempt_at. A missing
-// sender returns errForeignKey and nothing is saved.
+// sender returns errForeignKey and nothing is saved. It rejects an empty
+// recipient list and any status other than pending or failed.
 func (repo *PGXRepository) createMessage(ctx context.Context, m newMessage, now time.Time) (uuid.UUID, error) {
+	// A message nothing will send must not be saved silently. The service
+	// guarantees both checks, so a violation is a bug.
+	if len(m.Recipients) == 0 {
+		return uuid.Nil, errors.New("createMessage: no recipients")
+	}
+	for _, r := range m.Recipients {
+		if r.Status != statusPending && r.Status != statusFailed {
+			return uuid.Nil, fmt.Errorf("createMessage: recipient status %q, want pending or failed", r.Status)
+		}
+	}
+
 	var id uuid.UUID
 	err := pgx.BeginFunc(ctx, repo.db, func(tx pgx.Tx) error {
 		// messages.status is left to its column default until the column is dropped.
@@ -473,10 +485,6 @@ func (repo *PGXRepository) createMessage(ctx context.Context, m newMessage, now 
 				return fmt.Errorf("insert message: %w", errForeignKey)
 			}
 			return fmt.Errorf("insert message: %w", err)
-		}
-
-		if len(m.Recipients) == 0 {
-			return nil
 		}
 
 		// uuid.Nil must be stored as NULL, not the zero UUID (the legacy path got this wrong).
