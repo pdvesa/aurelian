@@ -390,14 +390,15 @@ the §10 keys it uses.
 3. **Repository**, in two branches. The old send path moved to `repository_legacy.go` with
    `Legacy*` names, so the new SQL has the final names (`PGXRepository` in `repository.go`) and
    slice 5 only deletes the legacy file (owner, 2026-12-19).
-   - `feat/sms-worker-store` first: `workerStore` (§5, §6, §8: claim, mark, failStale), with
-     integration tests.
-   - `feat/sms-outbox-store`: `recipientResolver` and `outboxStore` (createMessage in one
-     transaction, getMessage with the derived status).
+   - `feat/sms-outbox-store` (merged by the owner at `4b408b0`, 2026-12-22): `workerStore`
+     (§5, §6, §8: claim, mark, failStale), `recipientResolver` and `outboxStore` (createMessage
+     in one transaction, getMessage), with integration tests. The worker SQL, first planned as
+     `feat/sms-worker-store`, came in the same branch. `resolveGroups` is a stub there.
+   - `feat/sms-resolve`: `resolve` as in §2.1, and the unit tests (`notes.md`).
 4. **Worker** (`feat/sms-worker`): §7, §8 (`recoverStale`) and `Run` from §9, with tests. The
    form of the loop must be decided first (§9). `main`
    does **not** start it yet: today's goroutine sends the same `pending` rows, so every message
-   would go out twice. Needs `feat/sms-worker-store`; `fix/db-pool-timeouts` is done (#45).
+   would go out twice. Needs the worker SQL (in `main` since `feat/sms-outbox-store`); `fix/db-pool-timeouts` is done (#45).
 5. **API switch** (`feat/send-message`): §2, §3, D16 route and body, remove the goroutine
    and `/send_sms`, start the worker in `main` with its own DB pool and the shutdown from §9, update the UI console
    and README; plus the second migration (§4).

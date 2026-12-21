@@ -498,12 +498,15 @@ S17, approved by the owner on 2026-12-10; details by the lead, 2026-12-21. Branc
 
 ## Planned order
 
-Updated 2026-12-17. **SMS sending comes first, then the infra it needs** (owner). Everything else
+Updated 2026-12-22. **SMS sending comes first, then the infra it needs** (owner). Everything else
 waits until real SMS work.
 
 1. **SMS, in this order:**
-   - the D07 slices: the worker's SQL, then the request side's SQL, the worker, `POST /send_message`
+   - the D07 slices: the worker's and the request side's SQL (`feat/sms-outbox-store`, merged
+     2026-12-22 with `resolve` stubbed), then `feat/sms-resolve`, the worker, `POST /send_message`
      (the schema is in the migration baseline)
+   - next to `feat/sms-resolve` (owner, 2026-12-22): `refactor/return-structs` (D03, contact and
+     group; no files shared with sms)
    - the first real gateway, last (owner): until `POST /send_message` there is no recipient limit,
      and these messages cost money. Provider **open**: Finnish operators block unregistered senders
      since 2026-11-02, so Twilio needs a registered sender first. Candidate: SMSGate, an Android

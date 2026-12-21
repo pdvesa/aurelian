@@ -452,3 +452,23 @@ Suggestion done in the migration baseline (004 has the index):
 - [S08] Missing index for contact → groups lookups (DB; impact: low; effort: S)
   Why: `contact_group_members` PK is `(group_id, contact_id)` (`migrations/004_...up.sql:6`), so `GET /contacts/{id}/groups` (`internal/contact/repository.go:182`) and the cascade on contact delete scan the table.
   Proposal: migration `CREATE INDEX ... ON contact_group_members (contact_id)` (number assigned when scheduled). `message_recipients(message_id)` is covered by the D07 migration.
+
+## Moved 2026-12-22
+
+From "SMS outbox and worker": decided by the owner, recorded in design §2.1 and D06. The code
+comes in `feat/sms-resolve`.
+
+- [x] Bound the group fan-out: decided 2026-12-22 (owner), Option 1 in design §2.1: `resolve`
+  returns each contact once, at most `limit + 1` rows, then `errTooMany`. The database still reads
+  all member rows; a group size cap only if that ever matters.
+- [x] Not-found IDs listed twice, and which `group_id` survives dedup: gone with Option 1
+  (`missing` lists each ID once; `group_id` is no longer recorded).
+
+From `refactor/return-structs`, done in `feat/sms-outbox-store` (merged by the owner at `4b408b0`):
+
+- [x] sms: the three role interfaces are in `repository.go`, next to `PGXRepository` (owner
+  2026-12-21).
+
+`feat/sms-outbox-resolve` was deleted unmerged (2026-12-22). Its plan (the lead's resolve changes
+on a side branch, merged into `feat/sms-outbox-store` by the owner) is replaced by
+`feat/sms-resolve` from `main` after the owner's merge.
