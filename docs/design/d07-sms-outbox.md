@@ -109,20 +109,22 @@ Not in the schema yet: webhook fields (`delivery_status`, `delivery_updated_at`,
 | File | Contents |
 |---|---|
 | `error.go` | repo sentinels `errNotFound`, `errForeignKey`; `errUnavailable` comes in slice 5 with the 503 mapping (D01, D21, owner 2026-12-21); API sentinels below |
-| `service.go` | `recipientResolver` and `outboxStore` interfaces (consumer side, D03); `sendMessage`, `getMessage`; request types and `validate()` |
-| `worker.go` | `workerStore` and `smsGateway` interfaces; `worker`, `NewWorker`, `Run` (exported, `main` calls them), `processNext`, `recoverStale` |
-| `repository.go` | `PGXRepository` implements all three interfaces; all SQL |
+| `service.go` | `smsGateway` interface (implemented in another package, D03); `sendMessage`, `getMessage`; request types and `validate()`; `NewService` returns the concrete type (D03) |
+| `worker.go` | `worker`, `NewWorker`, `Run` (exported, `main` calls them), `processNext`, `recoverStale` |
+| `repository.go` | the three role interfaces `workerStore`, `recipientResolver`, `outboxStore` next to `PGXRepository`, which implements them (D03); all SQL |
 | `repository_legacy.go` | the old send path (`LegacyPGXRepository`, `Legacy*` types) until slice 5 deletes it |
 | `handlers.go` | `SendMessage` (`POST /send_message`), `GetMessage` (`GET /messages/{id}`) |
 
 The gateways are in their own package, `internal/gateway` (D10): the types `Message` and `Result`,
 the sentinels `ErrRetryable`, `ErrPermanent` and `ErrUnknown`, and one file per provider. The
-`smsGateway` interface is in `service.go` until the worker takes over the sending, then in
-`worker.go`. Constructors panic on nil (D03).
+`smsGateway` interface stays in `sms` (its implementations are in another package): in
+`service.go` until the worker takes over the sending, then in `worker.go`. Constructors return
+the concrete type and panic on nil (D03).
 
-Interfaces (unexported, each in the file that uses it):
+Role interfaces (unexported, in `repository.go` next to `PGXRepository`, D03). The service gets
+`recipientResolver` and `outboxStore`, the worker only `workerStore`, so the worker can't create or
+read messages:
 ```go
-// service.go
 type recipientResolver interface {
     senderNumber(ctx context.Context, senderID uuid.UUID) (string, error)
     resolve(ctx context.Context, contactIDs, groupIDs []uuid.UUID) (resolved, error)
@@ -133,7 +135,6 @@ type outboxStore interface {
     getMessage(ctx context.Context, id uuid.UUID) (messageView, error)
 }
 
-// worker.go
 type workerStore interface {
     claimNext(ctx context.Context, now time.Time) (claimedRecipient, error) // errNotFound: nothing due
     markSent(ctx context.Context, id uuid.UUID, now time.Time, provider, providerMsgID string) error

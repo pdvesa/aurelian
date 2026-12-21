@@ -116,10 +116,11 @@ struct, so check where it's used:
 - [ ] Test that `/status` isn't logged.
 
 ### `refactor/return-structs` (D03, owner 2026-12-21; right after the sms outbox PR)
-- [ ] Constructors return the concrete type: contact and group `NewPGXRepository`, `NewService`;
-  legacy sms the same. Parameters stay interfaces. `cmd/` needs no change (type inference).
-- [ ] sms: move `recipientResolver`, `outboxStore` and `workerStore` into `repository.go`, next to
-  `PGXRepository` (D03 placement rule). Update design §5.
+- [ ] Constructors return the concrete type: contact and group `NewPGXRepository`, `NewService`.
+  Parameters stay interfaces. `cmd/` needs no change (type inference).
+- [x] sms: the three role interfaces are in `repository.go`, next to `PGXRepository` (done in
+  `feat/sms-outbox-store` before its PR, owner 2026-12-21). The sms `NewService` and the legacy
+  constructors are left to slice 5, which replaces them.
 - [ ] Not at the same time as `refactor/dto-rename` or `fix/http-conformance` (same contact and
   group files).
 
