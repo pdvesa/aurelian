@@ -21,7 +21,7 @@ Tick an item when it's done. The lead moves ticked items to the archive.
 - **Misleading log "contact not found from group"** (`internal/sms/service.go:170`). It compares group
   IDs with contact IDs, so every group is logged as not found. → D07.
 - **`message_recipients.group_id` stores the zero UUID instead of NULL**
-  (`internal/sms/repository.go:218`). Nothing reads it. → D07.
+  (`internal/sms/repository_legacy.go:219`). Nothing reads it. → D07.
 - **`HTTP_TIMEOUT` and `HTTP_SHUTDOWN_TIMEOUT` don't reach the container** (`docker-compose.yml`, found
   in the `feat/sms-gateway` review). The `api` environment doesn't pass them, so values in `.env` do
   nothing there and the defaults apply. → two lines in compose, any small branch.
@@ -80,7 +80,13 @@ struct, so check where it's used:
 - [ ] `internal/sms/service.go` still imports pgx: translate in the repository (D01).
 - [ ] Before the worker starts for the first time, rebuild the dev database: the old send code can leave
   `pending` rows and zero-UUID `group_id`s behind, and there's no cleanup migration for them (design §4).
-- [ ] Rename the sms types without `DTO` (D03) and remove the `// check consistent naming` markers.
+- [ ] Slice 5 deletes `internal/sms/repository_legacy.go` and its `Legacy*` types (no D03 rename
+  needed for them) and removes the `// check consistent naming` markers.
+- [ ] Slice 5: `errUnavailable` in sms (Postgres `57014` and connection failures → 503, D21 item 2),
+  together with the service and handler that map it (owner, 2026-12-21). Contact and group get it
+  in `fix/http-conformance`.
+- [ ] Slice 5 HTTP integration tests (package `sms_test`): share the one `TestMain` through an
+  `export_test.go` (D18, owner 2026-12-21).
 - [ ] Unit test `deduplicateByPhone`.
 - [ ] Never log or store the provider's raw error text: it can contain the phone number. Today's send
   goroutine does both (`internal/sms/service.go`, found in the `feat/sms-gateway` review); design §7
@@ -132,7 +138,7 @@ struct, so check where it's used:
 ### Login (D08)
 - [ ] Tokens per sender, issued from the command line. The `JWTSecret` / `AuthConfig` stubs in
   `config/config.go` are only for a later JWT.
-- [ ] `resolve` (`internal/sms/store.go`) has no sender scope: any caller can send to any group.
+- [ ] `resolve` (`internal/sms/repository.go`) has no sender scope: any caller can send to any group.
   With D08 it takes the sender ID and filters `contact_groups.sender_id`.
 
 ### Before the API leaves localhost
@@ -216,8 +222,11 @@ Open ones only. Closed and in the archive: S01, S02, S05, S06, S08, S11, S15, S1
   Why: `FuzzPhoneNumber` and `FuzzName` (`internal/validate/validate_test.go`) check properties of *accepted* results only. For a rejected input they check just the error type, never that the input was really invalid, because random input has no way to know.
   Proposal: add generator-style fuzz tests that build valid input from fuzzed parts (e.g. a valid E.164 number plus random allowed formatting between its digits; a name from allowed characters) and assert it's accepted and normalized correctly. Owner, 2026-12-14: note only, not a priority.
 - [S32] Idempotency key for `POST /send_message` (API; impact: med; effort: M)
-  Why: a client that retries after a timeout or a lost connection can't know whether the first request was saved, so the SMS can go out twice (review of `feat/sms-outbox-store`, `internal/sms/store.go` createMessage commit).
+  Why: a client that retries after a timeout or a lost connection can't know whether the first request was saved, so the SMS can go out twice (review of `feat/sms-outbox-store`, `internal/sms/repository.go` createMessage commit).
   Proposal: optional `Idempotency-Key` header stored with a UNIQUE constraint on (sender, key); a repeat returns the first message ID. Needs a migration and a decision; after the worker works.
 - [S33] Parallel worktrees share the golangci-lint cache (agents; impact: low; effort: S)
   Why: lint runs in one agent's worktree print warnings about files in another agent's worktree (seen by three agents on 2026-12-18); the reviewer had to rerun with a private cache to get a clean result.
   Proposal: one line in CLAUDE.md's command table: run lint with `GOLANGCI_LINT_CACHE=$PWD/.lintcache` (gitignored) or a per-worktree temp dir. Owner-only if it goes into `.claude/`.
+- [S34] CI doesn't lint the integration test files (lint; impact: med; effort: S)
+  Why: `.golangci.yml` sets no build tags, so files with `//go:build integration` are skipped in CI. A SQL string concatenation in `internal/sms/repository_integration_test.go` (`countRows`) went unnoticed until the owner's review (feedback R13, 2026-12-21).
+  Proposal: `run: build-tags: [integration]` in `.golangci.yml`. Owner-only change.

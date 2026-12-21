@@ -44,8 +44,8 @@ Numbers are stable. A replaced decision stays in the file marked "superseded by 
 
 ## D01: Driver errors are translated in the repository (ACCEPTED)
 
-- Only the files that hold SQL (`repository.go`; in sms also `store.go` until slice 5 merges
-  them), `internal/repository` and `internal/testutil` import `github.com/jackc/pgx/**`.
+- Only the files that hold SQL (`repository.go`; in sms also `repository_legacy.go` until D07
+  slice 5 deletes it), `internal/repository` and `internal/testutil` import `github.com/jackc/pgx/**`.
   Services and handlers never do, so they don't depend on the driver.
 - Each domain's `error.go` has unexported sentinels, used only between repository and service:
   - `errNotFound`: `pgx.ErrNoRows`, or 0 rows affected on UPDATE/DELETE by ID
@@ -374,9 +374,13 @@ Decided by the owner. Ships with D07, together with the UI console change.
   gateway and an injected clock, never the network.
 - **Unit tests inside the package, integration tests in their own package** (`<pkg>_test`, owner,
   2026-12-18): integration tests check the code from outside. Exceptions, each with a comment at the
-  top of the file: the SMS worker's SQL (`internal/sms/store_integration_test.go`, unexported
+  top of the file: the SMS SQL (`internal/sms/repository_integration_test.go`, unexported
   methods, and races like SKIP LOCKED need a direct test), and `cmd/` (`package main` can't be
   imported).
+- **One `TestMain` per directory** (owner, 2026-12-21): `<pkg>` and `<pkg>_test` build into one
+  test binary, and Go rejects a second `TestMain`. Where both have integration tests (sms from
+  slice 5), the `TestMain` stays in `<pkg>` and an `export_test.go` (integration tag) hands the
+  pool to `<pkg>_test`, e.g. `sms.TestPool()`.
 - Every brief's DONE WHEN contains: `gofmt -l .`, `go build ./...`, `go vet ./...`,
   `golangci-lint run`, `go test -race ./...`, and
   `flock /tmp/aurelian-db.lock go test -count=1 -p 1 -tags integration ./internal/<pkg>/...`.

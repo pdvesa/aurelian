@@ -108,10 +108,11 @@ Not in the schema yet: webhook fields (`delivery_status`, `delivery_updated_at`,
 
 | File | Contents |
 |---|---|
-| `error.go` | repo sentinels `errNotFound`, `errUnavailable` (D01, D21); API sentinels below |
+| `error.go` | repo sentinels `errNotFound`, `errForeignKey`; `errUnavailable` comes in slice 5 with the 503 mapping (D01, D21, owner 2026-12-21); API sentinels below |
 | `service.go` | `recipientResolver` and `outboxStore` interfaces (consumer side, D03); `sendMessage`, `getMessage`; request types and `validate()` |
 | `worker.go` | `workerStore` and `smsGateway` interfaces; `worker`, `NewWorker`, `Run` (exported, `main` calls them), `processNext`, `recoverStale` |
-| `repository.go` | one type implements all three interfaces; all SQL (name in the brief, §13 slice 3) |
+| `repository.go` | `PGXRepository` implements all three interfaces; all SQL |
+| `repository_legacy.go` | the old send path (`LegacyPGXRepository`, `Legacy*` types) until slice 5 deletes it |
 | `handlers.go` | `SendMessage` (`POST /send_message`), `GetMessage` (`GET /messages/{id}`) |
 
 The gateways are in their own package, `internal/gateway` (D10): the types `Message` and `Result`,
@@ -128,7 +129,7 @@ type recipientResolver interface {
 }
 
 type outboxStore interface {
-    createMessage(ctx context.Context, m newMessage) (uuid.UUID, error)
+    createMessage(ctx context.Context, m newMessage, now time.Time) (uuid.UUID, error) // now: caller's clock (§12)
     getMessage(ctx context.Context, id uuid.UUID) (messageView, error)
 }
 
@@ -217,10 +218,13 @@ old ones can exist. Recipients stored as `failed` at creation
 message (D06) through the `message_id` index. If filtering or listing messages by status
 is ever needed at scale, add a cached column or index then, not before.
 
-**Rule: a result is only recorded on a row that is still `sending`** (lead, 2026-12-18).
-`markSent`, `markRetry` and `markFailed` have `WHERE id = $1 AND status = 'sending'` and return
+**Rule: a result is only recorded on a row that is still `sending`** (lead, 2026-12-18), with one
+exception. `markRetry` and `markFailed` have `WHERE id = $1 AND status = 'sending'` and return
 `errNotFound` when nothing changed: a slow send may have been failed by `failStale` in the
-meantime, and its late result must not overwrite that. The worker logs it and moves on.
+meantime, and a late retry must not bring it back. `markSent` also accepts a row that `failStale`
+failed (`status = 'failed'` with exactly its reason): the SMS did go out and was paid for, and the
+provider message ID is needed for webhooks. It can't cause a resend, because only `pending` rows
+are claimed (owner, 2026-12-21). Any other late result: the worker logs it and moves on.
 
 **Rule: `claimed_at` is set exactly while a row is `sending`.** `claimNext` sets it; `markSent`,
 `markRetry`, `markFailed` and `failStale` clear it. The database enforces it with a CHECK constraint
@@ -231,7 +235,8 @@ transition.
 (it filters on `status` and `claimed_at` both) with an older `claimed_at` to `failed`, `"outcome unknown: claim expired"`, clears
 `claimed_at`, and returns how many. Every instance uses its own clock: one running more than about
 `SMS_CLAIM_TTL` − 20 s (100 s with the defaults) ahead fails other instances' sends while they're
-still running. Never a double send, but a sent SMS shows as failed. Keep the clocks in sync (NTP).
+still running. Never a double send, and a late success is still recorded (§8 rule above), but a send that
+fails late keeps the stale reason. Keep the clocks in sync (NTP).
 A stale claim is never resent (the process may have
 died after the provider accepted it).
 
@@ -340,8 +345,9 @@ the §10 keys it uses.
 1. **D10 gateway** (`feat/sms-gateway`, done in #42): `internal/gateway` with the dry-run gateway, delete
    the old gateways (the sentinels come with slice 4); adapt today's send goroutine to the new interface so nothing breaks.
 2. **Schema:** done in the migration baseline (§4).
-3. **Repository**, in two branches. The methods go on a new type, because today's `PGXRepository`
-   already has a `createMessage`; slice 5 deletes the old type and its DTOs.
+3. **Repository**, in two branches. The old send path moved to `repository_legacy.go` with
+   `Legacy*` names, so the new SQL has the final names (`PGXRepository` in `repository.go`) and
+   slice 5 only deletes the legacy file (owner, 2026-12-19).
    - `feat/sms-worker-store` first: `workerStore` (§5, §6, §8: claim, mark, failStale), with
      integration tests.
    - `feat/sms-outbox-store`: `recipientResolver` and `outboxStore` (createMessage in one
