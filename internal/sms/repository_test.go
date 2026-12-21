@@ -152,7 +152,10 @@ func TestCheckNewMessage(t *testing.T) {
 			name: "a failed recipient with an empty number and an error message, a contact without a number",
 			build: func() newMessage {
 				m := validMessage()
-				m.Recipients = []newRecipient{failedRecipient("", "contact has no phone number")}
+				m.Recipients = []newRecipient{
+					failedRecipient("", "contact has no phone number"),
+					pendingRecipient("+358400000009"),
+				}
 				return m
 			},
 		},
@@ -163,6 +166,7 @@ func TestCheckNewMessage(t *testing.T) {
 				m.Recipients = []newRecipient{
 					failedRecipient("+358400000001", "invalid number"),
 					failedRecipient("+358400000001", "invalid number"),
+					pendingRecipient("+358400000009"),
 				}
 				return m
 			},

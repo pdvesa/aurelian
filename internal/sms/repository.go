@@ -407,7 +407,8 @@ func (repo *PGXRepository) resolveGroups(ctx context.Context, ids []uuid.UUID) (
 			return nil, nil, fmt.Errorf("resolveGroups: scan: %w", err)
 		}
 		seen[r.GroupID] = true
-		// A group without members comes back as one row with a NULL contact, scanned as uuid.Nil.
+		// An empty group comes back as one row with a NULL contact. Scanning NULL leaves
+		// r.ContactID untouched, so this check relies on r being new for every row.
 		if r.ContactID == uuid.Nil {
 			continue
 		}
@@ -508,7 +509,7 @@ func checkNewMessage(m newMessage, now time.Time) error {
 		return errors.New("no recipients")
 	}
 
-	// The service deduplicates sendable recipients by phone (design §5 step 5), a
+	// The service deduplicates sendable recipients by phone (design §2 step 5), a
 	// duplicate would be sent twice. Failed recipients are never sent, so they may repeat.
 	pending := make(map[string]bool, len(m.Recipients))
 	for i, r := range m.Recipients {
@@ -531,6 +532,11 @@ func checkNewMessage(m newMessage, now time.Time) error {
 		default:
 			return fmt.Errorf("recipient %d: status %q, want pending or failed", i, r.Status)
 		}
+	}
+
+	// A message with only failed recipients would be stored and never sent (design §2 step 6).
+	if len(pending) == 0 {
+		return errors.New("no pending recipient")
 	}
 
 	return nil
