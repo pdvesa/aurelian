@@ -32,6 +32,8 @@ func failedRecipient(number, errorMessage string) newRecipient {
 func TestCheckNewMessage(t *testing.T) {
 	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
+	// Each case keeps a valid pending recipient and breaks one rule, so removing
+	// any one check fails its case.
 	rejected := []struct {
 		name  string
 		now   time.Time
@@ -101,7 +103,7 @@ func TestCheckNewMessage(t *testing.T) {
 			now:  now,
 			build: func() newMessage {
 				m := validMessage()
-				m.Recipients = []newRecipient{failedRecipient("", "")}
+				m.Recipients = append(m.Recipients, failedRecipient("+358400000002", ""))
 				return m
 			},
 		},
@@ -131,7 +133,7 @@ func TestCheckNewMessage(t *testing.T) {
 			now:  now,
 			build: func() newMessage {
 				m := validMessage()
-				m.Recipients[0].Status = statusSent
+				m.Recipients = append(m.Recipients, newRecipient{ContactID: uuid.New(), Number: "+358400000002", Status: statusSent})
 				return m
 			},
 		},
@@ -140,7 +142,7 @@ func TestCheckNewMessage(t *testing.T) {
 			now:  now,
 			build: func() newMessage {
 				m := validMessage()
-				m.Recipients[0].Status = statusSending
+				m.Recipients = append(m.Recipients, newRecipient{ContactID: uuid.New(), Number: "+358400000002", Status: statusSending})
 				return m
 			},
 		},
@@ -149,7 +151,7 @@ func TestCheckNewMessage(t *testing.T) {
 			now:  now,
 			build: func() newMessage {
 				m := validMessage()
-				m.Recipients[0].Status = ""
+				m.Recipients = append(m.Recipients, newRecipient{ContactID: uuid.New(), Number: "+358400000002", Status: ""})
 				return m
 			},
 		},
