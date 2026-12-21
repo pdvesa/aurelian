@@ -106,10 +106,11 @@ struct, so check where it's used:
   create it through `createMessage`: claim and `markFailed`, or insert with SQL.
 - [ ] Slice 5 brief: optionally cap pending recipients in `checkNewMessage` too, with one shared
   constant for the 1000 sendable recipients (D06), so service and repository can't drift.
-- In flight (lead, 2026-12-21): `feat/sms-outbox-store` at `53fb044`: code reviewed again and kept
-  (owner); SQL and `resolveGroups` correct, all checks green. A mutation check found 9 rules no
-  test notices (attempts counter, empty → NULL, a guard check, repeated IDs, body limits at the
-  database); a test-only pass is running, then the owner opens the PR. `feat/log-status` is ready
+- In flight (lead, 2026-12-21): `feat/sms-outbox-store` is done at `43aa0ed`, ready for the
+  owner's PR: code reviewed again and kept (owner); SQL and `resolveGroups` correct. A mutation
+  check found 9 rules no test noticed (attempts counter, empty → NULL, a guard check, repeated IDs,
+  body limits at the database); the test-only pass covers them, all 24 mutations now fail a test,
+  full suite green. `feat/log-status` is ready
   for its PR. `refactor/return-structs` (contact, group) comes after the sms PR. Remove this line
   when done.
 - [ ] Slice 5 brief: normalize each number first, then dedup and store that same E.164 string.
