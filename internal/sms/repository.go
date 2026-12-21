@@ -12,7 +12,34 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// PGXRepository is the SQL of the D07 outbox: the request side and the worker.
+// workerStore is what the worker may do: claim and record results, never create or read messages (D07 design §5).
+type workerStore interface {
+	claimNext(ctx context.Context, now time.Time) (claimedRecipient, error)
+	markSent(ctx context.Context, id uuid.UUID, now time.Time, provider, providerMsgID string) error
+	markRetry(ctx context.Context, id uuid.UUID, next time.Time, reason string) error
+	markFailed(ctx context.Context, id uuid.UUID, reason string) error
+	failStale(ctx context.Context, cutoff time.Time) (int, error)
+}
+
+// recipientResolver is what the send service uses to turn IDs into numbers (D07 design §2).
+type recipientResolver interface {
+	senderNumber(ctx context.Context, senderID uuid.UUID) (string, error)
+	resolve(ctx context.Context, contactIDs, groupIDs []uuid.UUID) (resolved, error)
+}
+
+// outboxStore is what the send service uses to save and read messages (D07 design §2, §3).
+type outboxStore interface {
+	createMessage(ctx context.Context, m newMessage, now time.Time) (uuid.UUID, error)
+	getMessage(ctx context.Context, id uuid.UUID) (messageView, error)
+}
+
+var (
+	_ workerStore       = (*PGXRepository)(nil)
+	_ recipientResolver = (*PGXRepository)(nil)
+	_ outboxStore       = (*PGXRepository)(nil)
+)
+
+// PGXRepository implements all three: the SQL of the D07 outbox.
 type PGXRepository struct {
 	db *pgxpool.Pool
 }

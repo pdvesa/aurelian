@@ -259,20 +259,3 @@ func (s *svc) sendSMS(ctx context.Context, req SendSMSRequest) error {
 
 	return nil
 }
-
-// recipientResolver finds the numbers to send to (D07 design §5).
-type recipientResolver interface {
-	senderNumber(ctx context.Context, senderID uuid.UUID) (string, error)
-	resolve(ctx context.Context, contactIDs, groupIDs []uuid.UUID) (resolved, error)
-}
-
-// outboxStore saves and reads messages (D07 design §5).
-type outboxStore interface {
-	createMessage(ctx context.Context, m newMessage, now time.Time) (uuid.UUID, error)
-	getMessage(ctx context.Context, id uuid.UUID) (messageView, error)
-}
-
-var (
-	_ recipientResolver = (*PGXRepository)(nil)
-	_ outboxStore       = (*PGXRepository)(nil)
-)
