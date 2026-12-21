@@ -885,7 +885,7 @@ func TestRepositoryCreateMessage(t *testing.T) {
 			r := rows[w.contact]
 			wantNull := w.group == uuid.Nil
 			if (r.GroupID == nil) != wantNull || (!wantNull && *r.GroupID != w.group) {
-				t.Errorf("%s: group_id = %v, want %v (uuid.Nil means NULL)", w.name, r.GroupID, w.group)
+				t.Errorf("%s: group_id NULL = %t (%v), want NULL = %t (%v)", w.name, r.GroupID == nil, r.GroupID, wantNull, w.group)
 			}
 			if r.Phone != w.phone || r.Status != w.status {
 				t.Errorf("%s: phone %q status %q, want %q %q", w.name, r.Phone, r.Status, w.phone, w.status)
