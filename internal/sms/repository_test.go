@@ -29,7 +29,6 @@ func failedRecipient(number, errorMessage string) newRecipient {
 	return newRecipient{ContactID: uuid.New(), Number: number, Status: statusFailed, ErrorMessage: errorMessage}
 }
 
-// Modelled on TestDeriveStatus: a named-field table, names that say what happens.
 func TestCheckNewMessage(t *testing.T) {
 	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
