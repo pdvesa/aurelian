@@ -297,7 +297,7 @@ func requireNull(t *testing.T, what string, got any) {
 
 /* TESTS */
 
-func TestStoreClaimNext(t *testing.T) {
+func TestRepositoryClaimNext(t *testing.T) {
 	t.Run("takes the oldest due recipient and marks it sending", func(t *testing.T) {
 		truncate(t)
 		msg := insertMessage(t, "hello there")
@@ -412,9 +412,36 @@ func TestStoreClaimNext(t *testing.T) {
 			t.Errorf("third claimNext err = %v, want it to wrap errNotFound", err)
 		}
 	})
+
+	t.Run("never claims a failed or sent row", func(t *testing.T) {
+		truncate(t)
+		msg := insertMessage(t, "finished")
+		failed := insertSending(t, msg, base.Add(-time.Hour))
+		if n, err := testRepo.failStale(context.Background(), base); err != nil || n != 1 {
+			t.Fatalf("failStale = %d, %v, want 1, nil", n, err)
+		}
+		sent := insertSending(t, msg, base)
+		if err := testRepo.markSent(context.Background(), sent, base, "twilio", "SM1"); err != nil {
+			t.Fatalf("markSent: %v", err)
+		}
+		failedBefore := readRecipient(t, failed)
+		sentBefore := readRecipient(t, sent)
+
+		_, err := testRepo.claimNext(context.Background(), base)
+
+		if !errors.Is(err, errNotFound) {
+			t.Fatalf("err = %v, want it to wrap errNotFound", err)
+		}
+		if after := readRecipient(t, failed); after.String() != failedBefore.String() {
+			t.Errorf("failed row changed\n before: %s\n after:  %s", failedBefore, after)
+		}
+		if after := readRecipient(t, sent); after.String() != sentBefore.String() {
+			t.Errorf("sent row changed\n before: %s\n after:  %s", sentBefore, after)
+		}
+	})
 }
 
-func TestStoreMarkSent(t *testing.T) {
+func TestRepositoryMarkSent(t *testing.T) {
 	t.Run("stores the result and clears the claim", func(t *testing.T) {
 		truncate(t)
 		msg := insertMessage(t, "sent")
@@ -478,7 +505,7 @@ func TestStoreMarkSent(t *testing.T) {
 	})
 }
 
-func TestStoreMarkRetry(t *testing.T) {
+func TestRepositoryMarkRetry(t *testing.T) {
 	t.Run("puts the row back to pending for the new time", func(t *testing.T) {
 		truncate(t)
 		msg := insertMessage(t, "retry")
@@ -515,7 +542,7 @@ func TestStoreMarkRetry(t *testing.T) {
 	})
 }
 
-func TestStoreMarkFailed(t *testing.T) {
+func TestRepositoryMarkFailed(t *testing.T) {
 	t.Run("gives up on the row, stores the reason and clears the claim", func(t *testing.T) {
 		truncate(t)
 		msg := insertMessage(t, "fail")
@@ -537,8 +564,8 @@ func TestStoreMarkFailed(t *testing.T) {
 
 // A slow send can finish after failStale gave up on it. A late retry or failure must not
 // overwrite the row. A late success may (design section 8), but only on a row failStale
-// failed, see TestStoreMarkSent.
-func TestStoreMarkIgnoresRowsNotSending(t *testing.T) {
+// failed, see TestRepositoryMarkSent.
+func TestRepositoryMarkRejectsRowsItMayNotChange(t *testing.T) {
 	ctx := context.Background()
 
 	// assertNotFoundAndUnchanged runs call against the row built by setup.
@@ -622,7 +649,7 @@ func TestStoreMarkIgnoresRowsNotSending(t *testing.T) {
 	})
 }
 
-func TestStoreFailStale(t *testing.T) {
+func TestRepositoryFailStale(t *testing.T) {
 	t.Run("fails only sending rows claimed before the cutoff", func(t *testing.T) {
 		truncate(t)
 		msg := insertMessage(t, "stale")
@@ -656,7 +683,7 @@ func TestStoreFailStale(t *testing.T) {
 	})
 }
 
-func TestStoreSenderNumber(t *testing.T) {
+func TestRepositorySenderNumber(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("returns the number of the sender", func(t *testing.T) {
@@ -683,7 +710,7 @@ func TestStoreSenderNumber(t *testing.T) {
 	})
 }
 
-func TestStoreResolve(t *testing.T) {
+func TestRepositoryResolve(t *testing.T) {
 	ctx := context.Background()
 
 	// One setup for all cases: contacts A, B, C; G1 has B and C; G2 is empty.
@@ -778,7 +805,7 @@ func TestStoreResolve(t *testing.T) {
 	})
 }
 
-func TestStoreCreateMessage(t *testing.T) {
+func TestRepositoryCreateMessage(t *testing.T) {
 	ctx := context.Background()
 	sender := uuid.MustParse(seedSenderID)
 
@@ -902,6 +929,7 @@ func TestStoreCreateMessage(t *testing.T) {
 			Recipients: []newRecipient{
 				{ContactID: uuid.New(), Number: "+358400000001", Status: "pending"},
 				{ContactID: uuid.New(), Number: "+358400000002", Status: "bogus"}, // violates the status CHECK
+				{ContactID: uuid.New(), Number: "+358400000003", Status: "pending"},
 			},
 		}
 
@@ -919,7 +947,7 @@ func TestStoreCreateMessage(t *testing.T) {
 	})
 }
 
-func TestStoreGetMessage(t *testing.T) {
+func TestRepositoryGetMessage(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("returns not found for an unknown message", func(t *testing.T) {

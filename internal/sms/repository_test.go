@@ -17,6 +17,7 @@ func TestDeriveStatus(t *testing.T) {
 		{name: "all sent", statuses: []string{"sent", "sent"}, want: "sent"},
 		{name: "all failed", statuses: []string{"failed", "failed"}, want: "failed"},
 		{name: "one sent and one failed", statuses: []string{"sent", "failed"}, want: "partial"},
+		{name: "an unknown status counts as not sent", statuses: []string{"sent", "delivered"}, want: "partial"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
