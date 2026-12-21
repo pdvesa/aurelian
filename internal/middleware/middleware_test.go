@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 /* HELPERS */
@@ -42,6 +45,15 @@ func assertNothingLogged(t *testing.T, buf *bytes.Buffer) {
 
 	if buf.Len() != 0 {
 		t.Errorf("expected no log, got %q", buf.String())
+	}
+}
+
+// writeBody writes a small body, failing the test if the write fails
+func writeBody(t *testing.T, w http.ResponseWriter) {
+	t.Helper()
+
+	if _, err := w.Write([]byte("hello")); err != nil {
+		t.Errorf("write failed: %v", err)
 	}
 }
 
@@ -92,6 +104,152 @@ func TestLog(t *testing.T) {
 		}
 		if rec.Code != http.StatusCreated {
 			t.Errorf("status = %d, want %d", rec.Code, http.StatusCreated)
+		}
+	})
+
+	t.Run("logs the status the handler set", func(t *testing.T) {
+		tests := []struct {
+			name       string
+			handler    http.HandlerFunc
+			wantStatus int
+		}{
+			{
+				name: "WriteHeader(404)",
+				handler: func(w http.ResponseWriter, r *http.Request) {
+					w.WriteHeader(http.StatusNotFound)
+				},
+				wantStatus: 404,
+			},
+			{
+				name: "body written without WriteHeader",
+				handler: func(w http.ResponseWriter, r *http.Request) {
+					writeBody(t, w)
+				},
+				wantStatus: 200,
+			},
+			{
+				name:       "nothing written",
+				handler:    func(w http.ResponseWriter, r *http.Request) {},
+				wantStatus: 200,
+			},
+			{
+				name: "second WriteHeader is ignored",
+				handler: func(w http.ResponseWriter, r *http.Request) {
+					w.WriteHeader(http.StatusCreated)
+					w.WriteHeader(http.StatusInternalServerError)
+				},
+				wantStatus: 201,
+			},
+			{
+				// net/http already sent 200 with the first Write.
+				name: "WriteHeader after Write is ignored",
+				handler: func(w http.ResponseWriter, r *http.Request) {
+					writeBody(t, w)
+					w.WriteHeader(http.StatusInternalServerError)
+				},
+				wantStatus: 200,
+			},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				logger, buf := newTestLogger()
+				handler := Log(tc.handler, logger)
+
+				rec := httptest.NewRecorder()
+				req := httptest.NewRequest(http.MethodGet, "/users", nil)
+				handler.ServeHTTP(rec, req)
+
+				assertLogged(t, buf, fmt.Sprintf("status=%d", tc.wantStatus))
+			})
+		}
+	})
+
+	t.Run("sends a request ID back and logs the same one", func(t *testing.T) {
+		next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})
+		logger, buf := newTestLogger()
+		handler := Log(next, logger)
+
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/users", nil)
+		handler.ServeHTTP(rec, req)
+
+		id := rec.Header().Get("X-Request-ID")
+		if _, err := uuid.Parse(id); err != nil {
+			t.Fatalf("X-Request-ID = %q, want a UUID: %v", id, err)
+		}
+		assertLogged(t, buf, "request_id="+id)
+	})
+
+	t.Run("gives every request a different ID", func(t *testing.T) {
+		next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})
+		logger, _ := newTestLogger()
+		handler := Log(next, logger)
+
+		first := httptest.NewRecorder()
+		handler.ServeHTTP(first, httptest.NewRequest(http.MethodGet, "/users", nil))
+		second := httptest.NewRecorder()
+		handler.ServeHTTP(second, httptest.NewRequest(http.MethodGet, "/users", nil))
+
+		firstID := first.Header().Get("X-Request-ID")
+		secondID := second.Header().Get("X-Request-ID")
+		if firstID == secondID {
+			t.Errorf("both requests got the ID %q", firstID)
+		}
+	})
+
+	t.Run("ignores an X-Request-ID sent by the client", func(t *testing.T) {
+		// A client-chosen ID could forge or collide with entries in our logs.
+		next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})
+		logger, buf := newTestLogger()
+		handler := Log(next, logger)
+
+		const clientID = "client-chosen-id"
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/users", nil)
+		req.Header.Set("X-Request-ID", clientID)
+		handler.ServeHTTP(rec, req)
+
+		id := rec.Header().Get("X-Request-ID")
+		if id == clientID {
+			t.Errorf("X-Request-ID = %q, the client's own ID was reused", id)
+		}
+		assertLogged(t, buf, "request_id="+id)
+		if strings.Contains(buf.String(), clientID) {
+			t.Errorf("log %q contains the client's ID", buf.String())
+		}
+	})
+
+	t.Run("sends a request ID but logs nothing for /status", func(t *testing.T) {
+		next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})
+		logger, buf := newTestLogger()
+		handler := Log(next, logger)
+
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/status", nil)
+		handler.ServeHTTP(rec, req)
+
+		if rec.Header().Get("X-Request-ID") == "" {
+			t.Error("response has no X-Request-ID header")
+		}
+		assertNothingLogged(t, buf)
+	})
+
+	t.Run("lets http.ResponseController reach the inner writer", func(t *testing.T) {
+		// Without Unwrap, Flush returns http.ErrNotSupported.
+		var flushErr error
+		next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			flushErr = http.NewResponseController(w).Flush()
+		})
+		logger, _ := newTestLogger()
+		handler := Log(next, logger)
+
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/users", nil)
+		handler.ServeHTTP(rec, req)
+
+		if flushErr != nil {
+			t.Errorf("Flush error = %v, want nil", flushErr)
 		}
 	})
 }
