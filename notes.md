@@ -106,9 +106,18 @@ struct, so check where it's used:
   create it through `createMessage`: claim and `markFailed`, or insert with SQL.
 - [ ] Slice 5 brief: optionally cap pending recipients in `checkNewMessage` too, with one shared
   constant for the 1000 sendable recipients (D06), so service and repository can't drift.
-- In flight (lead, 2026-12-21): `feat/sms-outbox-store` is done at `53fb044` (checkNewMessage,
-  resolveGroups in one query, reviewer fixes, tests, full suite green); the owner opens the PR. `feat/log-status` is ready for its PR.
-  `refactor/return-structs` (contact, group) comes after the sms PR. Remove this line when done.
+- In flight (lead, 2026-12-21): `feat/sms-outbox-store` at `53fb044`: code reviewed again and kept
+  (owner); SQL and `resolveGroups` correct, all checks green. A mutation check found 9 rules no
+  test notices (attempts counter, empty → NULL, a guard check, repeated IDs, body limits at the
+  database); a test-only pass is running, then the owner opens the PR. `feat/log-status` is ready
+  for its PR. `refactor/return-structs` (contact, group) comes after the sms PR. Remove this line
+  when done.
+- [ ] Slice 5 brief: normalize each number first, then dedup and store that same E.164 string.
+  `checkNewMessage` compares pending numbers as exact text, so two spellings of one number
+  (`+358 40 …` and `+35840…`) both pass it and are both sent.
+- `markRetry` and `markFailed` store an empty reason as NULL instead of refusing it (unlike
+  `createMessage` for a failed recipient). Kept as is and tested (lead, 2026-12-21); the worker
+  brief makes sure a reason is always passed.
 - [ ] Write the shutdown tests again. The first ones were dropped on purpose (owner, 2026-12-15).
 - [ ] Before slice 5, bound the group fan-out: groups have no size cap, so `resolve` loads every
   member of up to 100 groups before the service can apply the 1000-recipient cap (D06). Options: a
@@ -264,3 +273,9 @@ Open ones only. Closed and in the archive: S01, S02, S05, S06, S08, S11, S15, S1
 - [S37] Implementer reports must show what was committed (agents; impact: med; effort: S)
   Why: twice an implementer reported a SPEC item as done that wasn't in the commit: R3's FK branch (`feat/sms-outbox-store`, caught by the owner) and N3's pending-with-error-message check (`9d30d69`, caught by the lead). A report written from the brief instead of the diff can't be trusted line by line. N3's cause: a scripted search-and-replace with the wrong indentation matched nothing and failed silently.
   Proposal: add to `.claude/agents/implementer.md` (report section): "Before reporting, run `git show --stat HEAD` and `git diff <base>...HEAD`, and for each SPEC item quote the hunk that implements it. An item without a hunk is not done. A scripted edit must fail if its pattern doesn't match exactly once." Owner-only change.
+- [S38] Check that each rule has a test that fails without it (tests/agents; impact: high; effort: S)
+  Why: `feat/sms-outbox-store` was green and reviewed several times, yet changing one rule at a time in `internal/sms/repository.go` went unnoticed by every test in 9 of 25 cases (lead, 2026-12-21): `attempts = 1` instead of `+ 1`, a retry resetting attempts, three `NULLIF`s, a `checkNewMessage` check, repeated IDs in `resolve`. The test-engineer's "see each test fail once" changes the test's expectation, which proves the assertion runs, not that a rule is covered. Table cases that break two rules at once hide a missing check.
+  Proposal: the lead runs a short mutation pass (one literal change per SQL guard, counter, `NULLIF` and validation branch, script in the session scratchpad) before asking for a PR on risky branches, and lists surviving mutations as test gaps. Add to `test-engineer.md`: "Each rejected case breaks exactly one rule; the rest of the input stays valid." Owner-only change for the agent file.
+- [S39] `resolveGroups` scans a NULL contact ID into `uuid.UUID` (readability; impact: low; effort: S)
+  Why: `internal/sms/repository.go` › `resolveGroups` relies on `uuid.UUID.Scan(nil)` leaving the value untouched to spot an empty group; a comment explains the trap. It works and a test catches reuse of the variable.
+  Proposal: scan into `uuid.NullUUID` (google/uuid v1.6.0) and skip when `!Valid`, then drop the trap comment. Only if the file is touched again (owner prefers not to rewrite working code).
