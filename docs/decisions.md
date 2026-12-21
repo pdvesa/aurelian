@@ -39,6 +39,7 @@ Numbers are stable. A replaced decision stays in the file marked "superseded by 
 | D19 | SMS encoding and segment counting | DEFERRED |
 | D20 | Recipients from an external system | DEFERRED |
 | D21 | HTTP protocol conformance | ACCEPTED |
+| D22 | The request log line | ACCEPTED |
 
 ---
 
@@ -452,6 +453,23 @@ status and body, no leaked error text). They repeat nothing the integration test
 Already right, no change: 202 for async send, 204 without a body, 404 instead of 403 for other
 senders' resources (D08), `Allow` on 405, `application/json` without a charset, 413 (D06), RFC 3339
 timestamps.
+
+---
+
+## D22: The request log line (ACCEPTED)
+
+S17, approved by the owner on 2026-12-10; details by the lead, 2026-12-21. Branch `feat/log-status`.
+
+- **One line per request** from `middleware.Log`, at Info: `method`, `path`, `status`, `duration`,
+  `request_id`. `/status` is not logged (health check noise). No query string, no body.
+- **Status** comes from a small `ResponseWriter` wrapper. A handler that writes nothing gets 200,
+  as net/http sends. The wrapper has `Unwrap()`, so `http.ResponseController` still works.
+- **Request ID:** a new UUID per request, always ours, never taken from the client (owner,
+  2026-12-16). Sent back in the `X-Request-ID` header on every response, `/status` included. An ID
+  on *every* log line is a later step: the `Logger` interface has no `ctx`.
+- **Durations** in the JSON log are Go duration strings (`"1.234ms"`), not nanoseconds. One
+  `ReplaceAttr` in `internal/logging` does it for every duration attribute (`duration`, the
+  deadline's `limit`). The debug (tint) output is already readable.
 
 ---
 
