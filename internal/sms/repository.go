@@ -521,6 +521,9 @@ func checkNewMessage(m newMessage, now time.Time) error {
 			if r.Number == "" {
 				return fmt.Errorf("recipient %d: pending without a number", i)
 			}
+			if r.ErrorMessage != "" {
+				return fmt.Errorf("recipient %d: pending with an error message", i)
+			}
 			if pending[r.Number] {
 				return fmt.Errorf("recipient %d: number already pending in this message", i)
 			}
