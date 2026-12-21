@@ -780,6 +780,22 @@ func TestRepositoryResolve(t *testing.T) {
 		requireSameRecipients(t, res.Recipients)
 	})
 
+	t.Run("resolves members, an empty group and an unknown group in one call", func(t *testing.T) {
+		unknown := uuid.New()
+
+		res, err := testRepo.resolve(ctx, nil, []uuid.UUID{g1, g2, unknown})
+		if err != nil {
+			t.Fatalf("resolve: %v", err)
+		}
+
+		requireSameRecipients(t, res.Recipients,
+			resolvedRecipient{ContactID: b, GroupID: g1, Number: "+358400000002"},
+			resolvedRecipient{ContactID: c, GroupID: g1, Number: "+358400000003"},
+		)
+		// g2 is found, just empty, so only the unknown group is reported.
+		requireIDs(t, "NotFoundGroupIDs", res.NotFoundGroupIDs, unknown)
+	})
+
 	t.Run("returns empty non-nil slices for nil and empty input", func(t *testing.T) {
 		inputs := []struct {
 			name       string
