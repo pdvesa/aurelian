@@ -278,7 +278,10 @@ func (repo *PGXRepository) failStale(ctx context.Context, cutoff time.Time) (int
 
 // senderNumber returns the sender's phone number. Returns errNotFound for an unknown sender.
 func (repo *PGXRepository) senderNumber(ctx context.Context, senderID uuid.UUID) (string, error) {
-	const query = `SELECT phonenumber FROM senders WHERE id = $1`
+	const query = `
+		SELECT phonenumber
+		FROM senders
+		WHERE id = $1`
 
 	var number string
 	err := repo.db.QueryRow(ctx,
@@ -302,9 +305,9 @@ func (repo *PGXRepository) senderNumber(ctx context.Context, senderID uuid.UUID)
 // Recipients can be empty for valid input (every ID unknown, or only empty groups): the caller must check.
 func (repo *PGXRepository) resolve(ctx context.Context, contactIDs, groupIDs []uuid.UUID) (resolved, error) {
 	res := resolved{
-		Recipients:         []resolvedRecipient{},
-		NotFoundContactIDs: []uuid.UUID{},
-		NotFoundGroupIDs:   []uuid.UUID{},
+		Recipients:         make([]resolvedRecipient, 0),
+		NotFoundContactIDs: make([]uuid.UUID, 0),
+		NotFoundGroupIDs:   make([]uuid.UUID, 0),
 	}
 
 	if len(contactIDs) > 0 {
@@ -331,7 +334,10 @@ func (repo *PGXRepository) resolve(ctx context.Context, contactIDs, groupIDs []u
 // resolveContacts returns the numbers of the contacts that exist and the IDs that
 // don't, in request order.
 func (repo *PGXRepository) resolveContacts(ctx context.Context, ids []uuid.UUID) (found []resolvedRecipient, notFound []uuid.UUID, err error) {
-	const query = `SELECT id, number FROM contacts WHERE id = ANY($1)`
+	const query = `
+		SELECT id, number
+		FROM contacts
+		WHERE id = ANY($1)`
 
 	rows, err := repo.db.Query(ctx,
 		query,
@@ -355,7 +361,8 @@ func (repo *PGXRepository) resolveContacts(ctx context.Context, ids []uuid.UUID)
 		seen[r.ContactID] = true
 		found = append(found, r)
 	}
-	if err := rows.Err(); err != nil {
+	err = rows.Err()
+	if err != nil {
 		return nil, nil, fmt.Errorf("resolveContacts: rows: %w", err)
 	}
 
@@ -406,7 +413,8 @@ func (repo *PGXRepository) resolveGroups(ctx context.Context, ids []uuid.UUID) (
 		}
 		members = append(members, r)
 	}
-	if err := rows.Err(); err != nil {
+	err = rows.Err()
+	if err != nil {
 		return nil, nil, fmt.Errorf("resolveGroups: rows: %w", err)
 	}
 
@@ -473,7 +481,8 @@ func (repo *PGXRepository) createMessage(ctx context.Context, m newMessage, now 
 		}
 
 		// Close runs every queued Exec and returns the first error.
-		if err := tx.SendBatch(ctx, batch).Close(); err != nil {
+		err = tx.SendBatch(ctx, batch).Close()
+		if err != nil {
 			return fmt.Errorf("insert recipients: %w", err)
 		}
 
@@ -532,7 +541,10 @@ func checkNewMessage(m newMessage, now time.Time) error {
 // polls but not insertion order: createMessage gives every recipient the same
 // created_at, so the id decides.
 func (repo *PGXRepository) getMessage(ctx context.Context, id uuid.UUID) (messageView, error) {
-	const messageQuery = `SELECT id, sender_id, created_at FROM messages WHERE id = $1`
+	const messageQuery = `
+		SELECT id, sender_id, created_at
+		FROM messages
+		WHERE id = $1`
 
 	var v messageView
 	err := repo.db.QueryRow(ctx,
@@ -565,7 +577,7 @@ func (repo *PGXRepository) getMessage(ctx context.Context, id uuid.UUID) (messag
 	}
 	defer rows.Close()
 
-	v.Recipients = []recipientView{}
+	v.Recipients = make([]recipientView, 0)
 	for rows.Next() {
 		var r recipientView
 		err = rows.Scan(
@@ -580,7 +592,8 @@ func (repo *PGXRepository) getMessage(ctx context.Context, id uuid.UUID) (messag
 		}
 		v.Recipients = append(v.Recipients, r)
 	}
-	if err := rows.Err(); err != nil {
+	err = rows.Err()
+	if err != nil {
 		return messageView{}, fmt.Errorf("getMessage: recipients rows: %w", err)
 	}
 
