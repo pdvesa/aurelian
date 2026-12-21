@@ -99,8 +99,8 @@ struct, so check where it's used:
   `staleReason` to `markFailed`.
 - [ ] Slice 5 brief: `createMessage` now rejects an empty recipient list and statuses other than
   `pending`/`failed` with a plain error (a bug, so 500). The service validates first (design §2).
-- In flight (lead, 2026-12-21): `feat/sms-outbox-store` gets the `createMessage` guards (owner
-  review), then tests, then the owner opens the PR. `feat/log-status` is ready for its PR.
+- In flight (lead, 2026-12-21): `feat/sms-outbox-store` is done at `c90c3cf` (guards, tests, full
+  suite green); the owner reviews it and opens the PR. `feat/log-status` is ready for its PR.
   `refactor/return-structs` (contact, group) comes after the sms PR. Remove this line when done.
 - [ ] Write the shutdown tests again. The first ones were dropped on purpose (owner, 2026-12-15).
 - [ ] Before slice 5, bound the group fan-out: groups have no size cap, so `resolve` loads every
