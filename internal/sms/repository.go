@@ -143,7 +143,7 @@ func isForeignKeyViolation(err error) bool {
 // when nothing is due.
 func (repo *PGXRepository) claimNext(ctx context.Context, now time.Time) (claimedRecipient, error) {
 	if now.IsZero() {
-		return claimedRecipient{}, errInvalidInput
+		return claimedRecipient{}, fmt.Errorf("claimNext: %w", errInvalidInput)
 	}
 
 	// 'pending' stays a literal so Postgres can use the partial index with a generic plan.
@@ -188,7 +188,7 @@ func (repo *PGXRepository) claimNext(ctx context.Context, now time.Time) (claime
 // markSent records a successful send.
 func (repo *PGXRepository) markSent(ctx context.Context, id uuid.UUID, now time.Time, provider, providerMsgID string) error {
 	if now.IsZero() {
-		return errInvalidInput
+		return fmt.Errorf("markSent: %w", errInvalidInput)
 	}
 
 	// Only a row still 'sending' changes, except a row failStale failed meanwhile: the
@@ -226,7 +226,7 @@ func (repo *PGXRepository) markSent(ctx context.Context, id uuid.UUID, now time.
 // careful with next calc, longer than cutoff will break
 func (repo *PGXRepository) markRetry(ctx context.Context, id uuid.UUID, next time.Time, reason string) error {
 	if next.IsZero() || reason == "" {
-		return errInvalidInput
+		return fmt.Errorf("markRetry: %w", errInvalidInput)
 	}
 
 	const query = `
@@ -256,7 +256,7 @@ func (repo *PGXRepository) markRetry(ctx context.Context, id uuid.UUID, next tim
 // markFailed gives up on the recipient.
 func (repo *PGXRepository) markFailed(ctx context.Context, id uuid.UUID, reason string) error {
 	if reason == "" {
-		return errInvalidInput
+		return fmt.Errorf("markFailed: %w", errInvalidInput)
 	}
 
 	const query = `
