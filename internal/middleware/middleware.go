@@ -27,6 +27,13 @@ func (r *statusRecorder) WriteHeader(code int) {
 	r.ResponseWriter.WriteHeader(code)
 }
 
+// Write marks the header as sent: net/http sends 200 on the first Write, so a later
+// WriteHeader changes nothing for the client.
+func (r *statusRecorder) Write(b []byte) (int, error) {
+	r.wroteHeader = true
+	return r.ResponseWriter.Write(b) //nolint:wrapcheck // pass-through: the inner writer's error is the caller's to see
+}
+
 // Unwrap lets http.ResponseController reach the inner writer.
 func (r *statusRecorder) Unwrap() http.ResponseWriter {
 	return r.ResponseWriter
