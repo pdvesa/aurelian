@@ -1,8 +1,7 @@
 # D07 design: persistent SMS outbox and worker
 
-Status: **agreed with the owner** (2026-12-10; questions decided in §14), except the form of the
-worker loop, which is **OPEN** (§9, §14.5). Checked
-against the code and corrected 2026-12-16 (§14.4). Written by
+Status: **agreed with the owner** (2026-12-10; questions decided in §14; the form of the worker
+loop on 2026-12-22, §9). Checked against the code and corrected 2026-12-16 (§14.4). Written by
 the lead; briefs for D07 are written from this file. Decisions it implements: D07, D07a, D16, D10,
 D06 (caps), D05 (message rules), D13 (worker shutdown), D21 (status codes), D03 (split
 interfaces), D11 (config).
@@ -213,8 +212,7 @@ when several copies of the program run. All worker SQL takes `now` as a paramete
 Claims **one** recipient, sends it and saves the result. At most `SMS_WORKER_CONCURRENCY` run at
 the same time. A row is only claimed when it can be sent right away, so a slow send never holds
 up other claimed rows. Rows nobody has claimed stay `pending` and survive a restart or crash.
-These steps are the same for both loops in §9. With the semaphore loop, steps 1–2 run in the
-loop and step 3 in a goroutine, so the function is cut in two there.
+Each worker of the pool (§9) calls it again and again.
 
 1. If `ctx` is done, return `false` (no new claims on shutdown).
 2. `claimNext` with `context.WithTimeout(context.WithoutCancel(ctx), 5s)`. Nothing due →
@@ -285,22 +283,17 @@ died after the provider accepted it).
 
 ## 9. Run loop and lifecycle (D13)
 
-`Run(ctx) error` calls `recoverStale` once and then every 30 s, runs the sending loop until `ctx`
-is done, and then waits for all running sends. After an error (logged) or when nothing is due,
-the loop waits one poll interval (`select` on `ctx.Done()` and a timer).
+`Run(ctx) error` calls `recoverStale` once and then every 30 s, starts the workers until `ctx`
+is done, and then waits for all running sends. A worker that finds nothing due or gets an error
+(logged) waits one poll interval (`select` on `ctx.Done()` and a timer).
 
-**OPEN: the form of the loop.** The owner decides before slice 4 (§13):
-
-| | Worker pool | Semaphore loop |
-|---|---|---|
-| How | `SMS_WORKER_CONCURRENCY` goroutines, each calls `processNext` again and again | one loop: wait for a free slot, claim one row, send it in a new goroutine, which frees the slot |
-| Idle | one small query per worker and poll interval (10 per second) | one query per poll interval |
-| Code | each worker is a plain loop | the slot must be freed on every path: nothing due, claim error, panic |
-
-Both claim one row per free slot and have the same limit, crash behaviour and shutdown. The
-schema, the SQL, the store interface and the settings don't depend on the choice. With the
-semaphore, the slot must be taken **before** the claim: otherwise claimed rows wait, and a crash
-marks them `failed` without sending them.
+**The loop is a worker pool, no semaphore** (owner, 2026-12-22): `SMS_WORKER_CONCURRENCY`
+goroutines, each calling `processNext` again and again. Each worker is a plain loop, and
+`processNext` stays one function, the single-pass test seam (§12). Cost: while idle, one small
+query per worker and poll interval (10 per second with the defaults) on the partial due-rows
+index. Rejected: a semaphore loop (one loop waits for a free slot, claims a row and sends it in
+a new goroutine). It saves the idle queries, but cuts `processNext` in two, and the slot must be
+freed on every path (nothing due, claim error, panic).
 
 `main` starts `go worker.Run(ctx)` with the signal context and a `done` channel. The signal
 stops the HTTP server and the worker **at the same time**: `server.Shutdown`
@@ -397,8 +390,8 @@ the §10 keys it uses.
      in one transaction, getMessage), with integration tests. The worker SQL, first planned as
      `feat/sms-worker-store`, came in the same branch. `resolveGroups` is a stub there.
    - `feat/sms-resolve`: `resolve` as in §2.1, and the unit tests (`notes.md`).
-4. **Worker** (`feat/sms-worker`): §7, §8 (`recoverStale`) and `Run` from §9, with tests. The
-   form of the loop must be decided first (§9). `main`
+4. **Worker** (`feat/sms-worker`): §7, §8 (`recoverStale`) and `Run` from §9, with tests. A
+   worker pool (§9). `main`
    does **not** start it yet: today's goroutine sends the same `pending` rows, so every message
    would go out twice. Needs the worker SQL (in `main` since `feat/sms-outbox-store`); `fix/db-pool-timeouts` is done (#45).
 5. **API switch** (`feat/send-message`): §2, §3, D16 route and body, remove the goroutine
@@ -424,6 +417,7 @@ the §10 keys it uses.
 4. **Corrections after checking the code** (owner, 2026-12-16): claim only what is sent right
    away, no `SMS_WORKER_BATCH` (§7); a message without recipients is `failed` (§8); the real
    gateway comes last (§13).
-5. **OPEN: worker pool or semaphore loop** (§9). Decided so far (owner, 2026-12-17): not one loop
-   that claims 10 and waits for all of them, because one slow send holds up the other nine.
+5. **Worker pool, no semaphore** (owner, 2026-12-22; §9): `SMS_WORKER_CONCURRENCY` goroutines,
+   each calling `processNext` in a loop. Rejected: the semaphore loop (§9), and (2026-12-17) one
+   loop that claims 10 and waits for all of them, because one slow send holds up the other nine.
 6. **The worker stays in the API process for now, ready to be split off** (owner, 2026-12-17, §9).

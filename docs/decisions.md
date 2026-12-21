@@ -24,7 +24,7 @@ Numbers are stable. A replaced decision stays in the file marked "superseded by 
 | D04 | Error handling and error responses | ACCEPTED |
 | D05 | Input validation and sanitizing | ACCEPTED |
 | D06 | Request size and fan-out limits | ACCEPTED |
-| D07 | Persistent SMS outbox and worker | ACCEPTED (form of the worker loop OPEN) |
+| D07 | Persistent SMS outbox and worker | ACCEPTED |
 | D08 | Authentication and resource ownership | ACCEPTED (direction) |
 | D09 | Test console UI | ACCEPTED (in effect) |
 | D10 | SMS gateway interface and providers | ACCEPTED |
@@ -196,7 +196,8 @@ it. In short:
 - **Worker:** runs in the API process and claims one due row per free slot
   (`FOR UPDATE SKIP LOCKED`, safe with several instances), sends it and records the result. It
   shares only the logger with the HTTP side, so it can become its own service later (owner).
-- **OPEN:** worker pool or semaphore loop. The owner decides before `feat/sms-worker` (design §9).
+- **Worker pool, no semaphore** (owner, 2026-12-22): `SMS_WORKER_CONCURRENCY` goroutines, each
+  calls `processNext` in a loop, so it stays one function to test (design §9).
 - **Status is derived, not stored** (owner): `GET /messages/{id}` works it out from the
   recipients: `pending`, `sent` (all), `failed` (none) or `partial` (some).
 - **Never twice:** an unclear outcome is `failed`, not resent. Retries only when the provider

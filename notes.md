@@ -42,8 +42,8 @@ Tick an item when it's done. The lead moves ticked items to the archive.
 The order is in `docs/decisions.md` › Planned order.
 
 **Next** (owner, 2026-12-22): `feat/sms-resolve` and `refactor/return-structs`. They share no files,
-so they may run at the same time. Then the worker (slice 4), once the owner has chosen the form of
-its loop (design §9).
+so they may run at the same time. Then the worker (slice 4): a worker pool, no semaphore
+(owner, 2026-12-22; design §9).
 
 ### First real gateway (D10)
 - [ ] Choose the provider (owner). Research from 2026-12-15, nothing was sent or signed up for:
