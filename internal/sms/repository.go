@@ -317,17 +317,12 @@ func (repo *PGXRepository) resolve(ctx context.Context, contactIDs, groupIDs []u
 	}
 
 	if len(groupIDs) > 0 {
-		notFound, err := repo.resolveGroups(ctx, groupIDs)
+		members, notFound, err := repo.resolveGroups(ctx, groupIDs)
 		if err != nil {
 			return resolved{}, fmt.Errorf("resolve: groups: %w", err)
 		}
-		res.NotFoundGroupIDs = append(res.NotFoundGroupIDs, notFound...)
-
-		members, err := repo.resolveGroupMembers(ctx, groupIDs)
-		if err != nil {
-			return resolved{}, fmt.Errorf("resolve: members: %w", err)
-		}
 		res.Recipients = append(res.Recipients, members...)
+		res.NotFoundGroupIDs = append(res.NotFoundGroupIDs, notFound...)
 	}
 
 	return res, nil
@@ -373,32 +368,46 @@ func (repo *PGXRepository) resolveContacts(ctx context.Context, ids []uuid.UUID)
 	return found, notFound, nil
 }
 
-// resolveGroups returns the group IDs that don't exist, in request order.
-func (repo *PGXRepository) resolveGroups(ctx context.Context, ids []uuid.UUID) (notFound []uuid.UUID, err error) {
-	const query = `SELECT id FROM contact_groups WHERE id = ANY($1)`
+// resolveGroups returns one recipient per member of the groups that exist, and the
+// IDs that don't, in request order. One query, so a group deleted meanwhile can't
+// be reported as found but empty.
+func (repo *PGXRepository) resolveGroups(ctx context.Context, ids []uuid.UUID) (members []resolvedRecipient, notFound []uuid.UUID, err error) {
+	const query = `
+		SELECT g.id, c.id, COALESCE(c.number, '')
+		FROM contact_groups g
+		LEFT JOIN contact_group_members cgm ON cgm.group_id = g.id
+		LEFT JOIN contacts c ON c.id = cgm.contact_id
+		WHERE g.id = ANY($1)`
 
 	rows, err := repo.db.Query(ctx,
 		query,
 		ids, //$1
 	)
 	if err != nil {
-		return nil, fmt.Errorf("resolveGroups: %w", err)
+		return nil, nil, fmt.Errorf("resolveGroups: %w", err)
 	}
 	defer rows.Close()
 
 	seen := make(map[uuid.UUID]bool, len(ids))
 	for rows.Next() {
-		var id uuid.UUID
+		var r resolvedRecipient
 		err = rows.Scan(
-			&id,
+			&r.GroupID,
+			&r.ContactID,
+			&r.Number,
 		)
 		if err != nil {
-			return nil, fmt.Errorf("resolveGroups: scan: %w", err)
+			return nil, nil, fmt.Errorf("resolveGroups: scan: %w", err)
 		}
-		seen[id] = true
+		seen[r.GroupID] = true
+		// A group without members comes back as one row with a NULL contact, scanned as uuid.Nil.
+		if r.ContactID == uuid.Nil {
+			continue
+		}
+		members = append(members, r)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("resolveGroups: rows: %w", err)
+		return nil, nil, fmt.Errorf("resolveGroups: rows: %w", err)
 	}
 
 	for _, id := range ids {
@@ -407,46 +416,7 @@ func (repo *PGXRepository) resolveGroups(ctx context.Context, ids []uuid.UUID) (
 		}
 	}
 
-	return notFound, nil
-}
-
-// resolveGroupMembers returns one recipient per member of the given groups.
-func (repo *PGXRepository) resolveGroupMembers(ctx context.Context, groupIDs []uuid.UUID) ([]resolvedRecipient, error) {
-	const query = `
-		SELECT cgm.group_id, c.id, c.number
-		FROM contact_group_members cgm
-		JOIN contacts c ON c.id = cgm.contact_id
-		WHERE cgm.group_id = ANY($1)`
-
-	rows, err := repo.db.Query(ctx,
-		query,
-		groupIDs, //$1
-	)
-	if err != nil {
-		return nil, fmt.Errorf("resolveGroupMembers: %w", err)
-	}
-	defer rows.Close()
-
-	var members []resolvedRecipient
-	for rows.Next() {
-		var r resolvedRecipient
-		var groupID uuid.UUID
-		err = rows.Scan(
-			&groupID,
-			&r.ContactID,
-			&r.Number,
-		)
-		if err != nil {
-			return nil, fmt.Errorf("resolveGroupMembers: scan: %w", err)
-		}
-		r.GroupID = groupID
-		members = append(members, r)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("resolveGroupMembers: rows: %w", err)
-	}
-
-	return members, nil
+	return members, notFound, nil
 }
 
 // createMessage saves the message and all its recipients in one transaction.
