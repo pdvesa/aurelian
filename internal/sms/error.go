@@ -13,11 +13,11 @@ var (
 	ErrRequestTimeout = errors.New("request timeout")
 )
 
-// errNotFound is a repository sentinel, never shown to clients (D01).
-var errNotFound = errors.New("not found")
-
-// errForeignKey is a repository sentinel for pg code 23503 (D01).
-var errForeignKey = errors.New("foreign key")
+// errNotFound and errForeignKey are used only between repository and service (D01).
+var (
+	errNotFound   = errors.New("not found")
+	errForeignKey = errors.New("foreign key violation")
+)
 
 type ErrorResponse struct {
 	Status  int    `json:"status"`
