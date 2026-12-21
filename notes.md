@@ -230,3 +230,6 @@ Open ones only. Closed and in the archive: S01, S02, S05, S06, S08, S11, S15, S1
 - [S34] CI doesn't lint the integration test files (lint; impact: med; effort: S)
   Why: `.golangci.yml` sets no build tags, so files with `//go:build integration` are skipped in CI. A SQL string concatenation in `internal/sms/repository_integration_test.go` (`countRows`) went unnoticed until the owner's review (feedback R13, 2026-12-21).
   Proposal: `run: build-tags: [integration]` in `.golangci.yml`. Owner-only change.
+- [S35] Readability and consistency rule in the agent files (agents; impact: med; effort: S)
+  Why: implementers and test writers sometimes drift from the surrounding code style or write code that is hard to read (owner, 2026-12-21). The lead now adds a STYLE block to every brief, but the agent files are what agents always read.
+  Proposal: add to `.claude/agents/implementer.md` and `test-engineer.md`: "**Readable and consistent.** Before you push, reread your diff as a reviewer: it should look like the code around it (names, layout, comment style, error wrapping, test shape). Every function should be understandable without explanation. Remove anything clever, generic or unused. Your report names the existing file you matched." Owner-only change.
