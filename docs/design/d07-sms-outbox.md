@@ -206,10 +206,10 @@ loop and step 3 in a goroutine, so the function is cut in two there.
 
 **Message status is derived on lookup, never stored** (owner, 2026-12-10). The worker,
 retries, stale recovery and later the webhooks only ever write recipient rows; there is no
-second copy to keep in sync. `getMessage` reads the recipients once and derives the status
-from those rows in Go (`deriveStatus`), so the status and the recipient list in one response
-always agree (two separate queries could disagree when the worker writes in between; review of
-`feat/sms-outbox-store`, 2026-12-18).
+second copy to keep in sync. The repository's `getMessage` reads the recipients once and
+returns them as they are; the service derives the status from those same rows (`deriveStatus`
+in `service.go`, a business rule, owner 2026-12-21), so the status and the recipient list in one
+response always agree (two separate queries could disagree when the worker writes in between).
 Rule (§14.2): any recipient still `pending`/`sending` → `pending`; all `sent` → `sent`;
 none `sent` → `failed`; otherwise `partial`. A message without recipients is `failed`: the new
 code can't create one, but today's code saves the message and its recipients separately, so
