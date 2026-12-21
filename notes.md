@@ -92,6 +92,16 @@ struct, so check where it's used:
   goroutine does both (`internal/sms/service.go`, found in the `feat/sms-gateway` review); design §7
   covers `error_message`, the worker brief must cover the log line too.
 - [ ] Shutdown: HTTP and worker stop at the same time, so both fit in Docker's 30 s (D13).
+- [ ] Slice 4 brief (silent-failure check of the repository, 2026-12-21): the worker computes
+  `failStale`'s cutoff as now − `SMS_CLAIM_TTL`; a cutoff in the future would silently fail every
+  in-flight send, so a worker test must pin it. The worker always passes `gateway.Name()` to
+  `markSent` (an empty provider name is stored as NULL without an error). The worker never passes
+  `staleReason` to `markFailed`.
+- [ ] Slice 5 brief: `createMessage` now rejects an empty recipient list and statuses other than
+  `pending`/`failed` with a plain error (a bug, so 500). The service validates first (design §2).
+- In flight (lead, 2026-12-21): `feat/sms-outbox-store` gets the `createMessage` guards (owner
+  review), then tests, then the owner opens the PR. `feat/log-status` is ready for its PR.
+  `refactor/return-structs` (contact, group) comes after the sms PR. Remove this line when done.
 - [ ] Write the shutdown tests again. The first ones were dropped on purpose (owner, 2026-12-15).
 - [ ] Before slice 5, bound the group fan-out: groups have no size cap, so `resolve` loads every
   member of up to 100 groups before the service can apply the 1000-recipient cap (D06). Options: a
