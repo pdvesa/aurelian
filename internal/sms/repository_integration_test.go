@@ -414,6 +414,28 @@ func TestRepositoryClaimNext(t *testing.T) {
 		}
 	})
 
+	t.Run("counts on from the stored attempts", func(t *testing.T) {
+		truncate(t)
+		msg := insertMessage(t, "third try")
+		id := insertRecipient(t, msg, "+358400000001", "pending", base, nil)
+		_, err := testPool.Exec(context.Background(), `UPDATE message_recipients SET attempts = 2 WHERE id = $1`, id)
+		if err != nil {
+			t.Fatalf("set attempts: %v", err)
+		}
+
+		got, err := testRepo.claimNext(context.Background(), base)
+		if err != nil {
+			t.Fatalf("claimNext: %v", err)
+		}
+
+		if got.Attempts != 3 {
+			t.Errorf("Attempts = %d, want 3", got.Attempts)
+		}
+		if row := readRecipient(t, id); row.Attempts != 3 {
+			t.Errorf("stored attempts = %d, want 3 (%s)", row.Attempts, row)
+		}
+	})
+
 	t.Run("never claims a failed or sent row", func(t *testing.T) {
 		truncate(t)
 		msg := insertMessage(t, "finished")
@@ -504,6 +526,41 @@ func TestRepositoryMarkSent(t *testing.T) {
 		requireText(t, "provider_name", row.ProviderName, "dryrun")
 		requireNull(t, "provider_message_id", row.ProviderMessageID)
 	})
+
+	t.Run("stores an empty provider name as NULL", func(t *testing.T) {
+		// The worker always passes a provider name (design section 7). This pins what
+		// the database stores if it doesn't.
+		truncate(t)
+		msg := insertMessage(t, "sent")
+		id := insertSending(t, msg, base)
+
+		err := testRepo.markSent(context.Background(), id, base, "", "SM1")
+		if err != nil {
+			t.Fatalf("markSent: %v", err)
+		}
+
+		row := readRecipient(t, id)
+		requireNull(t, "provider_name", row.ProviderName)
+		requireText(t, "provider_message_id", row.ProviderMessageID, "SM1")
+	})
+
+	t.Run("keeps the attempt count", func(t *testing.T) {
+		truncate(t)
+		msg := insertMessage(t, "sent")
+		id := insertRecipient(t, msg, "+358400000001", "pending", base, nil)
+		if _, err := testRepo.claimNext(context.Background(), base); err != nil {
+			t.Fatalf("claimNext: %v", err)
+		}
+
+		err := testRepo.markSent(context.Background(), id, base, "twilio", "SM1")
+		if err != nil {
+			t.Fatalf("markSent: %v", err)
+		}
+
+		if row := readRecipient(t, id); row.Attempts != 1 {
+			t.Errorf("attempts = %d, want 1 (%s)", row.Attempts, row)
+		}
+	})
 }
 
 func TestRepositoryMarkRetry(t *testing.T) {
@@ -541,6 +598,54 @@ func TestRepositoryMarkRetry(t *testing.T) {
 			t.Errorf("claimed id = %s, want %s", got.ID, id)
 		}
 	})
+
+	t.Run("keeps the attempt count, so the next claim makes it 2", func(t *testing.T) {
+		truncate(t)
+		msg := insertMessage(t, "retry")
+		id := insertRecipient(t, msg, "+358400000001", "pending", base, nil)
+		first, err := testRepo.claimNext(context.Background(), base)
+		if err != nil {
+			t.Fatalf("first claimNext: %v", err)
+		}
+		if first.Attempts != 1 {
+			t.Fatalf("first claim Attempts = %d, want 1", first.Attempts)
+		}
+		next := base.Add(5 * time.Minute)
+
+		if err := testRepo.markRetry(context.Background(), id, next, "provider busy"); err != nil {
+			t.Fatalf("markRetry: %v", err)
+		}
+
+		if row := readRecipient(t, id); row.Attempts != 1 {
+			t.Errorf("attempts after markRetry = %d, want 1 (%s)", row.Attempts, row)
+		}
+		second, err := testRepo.claimNext(context.Background(), next)
+		if err != nil {
+			t.Fatalf("second claimNext: %v", err)
+		}
+		if second.Attempts != 2 {
+			t.Errorf("second claim Attempts = %d, want 2", second.Attempts)
+		}
+	})
+
+	t.Run("stores an empty reason as NULL", func(t *testing.T) {
+		// The worker always passes a reason (design section 7). This pins what the
+		// database stores if it doesn't.
+		truncate(t)
+		msg := insertMessage(t, "retry")
+		id := insertSending(t, msg, base)
+
+		err := testRepo.markRetry(context.Background(), id, base.Add(time.Minute), "")
+		if err != nil {
+			t.Fatalf("markRetry: %v", err)
+		}
+
+		row := readRecipient(t, id)
+		if row.Status != "pending" {
+			t.Errorf("status = %q, want pending (%s)", row.Status, row)
+		}
+		requireNull(t, "error_message", row.ErrorMessage)
+	})
 }
 
 func TestRepositoryMarkFailed(t *testing.T) {
@@ -560,6 +665,43 @@ func TestRepositoryMarkFailed(t *testing.T) {
 		}
 		requireText(t, "error_message", row.ErrorMessage, "invalid number")
 		requireNull(t, "claimed_at", row.ClaimedAt)
+	})
+
+	t.Run("keeps the attempt count", func(t *testing.T) {
+		truncate(t)
+		msg := insertMessage(t, "fail")
+		id := insertRecipient(t, msg, "+358400000001", "pending", base, nil)
+		if _, err := testRepo.claimNext(context.Background(), base); err != nil {
+			t.Fatalf("claimNext: %v", err)
+		}
+
+		err := testRepo.markFailed(context.Background(), id, "invalid number")
+		if err != nil {
+			t.Fatalf("markFailed: %v", err)
+		}
+
+		if row := readRecipient(t, id); row.Attempts != 1 {
+			t.Errorf("attempts = %d, want 1 (%s)", row.Attempts, row)
+		}
+	})
+
+	t.Run("stores an empty reason as NULL", func(t *testing.T) {
+		// The worker always passes a reason (design section 7). This pins what the
+		// database stores if it doesn't.
+		truncate(t)
+		msg := insertMessage(t, "fail")
+		id := insertSending(t, msg, base)
+
+		err := testRepo.markFailed(context.Background(), id, "")
+		if err != nil {
+			t.Fatalf("markFailed: %v", err)
+		}
+
+		row := readRecipient(t, id)
+		if row.Status != "failed" {
+			t.Errorf("status = %q, want failed (%s)", row.Status, row)
+		}
+		requireNull(t, "error_message", row.ErrorMessage)
 	})
 }
 
@@ -715,7 +857,8 @@ func TestRepositoryResolve(t *testing.T) {
 	ctx := context.Background()
 
 	// One setup for all cases: contacts A, B, C; G1 has B and C; G2 is empty.
-	// Tests only read, so it is built once.
+	// Legacy has a number that isn't E.164 (raw SQL, no validation) and is the
+	// only member of G3. Tests only read, so it is built once.
 	truncate(t)
 	a := insertContact(t, "A", "+358400000001")
 	b := insertContact(t, "B", "+358400000002")
@@ -724,6 +867,9 @@ func TestRepositoryResolve(t *testing.T) {
 	g2 := insertGroup(t, "G2")
 	addMember(t, g1, b)
 	addMember(t, g1, c)
+	legacy := insertContact(t, "Legacy", "040 1234567")
+	g3 := insertGroup(t, "G3")
+	addMember(t, g3, legacy)
 
 	t.Run("returns a direct contact without a group and group members with their group", func(t *testing.T) {
 		res, err := testRepo.resolve(ctx, []uuid.UUID{a}, []uuid.UUID{g1})
@@ -794,6 +940,59 @@ func TestRepositoryResolve(t *testing.T) {
 		)
 		// g2 is found, just empty, so only the unknown group is reported.
 		requireIDs(t, "NotFoundGroupIDs", res.NotFoundGroupIDs, unknown)
+	})
+
+	t.Run("returns a contact listed twice once", func(t *testing.T) {
+		res, err := testRepo.resolve(ctx, []uuid.UUID{a, a}, nil)
+		if err != nil {
+			t.Fatalf("resolve: %v", err)
+		}
+
+		requireSameRecipients(t, res.Recipients, resolvedRecipient{ContactID: a, Number: "+358400000001"})
+		requireIDs(t, "NotFoundContactIDs", res.NotFoundContactIDs)
+	})
+
+	t.Run("returns each member once for a group listed twice", func(t *testing.T) {
+		res, err := testRepo.resolve(ctx, nil, []uuid.UUID{g1, g1})
+		if err != nil {
+			t.Fatalf("resolve: %v", err)
+		}
+
+		requireSameRecipients(t, res.Recipients,
+			resolvedRecipient{ContactID: b, GroupID: g1, Number: "+358400000002"},
+			resolvedRecipient{ContactID: c, GroupID: g1, Number: "+358400000003"},
+		)
+		requireIDs(t, "NotFoundGroupIDs", res.NotFoundGroupIDs)
+	})
+
+	t.Run("lists an unknown ID as many times as it was sent", func(t *testing.T) {
+		// Current behavior. Slice 5's validate() removes duplicate IDs before resolve (notes).
+		unknownContact, unknownGroup := uuid.New(), uuid.New()
+
+		res, err := testRepo.resolve(ctx,
+			[]uuid.UUID{unknownContact, unknownContact},
+			[]uuid.UUID{unknownGroup, unknownGroup},
+		)
+		if err != nil {
+			t.Fatalf("resolve: %v", err)
+		}
+
+		requireIDs(t, "NotFoundContactIDs", res.NotFoundContactIDs, unknownContact, unknownContact)
+		requireIDs(t, "NotFoundGroupIDs", res.NotFoundGroupIDs, unknownGroup, unknownGroup)
+	})
+
+	t.Run("returns a stored number as it is, also one that isn't E.164", func(t *testing.T) {
+		// Rows from before D05 can hold any text. The service validates the number
+		// (design section 2, step 4).
+		res, err := testRepo.resolve(ctx, []uuid.UUID{legacy}, []uuid.UUID{g3})
+		if err != nil {
+			t.Fatalf("resolve: %v", err)
+		}
+
+		requireSameRecipients(t, res.Recipients,
+			resolvedRecipient{ContactID: legacy, Number: "040 1234567"},
+			resolvedRecipient{ContactID: legacy, GroupID: g3, Number: "040 1234567"},
+		)
 	})
 
 	t.Run("returns empty non-nil slices for nil and empty input", func(t *testing.T) {
@@ -1017,6 +1216,63 @@ func TestRepositoryCreateMessage(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				truncate(t)
 				m := newMessage{SenderID: sender, Body: "hello", Recipients: tc.recipients}
+
+				_, err := testRepo.createMessage(ctx, m, base)
+
+				if err == nil {
+					t.Fatal("createMessage succeeded, want an error")
+				}
+				if n := countRows(t, "messages"); n != 0 {
+					t.Errorf("messages has %d rows, want 0", n)
+				}
+				if n := countRows(t, "message_recipients"); n != 0 {
+					t.Errorf("message_recipients has %d rows, want 0", n)
+				}
+			})
+		}
+	})
+
+	t.Run("stores a body of 1028 multi-byte characters intact", func(t *testing.T) {
+		truncate(t)
+		// 1028 is the VARCHAR(1028) of migration 005, which counts characters, not bytes.
+		// Slice 5 adds the constant.
+		body := strings.Repeat("ä", 1028)
+		m := newMessage{
+			SenderID:   sender,
+			Body:       body,
+			Recipients: []newRecipient{{ContactID: uuid.New(), Number: "+358400000001", Status: "pending"}},
+		}
+
+		id, err := testRepo.createMessage(ctx, m, base)
+		if err != nil {
+			t.Fatalf("createMessage: %v", err)
+		}
+
+		var got string
+		if err := testPool.QueryRow(ctx, `SELECT body FROM messages WHERE id = $1`, id).Scan(&got); err != nil {
+			t.Fatalf("read body: %v", err)
+		}
+		if got != body {
+			t.Errorf("stored body has %d characters, want the %d sent, unchanged", len([]rune(got)), len([]rune(body)))
+		}
+	})
+
+	t.Run("rejects a body the database can't store and saves nothing", func(t *testing.T) {
+		rejected := []struct {
+			name string
+			body string
+		}{
+			{name: "1029 characters", body: strings.Repeat("ä", 1029)},
+			{name: "a NUL byte", body: "hel\x00lo"},
+		}
+		for _, tc := range rejected {
+			t.Run(tc.name, func(t *testing.T) {
+				truncate(t)
+				m := newMessage{
+					SenderID:   sender,
+					Body:       tc.body,
+					Recipients: []newRecipient{{ContactID: uuid.New(), Number: "+358400000001", Status: "pending"}},
+				}
 
 				_, err := testRepo.createMessage(ctx, m, base)
 
