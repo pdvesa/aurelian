@@ -1013,6 +1013,23 @@ func TestRepositoryGetMessage(t *testing.T) {
 		}
 	})
 
+	t.Run("returns an empty, non-nil recipient list for a message without recipients", func(t *testing.T) {
+		truncate(t)
+		msg := insertMessage(t, "no recipients")
+
+		got, err := testRepo.getMessage(ctx, msg)
+		if err != nil {
+			t.Fatalf("getMessage: %v", err)
+		}
+
+		if got.Recipients == nil {
+			t.Error("Recipients = nil, want an empty slice so JSON encodes []")
+		}
+		if len(got.Recipients) != 0 {
+			t.Errorf("got %d recipients, want 0", len(got.Recipients))
+		}
+	})
+
 	t.Run("orders recipients by created_at, whatever their ids are", func(t *testing.T) {
 		truncate(t)
 		msg := insertMessage(t, "order")
