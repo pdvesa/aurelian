@@ -94,11 +94,11 @@ still uses the legacy send path.
   `gateway.Name()`, so empty is a bug. Its `NULLIF` on `provider_name` goes. An empty provider
   message ID is still stored as NULL: it comes from the provider, and refusing it would leave an
   SMS that went out as `sending` until `failStale` fails it.
-- [ ] `internal/sms/repository_test.go` is `// REWRITE`: unit tests without a database for
+- [x] `internal/sms/repository_test.go` is `// REWRITE`: unit tests without a database for
   `checkNewMessage` (each case breaks exactly one rule) and each guard (zero time, empty reason).
   `markRetry` and `markFailed` refuse an empty reason since `4b408b0` (owner; corrects the lead's
   "kept as is" of 2026-12-21).
-- [ ] `internal/sms/sms_integration_test.go`: delete the two skipped "stores an empty reason as
+- [x] `internal/sms/sms_integration_test.go`: delete the two skipped "stores an empty reason as
   NULL" tests (the behavior is now the opposite); rewrite the skipped `TestRepositoryResolve` for
   §2.1, marked temporary (D18) and limited to the slice 5 carry-over list below; the
   `createMessage` test without `GroupID`; mark the other request-side direct tests temporary. No
