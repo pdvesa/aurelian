@@ -13,6 +13,13 @@ var (
 	ErrRequestTimeout = errors.New("request timeout")
 )
 
+// used only between repository and service (D01).
+var (
+	errNotFound     = errors.New("not found")
+	errForeignKey   = errors.New("foreign key violation")
+	errInvalidInput = errors.New("invalid input")
+)
+
 type ErrorResponse struct {
 	Status  int    `json:"status"`
 	Message string `json:"message"`

@@ -76,7 +76,7 @@ func (a *api) setup() http.Handler {
 	// dryrun is the only provider so far (config refuses any other); a switch on
 	// config.SMS.Provider comes with the first real one (D10).
 	smsGateway := gateway.NewDryrun(a.logger)
-	smsRepo := sms.NewPGXRepository(a.database, a.logger)
+	smsRepo := sms.NewLegacyPGXRepository(a.database, a.logger)
 	smsService := sms.NewService(smsGateway, smsRepo, a.logger)
 	smsHandler := sms.NewHandler(smsService, a.logger)
 
