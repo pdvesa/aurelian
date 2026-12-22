@@ -385,7 +385,7 @@ the §10 keys it uses.
 3. **Repository**, in two branches. The old send path moved to `repository_legacy.go` with
    `Legacy*` names, so the new SQL has the final names (`PGXRepository` in `repository.go`) and
    slice 5 only deletes the legacy file (owner, 2026-12-19).
-   - `feat/sms-outbox-store` (merged by the owner at `4b408b0`, 2026-12-22): `workerStore`
+   - `feat/sms-outbox-store` (merged by the owner at `64e318b`, 2026-12-22): `workerStore`
      (§5, §6, §8: claim, mark, failStale), `recipientResolver` and `outboxStore` (createMessage
      in one transaction, getMessage), with integration tests. The worker SQL, first planned as
      `feat/sms-worker-store`, came in the same branch. `resolveGroups` is a stub there.

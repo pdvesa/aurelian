@@ -464,7 +464,7 @@ comes in `feat/sms-resolve`.
 - [x] Not-found IDs listed twice, and which `group_id` survives dedup: gone with Option 1
   (`missing` lists each ID once; `group_id` is no longer recorded).
 
-From `refactor/return-structs`, done in `feat/sms-outbox-store` (merged by the owner at `4b408b0`):
+From `refactor/return-structs`, done in `feat/sms-outbox-store` (merged by the owner at `64e318b`):
 
 - [x] sms: the three role interfaces are in `repository.go`, next to `PGXRepository` (owner
   2026-12-21).
@@ -472,3 +472,19 @@ From `refactor/return-structs`, done in `feat/sms-outbox-store` (merged by the o
 `feat/sms-outbox-resolve` was deleted unmerged (2026-12-22). Its plan (the lead's resolve changes
 on a side branch, merged into `feat/sms-outbox-store` by the owner) is replaced by
 `feat/sms-resolve` from `main` after the owner's merge.
+
+From `feat/sms-resolve`, done by the owner in `80827da` (`feat/sms-outbox-store`):
+
+- [x] The guards wrap `errInvalidInput` with the function name (D01).
+
+Suggestion done by the owner in `feat/sms-outbox-store` (`64e318b`, 2026-12-22):
+
+- [S34] CI doesn't lint the integration test files (lint; impact: med; effort: S)
+  Why: `.golangci.yml` sets no build tags, so files with `//go:build integration` are skipped in CI. A SQL string concatenation in `internal/sms/repository_integration_test.go` (now `sms_integration_test.go`; `countRows`) went unnoticed until the owner's review (feedback R13, 2026-12-21).
+  Proposal: in `.golangci.yml`, top level, under `version: "2"` (owner-only change):
+  ```yaml
+  run:
+    build-tags:
+      - integration
+  ```
+  Checked 2026-12-22 on `4b408b0`: the config verifies, lint sees the integration files only with it (a planted problem was found only then), and the current files have 0 findings, so CI stays green.

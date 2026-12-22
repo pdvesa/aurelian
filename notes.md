@@ -81,16 +81,15 @@ struct, so check where it's used:
 - [ ] Optional: listen with `net.Listen` first and log `ln.Addr()`, so the real address shows.
 
 ### `feat/sms-resolve` (next; finishes D07 slice 3, design §2.1)
-The owner merges `feat/sms-outbox-store` as it is at `4b408b0` (2026-12-22; code reviewed, the
-integration suite only in part; the full suite was green on it). `resolveGroups` is a stub that returns
-nothing, so a group adds no recipients. Nothing calls the new request-side SQL yet: `cmd/api.go`
+The owner merges `feat/sms-outbox-store` as it is at `64e318b` (2026-12-22; code reviewed, the
+integration suite only in part; the full suite was green on `4b408b0`, after it only error wrapping
+and the lint config changed). `resolveGroups` is a stub that returns nothing, so a group adds no
+recipients. Nothing calls the new request-side SQL yet: `cmd/api.go`
 still uses the legacy send path.
 - [ ] `resolve(ctx, contactIDs, groupIDs, limit)` as in design §2.1, with `errTooMany`. Replaces
   `resolveContacts` and the `resolveGroups` stub.
 - [ ] `GroupID` goes out of `resolvedRecipient` and `newRecipient`; `createMessage` no longer
   writes `group_id` (NULL; the column goes in the migration fix pass).
-- [ ] The guards return `errInvalidInput` bare. Wrap it with the function name like every other
-  repository error (D01, owner 2026-12-22): `fmt.Errorf("markRetry: %w", errInvalidInput)`.
 - [ ] `markSent` refuses an empty provider name with `errInvalidInput` (owner, 2026-12-22): it's
   `gateway.Name()`, so empty is a bug. Its `NULLIF` on `provider_name` goes. An empty provider
   message ID is still stored as NULL: it comes from the provider, and refusing it would leave an
@@ -239,7 +238,7 @@ items when it's merged.
 
 ## Suggestions
 
-Open ones only. Closed and in the archive: S01, S02, S05, S06, S08, S11, S15, S16, S21. S17 is planned above.
+Open ones only. Closed and in the archive: S01, S02, S05, S06, S08, S11, S15, S16, S21, S34. S17 is planned above.
 
 - [S03] CI doesn't check formatting (CI; impact: med; effort: S)
   Why: an unformatted file once sat on main unnoticed (`internal/error/error.go`, deleted since), because CI is green (`.github/workflows/ci.yml` has no gofmt step and golangci-lint has no formatter enabled).
@@ -295,15 +294,6 @@ Open ones only. Closed and in the archive: S01, S02, S05, S06, S08, S11, S15, S1
 - [S33] Parallel worktrees share the golangci-lint cache (agents; impact: low; effort: S)
   Why: lint runs in one agent's worktree print warnings about files in another agent's worktree (seen by three agents on 2026-12-18); the reviewer had to rerun with a private cache to get a clean result. Again 2026-12-22: a lint run on a fresh export warned about a file in a deleted agent worktree (result still correct).
   Proposal: one line in CLAUDE.md's command table: run lint with `GOLANGCI_LINT_CACHE=$PWD/.lintcache` (gitignored) or a per-worktree temp dir. Owner-only if it goes into `.claude/`.
-- [S34] CI doesn't lint the integration test files (lint; impact: med; effort: S)
-  Why: `.golangci.yml` sets no build tags, so files with `//go:build integration` are skipped in CI. A SQL string concatenation in `internal/sms/repository_integration_test.go` (now `sms_integration_test.go`; `countRows`) went unnoticed until the owner's review (feedback R13, 2026-12-21).
-  Proposal: in `.golangci.yml`, top level, under `version: "2"` (owner-only change):
-  ```yaml
-  run:
-    build-tags:
-      - integration
-  ```
-  Checked 2026-12-22 on `4b408b0`: the config verifies, lint sees the integration files only with it (a planted problem was found only then), and the current files have 0 findings, so CI stays green. Owner is adding it (2026-12-22); close S34 when it's on main.
 - [S35] Readability and consistency rule in the agent files (agents; impact: med; effort: S)
   Why: implementers and test writers sometimes drift from the surrounding code style or write code that is hard to read (owner, 2026-12-21). The lead now adds a STYLE block to every brief, but the agent files are what agents always read.
   Proposal: add to `.claude/agents/implementer.md` and `test-engineer.md`: "**Readable and consistent.** Before you push, reread your diff as a reviewer: it should look like the code around it (names, layout, comment style, error wrapping, test shape). Every function should be understandable without explanation. Remove anything clever, generic or unused. Your report names the existing file you matched." Owner-only change.
