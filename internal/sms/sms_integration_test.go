@@ -801,6 +801,9 @@ func TestRepositoryResolve(t *testing.T) {
 		addMember(t, g1, c)
 		addMember(t, g2, b)
 		addMember(t, g2, d)
+		// A bystander nobody asked for, so a query that ignores the IDs would return it.
+		bystander := insertContact(t, "E", "+358400000005")
+		addMember(t, insertGroup(t, "G3"), bystander)
 
 		// B is named directly and is a member of both groups.
 		res, err := testRepo.resolve(ctx, []uuid.UUID{b}, []uuid.UUID{g1, g2}, 1000)
