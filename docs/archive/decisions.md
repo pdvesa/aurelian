@@ -329,7 +329,9 @@ the owner 2026-12-10; briefs are written from it.
 - **Worker:** runs in the API process. It claims one due row per free slot atomically
   (`FOR UPDATE SKIP LOCKED`, which makes several instances safe), sends it and records
   the result, with a fixed number of sends at the same time. **OPEN:** worker pool or semaphore
-  loop, decided before `feat/sms-worker` (design §9). It shares only the logger with the HTTP side, so it can become its own service
+  loop, decided before `feat/sms-worker` (design §9). Decided 2026-12-22 (owner): worker pool.
+  The semaphore loop was rejected: it saves the idle queries (one per worker and poll interval),
+  but cuts `processNext` in two and has to free its slot on every path. It shares only the logger with the HTTP side, so it can become its own service
   later (owner, 2026-12-17; design §9). That covers our part (accepted or rejected by the provider).
   Real delivery outcomes arrive later through the provider's status webhook when there is
   one (D10), and also only update recipient rows.

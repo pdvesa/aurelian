@@ -21,7 +21,7 @@ Tick an item when it's done. The lead moves ticked items to the archive.
 - **Misleading log "contact not found from group"** (`internal/sms/service.go:170`). It compares group
   IDs with contact IDs, so every group is logged as not found. → D07.
 - **`message_recipients.group_id` stores the zero UUID instead of NULL**
-  (`internal/sms/repository.go:218`). Nothing reads it. → D07.
+  (`internal/sms/repository_legacy.go:219`). Nothing reads it. → D07.
 - **`HTTP_TIMEOUT` and `HTTP_SHUTDOWN_TIMEOUT` don't reach the container** (`docker-compose.yml`, found
   in the `feat/sms-gateway` review). The `api` environment doesn't pass them, so values in `.env` do
   nothing there and the defaults apply. → two lines in compose, any small branch.
@@ -40,6 +40,10 @@ Tick an item when it's done. The lead moves ticked items to the archive.
 ## To do, by branch
 
 The order is in `docs/decisions.md` › Planned order.
+
+**Next** (owner, 2026-12-22): `feat/sms-resolve` and `refactor/return-structs`. They share no files,
+so they may run at the same time. Then the worker (slice 4): a worker pool, no semaphore
+(owner, 2026-12-22; design §9).
 
 ### First real gateway (D10)
 - [ ] Choose the provider (owner). Research from 2026-12-15, nothing was sent or signed up for:
@@ -76,25 +80,107 @@ struct, so check where it's used:
   `middleware.Deadline(next, 0, log)` panics at startup.
 - [ ] Optional: listen with `net.Listen` first and log `ln.Addr()`, so the real address shows.
 
+### `feat/sms-resolve` (next; finishes D07 slice 3, design §2.1)
+The owner merges `feat/sms-outbox-store` as it is at `64e318b` (2026-12-22; code reviewed, the
+integration suite only in part; the full suite was green on `4b408b0`, after it only error wrapping
+and the lint config changed). `resolveGroups` is a stub that returns nothing, so a group adds no
+recipients. Nothing calls the new request-side SQL yet: `cmd/api.go`
+still uses the legacy send path.
+- [ ] `resolve(ctx, contactIDs, groupIDs, limit)` as in design §2.1, with `errTooMany`. Replaces
+  `resolveContacts` and the `resolveGroups` stub.
+- [ ] `GroupID` goes out of `resolvedRecipient` and `newRecipient`; `createMessage` no longer
+  writes `group_id` (NULL; the column goes in the migration fix pass).
+- [ ] `markSent` refuses an empty provider name with `errInvalidInput` (owner, 2026-12-22): it's
+  `gateway.Name()`, so empty is a bug. Its `NULLIF` on `provider_name` goes. An empty provider
+  message ID is still stored as NULL: it comes from the provider, and refusing it would leave an
+  SMS that went out as `sending` until `failStale` fails it.
+- [ ] `internal/sms/repository_test.go` is `// REWRITE`: unit tests without a database for
+  `checkNewMessage` (each case breaks exactly one rule) and each guard (zero time, empty reason).
+  `markRetry` and `markFailed` refuse an empty reason since `4b408b0` (owner; corrects the lead's
+  "kept as is" of 2026-12-21).
+- [ ] `internal/sms/sms_integration_test.go`: delete the two skipped "stores an empty reason as
+  NULL" tests (the behavior is now the opposite); rewrite the skipped `TestRepositoryResolve` for
+  §2.1, marked temporary (D18) and limited to the slice 5 carry-over list below; the
+  `createMessage` test without `GroupID`; mark the other request-side direct tests temporary. No
+  `t.Skip` is left afterwards (CLAUDE.md allows only `t.Skip("BUG: ...")`; the skips on `main` are
+  the owner's one-time exception, 2026-12-22).
+
 ### SMS outbox and worker (D07, design in `docs/design/d07-sms-outbox.md`)
 - [ ] `internal/sms/service.go` still imports pgx: translate in the repository (D01).
 - [ ] Before the worker starts for the first time, rebuild the dev database: the old send code can leave
   `pending` rows and zero-UUID `group_id`s behind, and there's no cleanup migration for them (design §4).
-- [ ] Rename the sms types without `DTO` (D03) and remove the `// check consistent naming` markers.
+- [ ] Slice 5 deletes `internal/sms/repository_legacy.go` and its `Legacy*` types (no D03 rename
+  needed for them) and removes the `// check consistent naming` markers.
+- [ ] Slice 5: `errUnavailable` in sms (Postgres `57014` and connection failures → 503, D21 item 2),
+  together with the service and handler that map it (owner, 2026-12-21). Contact and group get it
+  in `fix/http-conformance`.
+- [ ] Slice 5 HTTP integration tests (package `sms_test`): share the one `TestMain` through an
+  `export_test.go` (D18, owner 2026-12-21).
 - [ ] Unit test `deduplicateByPhone`.
 - [ ] Never log or store the provider's raw error text: it can contain the phone number. Today's send
   goroutine does both (`internal/sms/service.go`, found in the `feat/sms-gateway` review); design §7
   covers `error_message`, the worker brief must cover the log line too.
 - [ ] Shutdown: HTTP and worker stop at the same time, so both fit in Docker's 30 s (D13).
+- [ ] Slice 4 brief (silent-failure check of the repository, 2026-12-21): the worker computes
+  `failStale`'s cutoff as now − `SMS_CLAIM_TTL`; a cutoff in the future would silently fail every
+  in-flight send, so a worker test must pin it. The worker always passes `gateway.Name()` to
+  `markSent` (an empty one is refused after `feat/sms-resolve`; until then it's stored as NULL).
+  The worker never passes `staleReason` to `markFailed`.
+- [ ] Slice 5 brief: the service validates first (design §2 steps 1–6). `createMessage`'s
+  `checkNewMessage` only catches bugs (`errInvalidInput`, so 500, D01): zero time, empty body, no
+  recipient, no pending recipient, a recipient without a contact, a status other than
+  `pending`/`failed`, a pending recipient without a number, with an error message or with a number
+  already pending, a failed recipient without an error message. Tests that need a message with no
+  pending recipient (the "none sent" status in §12) can't create it through `createMessage`: claim
+  and `markFailed`, or insert with SQL.
+- [ ] Slice 5: one constant `maxRecipients` (1000, D06) in `service.go`, passed to `resolve` as
+  `limit`; `checkNewMessage` may use the same one.
+- [ ] Slice 5 brief: normalize each number first, then dedup and store that same E.164 string.
+  `checkNewMessage` compares pending numbers as exact text, so two spellings of one number
+  (`+358 40 …` and `+35840…`) both pass it and are both sent.
 - [ ] Write the shutdown tests again. The first ones were dropped on purpose (owner, 2026-12-15).
+- [ ] Slice 5: the request timeout must not turn a saved message into an error reply (owner,
+  2026-12-22). Today `createMessage` commits with the request ctx: if the deadline fires during
+  COMMIT, the client gets an error although the message may be saved and later sent, and a retry
+  sends it twice. How is open: commit with `context.WithoutCancel` plus a short timeout (one
+  more fixed timeout, see the timeout note above), or an idempotency key (S32).
+- [ ] Slice 5: `deriveStatus` and its unit test come back with the service rewrite (owner removed
+  them from slice 3, 2026-12-22); design §5 and §8 unchanged.
+- [ ] Slice 5, carry-over from the temporary direct tests (D18, owner 2026-12-22). The HTTP tests
+  cover these, then the same PR deletes every test marked temporary in the sms integration file:
+  - `resolve`: each contact once (named directly, through one group, through two groups); empty
+    vs unknown group; not-found in request order, each ID once; 1000 contacts pass, 1001 give
+    400 `too many recipients`; a stored number that isn't E.164 is stored `failed`, "invalid
+    number"; unknown sender → 400.
+  - stored rows: `created_at` and `next_attempt_at` from the injected clock, `group_id` NULL,
+    pending rows without an error message, failed rows with one, attempts 0, no claim.
+  - `GET /messages/{id}`: fields, stable order, no number or body in the response, 404.
+  - body: 1028 multi-byte characters reach the fake gateway intact (the response never shows the
+    body); 1029 characters or a NUL byte → 400 before the database.
+- [ ] Migration fix pass (owner, 2026-12-22; number assigned when scheduled, owner's permission
+  per D18): more constraints, e.g. a `failed` row needs `error_message`, a `sent` row needs
+  `provider_name`; drop `message_recipients.group_id`. The owner decides the list.
+- [ ] Test split and file names for sms (owner, open): worker SQL stays in package `sms`, the rest
+  moves to the HTTP tests in `sms_test` (D18).
 
-### `feat/log-status` (S17, approved 2026-12-10)
+### `feat/log-status` (S17, approved 2026-12-10; details in D22)
+Done on the branch (3 commits, with tests), waiting for the owner's PR since 2026-12-21. Tick the
+items when it's merged.
 - [ ] Log the response status. Wrap the `ResponseWriter` in `middleware.Log`.
 - [ ] Request ID (owner, 2026-12-16): always generated by us, never taken from the client. In the log
   line and in the `X-Request-ID` response header. An ID on *every* log line is a later step: the
   `Logger` interface has no `ctx`, so about 50 calls would change.
 - [ ] Readable durations in the JSON log (`duration` and `limit` are nanoseconds today).
 - [ ] Test that `/status` isn't logged.
+
+### `refactor/return-structs` (D03, owner 2026-12-21; next, alongside `feat/sms-resolve`, owner 2026-12-22)
+- [ ] Constructors return the concrete type: contact and group `NewPGXRepository` return
+  `*PGXRepository`, `NewService` returns `*svc` (as `NewHandler` already returns `*handler`).
+  Parameters stay interfaces. `cmd/` needs no change (type inference).
+- sms: `NewService` and `NewLegacyPGXRepository` still return interfaces. They're left to slice 5,
+  which replaces them (the new `sms.NewPGXRepository` already returns `*PGXRepository`).
+- [ ] Not at the same time as `refactor/dto-rename` or `fix/http-conformance` (same contact and
+  group files).
 
 ### `feat/body-limit` (D06)
 - [ ] 64 KiB `http.MaxBytesReader` middleware, 413 `request body too large`. Today Go has no limit
@@ -119,6 +205,8 @@ struct, so check where it's used:
 ### Login (D08)
 - [ ] Tokens per sender, issued from the command line. The `JWTSecret` / `AuthConfig` stubs in
   `config/config.go` are only for a later JWT.
+- [ ] `resolve` (`internal/sms/repository.go`) has no sender scope: any caller can send to any group.
+  With D08 it takes the sender ID and filters `contact_groups.sender_id`.
 
 ### Before the API leaves localhost
 - [ ] Login (D08) and HTTPS in nginx.
@@ -150,7 +238,7 @@ struct, so check where it's used:
 
 ## Suggestions
 
-Open ones only. Closed and in the archive: S01, S02, S05, S06, S08, S11, S15, S16, S21. S17 is planned above.
+Open ones only. Closed and in the archive: S01, S02, S05, S06, S08, S11, S15, S16, S21, S34. S17 is planned above.
 
 - [S03] CI doesn't check formatting (CI; impact: med; effort: S)
   Why: an unformatted file once sat on main unnoticed (`internal/error/error.go`, deleted since), because CI is green (`.github/workflows/ci.yml` has no gofmt step and golangci-lint has no formatter enabled).
@@ -200,3 +288,23 @@ Open ones only. Closed and in the archive: S01, S02, S05, S06, S08, S11, S15, S1
 - [S26] Fuzz tests don't catch false rejections (tests; impact: low; effort: S; not a priority)
   Why: `FuzzPhoneNumber` and `FuzzName` (`internal/validate/validate_test.go`) check properties of *accepted* results only. For a rejected input they check just the error type, never that the input was really invalid, because random input has no way to know.
   Proposal: add generator-style fuzz tests that build valid input from fuzzed parts (e.g. a valid E.164 number plus random allowed formatting between its digits; a name from allowed characters) and assert it's accepted and normalized correctly. Owner, 2026-12-14: note only, not a priority.
+- [S32] Idempotency key for `POST /send_message` (API; impact: med; effort: M)
+  Why: a client that retries after a timeout or a lost connection can't know whether the first request was saved, so the SMS can go out twice (review of `feat/sms-outbox-store`, `internal/sms/repository.go` createMessage commit).
+  Proposal: optional `Idempotency-Key` header stored with a UNIQUE constraint on (sender, key); a repeat returns the first message ID. Needs a migration and a decision; after the worker works.
+- [S33] Parallel worktrees share the golangci-lint cache (agents; impact: low; effort: S)
+  Why: lint runs in one agent's worktree print warnings about files in another agent's worktree (seen by three agents on 2026-12-18); the reviewer had to rerun with a private cache to get a clean result. Again 2026-12-22: a lint run on a fresh export warned about a file in a deleted agent worktree (result still correct).
+  Proposal: one line in CLAUDE.md's command table: run lint with `GOLANGCI_LINT_CACHE=$PWD/.lintcache` (gitignored) or a per-worktree temp dir. Owner-only if it goes into `.claude/`.
+- [S35] Readability and consistency rule in the agent files (agents; impact: med; effort: S)
+  Why: implementers and test writers sometimes drift from the surrounding code style or write code that is hard to read (owner, 2026-12-21). The lead now adds a STYLE block to every brief, but the agent files are what agents always read.
+  Proposal: add to `.claude/agents/implementer.md` and `test-engineer.md`: "**Readable and consistent.** Before you push, reread your diff as a reviewer: it should look like the code around it (names, layout, comment style, error wrapping, test shape). Every function should be understandable without explanation. Remove anything clever, generic or unused. Your report names the existing file you matched." Owner-only change.
+- [S36] Separate test database, or truncate after the last test (tests; impact: low; effort: S) (rejected 2026-12-21: tests never run against production, and a test database should take truncating)
+  Why: integration tests truncate only at the start, so the last run's rows (e.g. a group named 255 × `ä`) stay in the shared dev database.
+- [S37] Implementer reports must show what was committed (agents; impact: med; effort: S)
+  Why: twice an implementer reported a SPEC item as done that wasn't in the commit: R3's FK branch (`feat/sms-outbox-store`, caught by the owner) and N3's pending-with-error-message check (`9d30d69`, caught by the lead). A report written from the brief instead of the diff can't be trusted line by line. N3's cause: a scripted search-and-replace with the wrong indentation matched nothing and failed silently.
+  Proposal: add to `.claude/agents/implementer.md` (report section): "Before reporting, run `git show --stat HEAD` and `git diff <base>...HEAD`, and for each SPEC item quote the hunk that implements it. An item without a hunk is not done. A scripted edit must fail if its pattern doesn't match exactly once." Owner-only change.
+- [S38] Check that each rule has a test that fails without it (tests/agents; impact: high; effort: S)
+  Why: `feat/sms-outbox-store` was green and reviewed several times, yet changing one rule at a time in `internal/sms/repository.go` went unnoticed by every test in 9 of 25 cases (lead, 2026-12-21): `attempts = 1` instead of `+ 1`, a retry resetting attempts, three `NULLIF`s, a `checkNewMessage` check, repeated IDs in `resolve`. The test-engineer's "see each test fail once" changes the test's expectation, which proves the assertion runs, not that a rule is covered. Table cases that break two rules at once hide a missing check.
+  Proposal: the lead runs a short mutation pass (one literal change per SQL guard, counter, `NULLIF` and validation branch, script in the session scratchpad) before asking for a PR on risky branches, and lists surviving mutations as test gaps. Add to `test-engineer.md`: "Each rejected case breaks exactly one rule; the rest of the input stays valid." Owner-only change for the agent file.
+- [S39] `resolveGroups` scans a NULL contact ID into `uuid.UUID` (readability; impact: low; effort: S) (closed 2026-12-22: `resolveGroups` is replaced by design §2.1)
+  Why: `internal/sms/repository.go` › `resolveGroups` relies on `uuid.UUID.Scan(nil)` leaving the value untouched to spot an empty group; a comment explains the trap. It works and a test catches reuse of the variable.
+  Proposal: scan into `uuid.NullUUID` (google/uuid v1.6.0) and skip when `!Valid`, then drop the trap comment. Only if the file is touched again (owner prefers not to rewrite working code).

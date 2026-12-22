@@ -1,8 +1,7 @@
 # D07 design: persistent SMS outbox and worker
 
-Status: **agreed with the owner** (2026-12-10; questions decided in §14), except the form of the
-worker loop, which is **OPEN** (§9, §14.5). Checked
-against the code and corrected 2026-12-16 (§14.4). Written by
+Status: **agreed with the owner** (2026-12-10; questions decided in §14; the form of the worker
+loop on 2026-12-22, §9). Checked against the code and corrected 2026-12-16 (§14.4). Written by
 the lead; briefs for D07 are written from this file. Decisions it implements: D07, D07a, D16, D10,
 D06 (caps), D05 (message rules), D13 (worker shutdown), D21 (status codes), D03 (split
 interfaces), D11 (config).
@@ -37,21 +36,28 @@ Request:
      `len(contact_ids) + len(group_ids)` ≤ 100, else `ErrTooManyRecipients` (400). The limit
      counts the IDs as sent; duplicates are removed after it (D16).
 2. `resolver.senderNumber(ctx, senderID)`: not found → `ErrSenderNotFound` (400, D21).
-3. `resolver.resolve(ctx, contactIDs, groupIDs)` → recipients `[{contact_id, group_id, number}]`
-   plus `notFound{contact_ids, group_ids}`. A group that exists but has no members is
-   *not* "not found"; it just contributes nothing.
+3. `resolver.resolve(ctx, contactIDs, groupIDs, maxRecipients)` → recipients
+   `[{contact_id, number}]`, **each contact once** whether named directly or through any number
+   of groups, plus `notFound{contact_ids, group_ids}` in request order, each ID once. A group
+   that exists but has no members is *not* "not found"; it just contributes nothing. More than
+   1000 contacts → `errTooMany` → `ErrTooManyRecipients` (400), nothing stored (D06, owner
+   2026-12-22). How `resolve` works: §2.1.
 4. Per recipient, before anything is stored:
    - the stored number goes through `validate.PhoneNumber` (D05); not E.164 → recipient is
      stored as `failed`, `error_message = "invalid number"`, never sent;
    - if `SMS_ALLOWED_PREFIXES` is set and the number matches none → stored as `failed`,
      `"destination not allowed"`, never sent; the rest of the message goes out (D06; §14.1).
-5. `deduplicateByPhone` on the sendable recipients (kept from today's code).
-6. Sendable recipients > 1000 → `ErrTooManyRecipients` (400), nothing stored. Zero
-   sendable recipients → `ErrNoValidRecipients` (400, "no valid recipients"), nothing stored.
-7. `outbox.createMessage(ctx, newMessage)`: **one transaction** inserts the `messages` row
+5. `deduplicateByPhone` on the sendable recipients, by the **normalized** number from step 4,
+   and that same normalized text is stored: `checkNewMessage` compares pending numbers as exact
+   text (two contacts can share one phone).
+6. Zero sendable recipients → `ErrNoValidRecipients` (400, "no valid recipients"), nothing
+   stored. (No second cap here: `resolve` already allows at most 1000 contacts.)
+7. `outbox.createMessage(ctx, newMessage, now)`: **one transaction** inserts the `messages` row
    and all recipient rows (sendable ones `pending`, the rest `failed` as above)
-   with a pgx batch inside the transaction. `group_id` is NULL for direct contacts (today
-   the zero UUID is written; Known Bug).
+   with a pgx batch inside the transaction. `group_id` is no longer recorded, always NULL: a
+   contact can come through several groups (owner, 2026-12-22; the column goes in the migration
+   fix pass). The request timeout must not turn a saved message into an error reply (owner,
+   2026-12-22; how is open, see `notes.md`).
 8. Response **202**, `Content-Type: application/json` (D07a, D21):
    ```json
    {"message_id": "uuid", "status": "pending", "status_url": "/messages/uuid",
@@ -64,6 +70,39 @@ Request:
    obsoleted by RFC 9111), so the count lives in the body.
 
 No goroutine is started; nothing is sent on the request path. `/send_sms` is removed (D16).
+
+### 2.1 `resolve` (owner, 2026-12-22)
+
+Three small queries in **one read-only REPEATABLE READ transaction**, so they share one
+snapshot: a group deleted between the queries can't be reported as found but empty. Read-only,
+so it takes no locks and can't fail on conflicts. An empty ID list skips its query.
+
+```sql
+-- 1. groups that exist (an empty group is simply found)
+SELECT id FROM contact_groups WHERE id = ANY($1)
+
+-- 2. direct contacts that exist
+SELECT id FROM contacts WHERE id = ANY($1)
+
+-- 3. every contact once, named directly or through any group
+SELECT id, number FROM contacts WHERE id = ANY($1)
+UNION
+SELECT c.id, c.number
+FROM contact_group_members m
+JOIN contacts c ON c.id = m.contact_id
+WHERE m.group_id = ANY($2)
+LIMIT $3          -- limit + 1, so "more than limit" is visible
+```
+
+- More than `limit` rows → `errTooMany`. The `+ 1` stays inside the repository; the service passes
+  `maxRecipients` (1000, D06) and only sees the sentinel.
+- The not-found lists come from queries 1 and 2 in Go (`missing`): request order, each ID once.
+- Numbers come back as stored; the service validates them (step 4).
+- Only what comes back is bounded: the database still reads every member row of the requested
+  groups (`UNION` needs them all). Fine at this scale; a hard bound on database work would need
+  a group size cap.
+- With D08, `resolve` takes the sender ID, and queries 1 and 3 filter on
+  `contact_groups.sender_id`.
 
 ## 3. `GET /messages/{id}` (D07a)
 
@@ -108,31 +147,33 @@ Not in the schema yet: webhook fields (`delivery_status`, `delivery_updated_at`,
 
 | File | Contents |
 |---|---|
-| `error.go` | repo sentinels `errNotFound`, `errUnavailable` (D01, D21); API sentinels below |
-| `service.go` | `recipientResolver` and `outboxStore` interfaces (consumer side, D03); `sendMessage`, `getMessage`; request types and `validate()` |
-| `worker.go` | `workerStore` and `smsGateway` interfaces; `worker`, `NewWorker`, `Run` (exported, `main` calls them), `processNext`, `recoverStale` |
-| `repository.go` | one type implements all three interfaces; all SQL (name in the brief, §13 slice 3) |
+| `error.go` | repo sentinels `errNotFound`, `errForeignKey`, `errInvalidInput` (refused before the database, 500) and `errTooMany` (`resolve` over `limit`); `errUnavailable` comes in slice 5 with the 503 mapping (D01, D21, owner 2026-12-21); API sentinels below |
+| `service.go` | `smsGateway` interface (implemented in another package, D03); `sendMessage`, `getMessage`, `deriveStatus` (back with the slice 5 service, owner 2026-12-22); request types and `validate()`; `NewService` returns the concrete type (D03) |
+| `worker.go` | `worker`, `NewWorker`, `Run` (exported, `main` calls them), `processNext`, `recoverStale` |
+| `repository.go` | the three role interfaces `workerStore`, `recipientResolver`, `outboxStore` next to `PGXRepository`, which implements them (D03); all SQL |
+| `repository_legacy.go` | the old send path (`LegacyPGXRepository`, `Legacy*` types) until slice 5 deletes it |
 | `handlers.go` | `SendMessage` (`POST /send_message`), `GetMessage` (`GET /messages/{id}`) |
 
 The gateways are in their own package, `internal/gateway` (D10): the types `Message` and `Result`,
 the sentinels `ErrRetryable`, `ErrPermanent` and `ErrUnknown`, and one file per provider. The
-`smsGateway` interface is in `service.go` until the worker takes over the sending, then in
-`worker.go`. Constructors panic on nil (D03).
+`smsGateway` interface stays in `sms` (its implementations are in another package): in
+`service.go` until the worker takes over the sending, then in `worker.go`. Constructors return
+the concrete type and panic on nil (D03).
 
-Interfaces (unexported, each in the file that uses it):
+Role interfaces (unexported, in `repository.go` next to `PGXRepository`, D03). The service gets
+`recipientResolver` and `outboxStore`, the worker only `workerStore`, so the worker can't create or
+read messages:
 ```go
-// service.go
 type recipientResolver interface {
     senderNumber(ctx context.Context, senderID uuid.UUID) (string, error)
-    resolve(ctx context.Context, contactIDs, groupIDs []uuid.UUID) (resolved, error)
+    resolve(ctx context.Context, contactIDs, groupIDs []uuid.UUID, limit int) (resolved, error) // §2.1; errTooMany over limit
 }
 
 type outboxStore interface {
-    createMessage(ctx context.Context, m newMessage) (uuid.UUID, error)
+    createMessage(ctx context.Context, m newMessage, now time.Time) (uuid.UUID, error) // now: caller's clock (§12)
     getMessage(ctx context.Context, id uuid.UUID) (messageView, error)
 }
 
-// worker.go
 type workerStore interface {
     claimNext(ctx context.Context, now time.Time) (claimedRecipient, error) // errNotFound: nothing due
     markSent(ctx context.Context, id uuid.UUID, now time.Time, provider, providerMsgID string) error
@@ -171,8 +212,7 @@ when several copies of the program run. All worker SQL takes `now` as a paramete
 Claims **one** recipient, sends it and saves the result. At most `SMS_WORKER_CONCURRENCY` run at
 the same time. A row is only claimed when it can be sent right away, so a slow send never holds
 up other claimed rows. Rows nobody has claimed stay `pending` and survive a restart or crash.
-These steps are the same for both loops in §9. With the semaphore loop, steps 1–2 run in the
-loop and step 3 in a goroutine, so the function is cut in two there.
+Each worker of the pool (§9) calls it again and again.
 
 1. If `ctx` is done, return `false` (no new claims on shutdown).
 2. `claimNext` with `context.WithTimeout(context.WithoutCancel(ctx), 5s)`. Nothing due →
@@ -194,23 +234,22 @@ loop and step 3 in a goroutine, so the function is cut in two there.
 
    `backoff(n) = min(30s · 2^(n−1), 15 min)`. `error_message` never contains the phone
    number, the body or the provider's response text (personal data, size); at most 1028
-   characters.
+   characters. The worker cuts reasons and the provider's ID to the column length (1028, by
+   characters) and drops NUL bytes before `mark…`: otherwise the update fails, and a sent SMS later
+   shows as "claim expired" (worker-store review, 2026-12-18). The real gateway checks the
+   provider's ID too. `markSent` refuses an empty provider name (`errInvalidInput`, a bug), but
+   stores an empty provider ID as NULL: the SMS went out, and refusing it would later show it as
+   "claim expired" (owner, 2026-12-22).
 4. Return `true`.
 
 ## 8. Message status (derived) and stale claims
 
 **Message status is derived on lookup, never stored** (owner, 2026-12-10). The worker,
 retries, stale recovery and later the webhooks only ever write recipient rows; there is no
-second copy to keep in sync. `getMessage` computes it with the recipients:
-```sql
-SELECT CASE
-  WHEN count(*) = 0                                                THEN 'failed'
-  WHEN count(*) FILTER (WHERE status IN ('pending','sending')) > 0 THEN 'pending'
-  WHEN count(*) FILTER (WHERE status = 'sent') = count(*)          THEN 'sent'
-  WHEN count(*) FILTER (WHERE status = 'sent') = 0                 THEN 'failed'
-  ELSE 'partial' END
-FROM message_recipients WHERE message_id = $1
-```
+second copy to keep in sync. The repository's `getMessage` reads the recipients once and
+returns them as they are; the service derives the status from those same rows (`deriveStatus`
+in `service.go`, a business rule, owner 2026-12-21), so the status and the recipient list in one
+response always agree (two separate queries could disagree when the worker writes in between).
 Rule (§14.2): any recipient still `pending`/`sending` → `pending`; all `sent` → `sent`;
 none `sent` → `failed`; otherwise `partial`. A message without recipients is `failed`: the new
 code can't create one, but today's code saves the message and its recipients separately, so
@@ -220,6 +259,14 @@ old ones can exist. Recipients stored as `failed` at creation
 message (D06) through the `message_id` index. If filtering or listing messages by status
 is ever needed at scale, add a cached column or index then, not before.
 
+**Rule: a result is only recorded on a row that is still `sending`** (lead, 2026-12-18), with one
+exception. `markRetry` and `markFailed` have `WHERE id = $1 AND status = 'sending'` and return
+`errNotFound` when nothing changed: a slow send may have been failed by `failStale` in the
+meantime, and a late retry must not bring it back. `markSent` also accepts a row that `failStale`
+failed (`status = 'failed'` with exactly its reason): the SMS did go out and was paid for, and the
+provider message ID is needed for webhooks. It can't cause a resend, because only `pending` rows
+are claimed (owner, 2026-12-21). Any other late result: the worker logs it and moves on.
+
 **Rule: `claimed_at` is set exactly while a row is `sending`.** `claimNext` sets it; `markSent`,
 `markRetry`, `markFailed` and `failStale` clear it. The database enforces it with a CHECK constraint
 (§4), so a forgotten clear fails at once, and the integration tests check `claimed_at` after each
@@ -227,27 +274,26 @@ transition.
 
 `recoverStale(ctx) (int, error)`: `failStale(now − SMS_CLAIM_TTL)` sets `sending` rows
 (it filters on `status` and `claimed_at` both) with an older `claimed_at` to `failed`, `"outcome unknown: claim expired"`, clears
-`claimed_at`, and returns how many. A stale claim is never resent (the process may have
+`claimed_at`, and returns how many. Every instance uses its own clock: one running more than about
+`SMS_CLAIM_TTL` − 20 s (100 s with the defaults) ahead fails other instances' sends while they're
+still running. Never a double send, and a late success is still recorded (§8 rule above), but a send that
+fails late keeps the stale reason. Keep the clocks in sync (NTP).
+A stale claim is never resent (the process may have
 died after the provider accepted it).
 
 ## 9. Run loop and lifecycle (D13)
 
-`Run(ctx) error` calls `recoverStale` once and then every 30 s, runs the sending loop until `ctx`
-is done, and then waits for all running sends. After an error (logged) or when nothing is due,
-the loop waits one poll interval (`select` on `ctx.Done()` and a timer).
+`Run(ctx) error` calls `recoverStale` once and then every 30 s, starts the workers until `ctx`
+is done, and then waits for all running sends. A worker that finds nothing due or gets an error
+(logged) waits one poll interval (`select` on `ctx.Done()` and a timer).
 
-**OPEN: the form of the loop.** The owner decides before slice 4 (§13):
-
-| | Worker pool | Semaphore loop |
-|---|---|---|
-| How | `SMS_WORKER_CONCURRENCY` goroutines, each calls `processNext` again and again | one loop: wait for a free slot, claim one row, send it in a new goroutine, which frees the slot |
-| Idle | one small query per worker and poll interval (10 per second) | one query per poll interval |
-| Code | each worker is a plain loop | the slot must be freed on every path: nothing due, claim error, panic |
-
-Both claim one row per free slot and have the same limit, crash behaviour and shutdown. The
-schema, the SQL, the store interface and the settings don't depend on the choice. With the
-semaphore, the slot must be taken **before** the claim: otherwise claimed rows wait, and a crash
-marks them `failed` without sending them.
+**The loop is a worker pool, no semaphore** (owner, 2026-12-22): `SMS_WORKER_CONCURRENCY`
+goroutines, each calling `processNext` again and again. Each worker is a plain loop, and
+`processNext` stays one function, the single-pass test seam (§12). Cost: while idle, one small
+query per worker and poll interval (10 per second with the defaults) on the partial due-rows
+index. Rejected: a semaphore loop (one loop waits for a free slot, claims a row and sends it in
+a new goroutine). It saves the idle queries, but cuts `processNext` in two, and the slot must be
+freed on every path (nothing due, claim error, panic).
 
 `main` starts `go worker.Run(ctx)` with the signal context and a `done` channel. The signal
 stops the HTTP server and the worker **at the same time**: `server.Shutdown`
@@ -301,7 +347,8 @@ copies × `SMS_WORKER_CONCURRENCY`, which matters if the provider limits it.
 | `ErrMessageNotFound` | 404 | `message not found` |
 | `ErrServiceUnavailable` | 503 | `service temporarily unavailable` (D21) |
 
-413 comes from `feat/body-limit` (D06).
+413 comes from `feat/body-limit` (D06). The repository's `errInvalidInput` has no case of its
+own: it's a caller bug and falls through to 500 (D01, owner 2026-12-22).
 
 ## 12. Testing
 
@@ -335,16 +382,18 @@ the §10 keys it uses.
 1. **D10 gateway** (`feat/sms-gateway`, done in #42): `internal/gateway` with the dry-run gateway, delete
    the old gateways (the sentinels come with slice 4); adapt today's send goroutine to the new interface so nothing breaks.
 2. **Schema:** done in the migration baseline (§4).
-3. **Repository**, in two branches. The methods go on a new type, because today's `PGXRepository`
-   already has a `createMessage`; slice 5 deletes the old type and its DTOs.
-   - `feat/sms-worker-store` first: `workerStore` (§5, §6, §8: claim, mark, failStale), with
-     integration tests.
-   - `feat/sms-outbox-store`: `recipientResolver` and `outboxStore` (createMessage in one
-     transaction, getMessage with the derived status).
-4. **Worker** (`feat/sms-worker`): §7, §8 (`recoverStale`) and `Run` from §9, with tests. The
-   form of the loop must be decided first (§9). `main`
+3. **Repository**, in two branches. The old send path moved to `repository_legacy.go` with
+   `Legacy*` names, so the new SQL has the final names (`PGXRepository` in `repository.go`) and
+   slice 5 only deletes the legacy file (owner, 2026-12-19).
+   - `feat/sms-outbox-store` (merged by the owner at `64e318b`, 2026-12-22): `workerStore`
+     (§5, §6, §8: claim, mark, failStale), `recipientResolver` and `outboxStore` (createMessage
+     in one transaction, getMessage), with integration tests. The worker SQL, first planned as
+     `feat/sms-worker-store`, came in the same branch. `resolveGroups` is a stub there.
+   - `feat/sms-resolve`: `resolve` as in §2.1, and the unit tests (`notes.md`).
+4. **Worker** (`feat/sms-worker`): §7, §8 (`recoverStale`) and `Run` from §9, with tests. A
+   worker pool (§9). `main`
    does **not** start it yet: today's goroutine sends the same `pending` rows, so every message
-   would go out twice. Needs `feat/sms-worker-store`; `fix/db-pool-timeouts` is done (#45).
+   would go out twice. Needs the worker SQL (in `main` since `feat/sms-outbox-store`); `fix/db-pool-timeouts` is done (#45).
 5. **API switch** (`feat/send-message`): §2, §3, D16 route and body, remove the goroutine
    and `/send_sms`, start the worker in `main` with its own DB pool and the shutdown from §9, update the UI console
    and README; plus the second migration (§4).
@@ -368,6 +417,7 @@ the §10 keys it uses.
 4. **Corrections after checking the code** (owner, 2026-12-16): claim only what is sent right
    away, no `SMS_WORKER_BATCH` (§7); a message without recipients is `failed` (§8); the real
    gateway comes last (§13).
-5. **OPEN: worker pool or semaphore loop** (§9). Decided so far (owner, 2026-12-17): not one loop
-   that claims 10 and waits for all of them, because one slow send holds up the other nine.
+5. **Worker pool, no semaphore** (owner, 2026-12-22; §9): `SMS_WORKER_CONCURRENCY` goroutines,
+   each calling `processNext` in a loop. Rejected: the semaphore loop (§9), and (2026-12-17) one
+   loop that claims 10 and waits for all of them, because one slow send holds up the other nine.
 6. **The worker stays in the API process for now, ready to be split off** (owner, 2026-12-17, §9).

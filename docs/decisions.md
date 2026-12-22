@@ -24,7 +24,7 @@ Numbers are stable. A replaced decision stays in the file marked "superseded by 
 | D04 | Error handling and error responses | ACCEPTED |
 | D05 | Input validation and sanitizing | ACCEPTED |
 | D06 | Request size and fan-out limits | ACCEPTED |
-| D07 | Persistent SMS outbox and worker | ACCEPTED (form of the worker loop OPEN) |
+| D07 | Persistent SMS outbox and worker | ACCEPTED |
 | D08 | Authentication and resource ownership | ACCEPTED (direction) |
 | D09 | Test console UI | ACCEPTED (in effect) |
 | D10 | SMS gateway interface and providers | ACCEPTED |
@@ -39,17 +39,23 @@ Numbers are stable. A replaced decision stays in the file marked "superseded by 
 | D19 | SMS encoding and segment counting | DEFERRED |
 | D20 | Recipients from an external system | DEFERRED |
 | D21 | HTTP protocol conformance | ACCEPTED |
+| D22 | The request log line | ACCEPTED |
 
 ---
 
 ## D01: Driver errors are translated in the repository (ACCEPTED)
 
-- Only `repository.go` files, `internal/repository` and `internal/testutil` import
-  `github.com/jackc/pgx/**`. Services and handlers never do, so they don't depend on the driver.
+- Only the files that hold SQL (`repository.go`; in sms also `repository_legacy.go` until D07
+  slice 5 deletes it), `internal/repository` and `internal/testutil` import `github.com/jackc/pgx/**`.
+  Services and handlers never do, so they don't depend on the driver.
 - Each domain's `error.go` has unexported sentinels, used only between repository and service:
   - `errNotFound`: `pgx.ErrNoRows`, or 0 rows affected on UPDATE/DELETE by ID
   - `errForeignKey`: pg error code `23503`
   - `errUnique`: pg error code `23505` (only once a UNIQUE constraint exists)
+  - sms only: `errInvalidInput`, input the repository refuses before touching the database (a
+    caller bug, so the service lets it become **500**, never 400; owner 2026-12-22), and
+    `errTooMany`, more contacts than `resolve`'s `limit` (the service maps it to
+    `ErrTooManyRecipients`, D06)
 - The repository wraps as `fmt.Errorf("<funcName>: %w", errNotFound)`. Context errors
   (`context.DeadlineExceeded`, `context.Canceled`) pass through unchanged.
 - The service maps `errNotFound` to `Err<Entity>NotFound`, and `errForeignKey` to
@@ -72,9 +78,17 @@ Numbers are stable. A replaced decision stays in the file marked "superseded by 
 
 - handler → service → repository inside one package. Handlers decode, parse path IDs with
   `uuid.Parse`, call the service and encode. Business rules live in the service.
-- Interfaces are unexported and defined where they're used. Constructors panic on nil
-  dependencies, so nothing nil reaches a request or a goroutine. Still missing in
-  `middleware.Log`: add it when a branch touches it.
+- **Interfaces** are unexported and sit next to the type that implements them (`repository` in
+  `repository.go`, `service` in `service.go`). Exception: an interface for a type from *another*
+  package sits where we use it (`smsGateway` in `sms`, implemented by `internal/gateway`), because
+  that package must not import ours (owner, 2026-12-21).
+- **Names:** plain `repository` / `service` when a type has one role. Role names when one type
+  has several (sms: `recipientResolver`, `outboxStore`, `workerStore`) (owner, 2026-12-21).
+- **Constructors return the concrete type** (`*PGXRepository`), not the interface; their
+  parameters are interfaces. Today contact, group and the legacy sms code still return
+  interfaces: `refactor/return-structs` after the sms outbox PR (owner, 2026-12-21).
+- Constructors panic on nil dependencies, so nothing nil reaches a request or a goroutine. Still
+  missing in `middleware.Log`: add it when a branch touches it.
 - **New** repository methods take explicit arguments (IDs, strings, or a small parameter struct
   from `repository.go`), not request types. The existing ones that take request types stay until
   D08 changes them (owner).
@@ -160,9 +174,10 @@ it first. Trimming and checking in one place keeps them in the right order for e
   **413** `request body too large`; each `handleError` gets an `ErrBodyTooLarge` case before
   `ErrInvalidJSON`. Not done yet: `feat/body-limit`. nginx may set the same limit, but the Go one
   stays, so the API protects itself without nginx.
-- `POST /send_message`: at most **100** IDs in the request and **1000** unique recipients after
-  expanding groups. Over either: 400 `ErrTooManyRecipients` (`too many recipients`), nothing is
-  stored.
+- `POST /send_message`: at most **100** IDs in the request and **1000** unique contacts after
+  expanding groups, counted by `resolve` before any number is validated (owner, 2026-12-22; it
+  used to count unique valid numbers). Over either: 400 `ErrTooManyRecipients`
+  (`too many recipients`), nothing is stored.
 - `SMS_ALLOWED_PREFIXES` (comma-separated, e.g. `+358`) limits where SMS can go, checked before
   anything is stored. Unset: everything is allowed, with a warning at startup.
 
@@ -181,7 +196,8 @@ it. In short:
 - **Worker:** runs in the API process and claims one due row per free slot
   (`FOR UPDATE SKIP LOCKED`, safe with several instances), sends it and records the result. It
   shares only the logger with the HTTP side, so it can become its own service later (owner).
-- **OPEN:** worker pool or semaphore loop. The owner decides before `feat/sms-worker` (design §9).
+- **Worker pool, no semaphore** (owner, 2026-12-22): `SMS_WORKER_CONCURRENCY` goroutines, each
+  calls `processNext` in a loop, so it stays one function to test (design §9).
 - **Status is derived, not stored** (owner): `GET /messages/{id}` works it out from the
   recipients: `pending`, `sent` (all), `failed` (none) or `partial` (some).
 - **Never twice:** an unclear outcome is `failed`, not resent. Retries only when the provider
@@ -371,6 +387,25 @@ Decided by the owner. Ships with D07, together with the UI console change.
 - Integration tests run against the shared Postgres, always through `flock /tmp/aurelian-db.lock`.
   Handler error paths and pure logic get unit tests with stub repositories. SMS uses a fake
   gateway and an injected clock, never the network.
+- **Unit tests inside the package, integration tests in their own package** (`<pkg>_test`, owner,
+  2026-12-18): integration tests check the code from outside. Exceptions, each with a comment at the
+  top of the file: the SMS SQL (`internal/sms/sms_integration_test.go` for now, unexported
+  methods, and races like SKIP LOCKED need a direct test), and `cmd/` (`package main` can't be
+  imported).
+- **Test each behavior once, at the highest level that can see it** (owner, 2026-12-22), for sms:
+  - public API (`sms_test`, from slice 5): everything the request side does (`resolve`, the sender
+    lookup, the stored recipients, `GET /messages/{id}`, the derived status);
+  - direct SQL (`sms`): only what the API can't reach: the worker SQL, and `createMessage`'s
+    rollback and foreign-key race;
+  - unit tests without a database: pure logic and the guards that refuse input before the database.
+
+  Until slice 5's HTTP tests exist, the request-side SQL keeps direct tests, each marked
+  temporary with a comment. Slice 5 covers their list (`notes.md`) over HTTP and deletes them in
+  the same PR. File names for the split are still open (owner).
+- **One `TestMain` per directory** (owner, 2026-12-21): `<pkg>` and `<pkg>_test` build into one
+  test binary, and Go rejects a second `TestMain`. Where both have integration tests (sms from
+  slice 5), the `TestMain` stays in `<pkg>` and an `export_test.go` (integration tag) hands the
+  pool to `<pkg>_test`, e.g. `sms.TestPool()`.
 - Every brief's DONE WHEN contains: `gofmt -l .`, `go build ./...`, `go vet ./...`,
   `golangci-lint run`, `go test -race ./...`, and
   `flock /tmp/aurelian-db.lock go test -count=1 -p 1 -tags integration ./internal/<pkg>/...`.
@@ -445,14 +480,34 @@ timestamps.
 
 ---
 
+## D22: The request log line (ACCEPTED)
+
+S17, approved by the owner on 2026-12-10; details by the lead, 2026-12-21. Branch `feat/log-status`.
+
+- **One line per request** from `middleware.Log`, at Info: `method`, `path`, `status`, `duration`,
+  `request_id`. `/status` is not logged (health check noise). No query string, no body.
+- **Status** comes from a small `ResponseWriter` wrapper. A handler that writes nothing gets 200,
+  as net/http sends. The wrapper has `Unwrap()`, so `http.ResponseController` still works.
+- **Request ID:** a new UUID per request, always ours, never taken from the client (owner,
+  2026-12-16). Sent back in the `X-Request-ID` header on every response, `/status` included. An ID
+  on *every* log line is a later step: the `Logger` interface has no `ctx`.
+- **Durations** in the JSON log are Go duration strings (`"1.234ms"`), not nanoseconds. One
+  `ReplaceAttr` in `internal/logging` does it for every duration attribute (`duration`, the
+  deadline's `limit`). The debug (tint) output is already readable.
+
+---
+
 ## Planned order
 
-Updated 2026-12-17. **SMS sending comes first, then the infra it needs** (owner). Everything else
+Updated 2026-12-22. **SMS sending comes first, then the infra it needs** (owner). Everything else
 waits until real SMS work.
 
 1. **SMS, in this order:**
-   - the D07 slices: the worker's SQL, then the request side's SQL, the worker, `POST /send_message`
+   - the D07 slices: the worker's and the request side's SQL (`feat/sms-outbox-store`, merged
+     2026-12-22 with `resolve` stubbed), then `feat/sms-resolve`, the worker, `POST /send_message`
      (the schema is in the migration baseline)
+   - next to `feat/sms-resolve` (owner, 2026-12-22): `refactor/return-structs` (D03, contact and
+     group; no files shared with sms)
    - the first real gateway, last (owner): until `POST /send_message` there is no recipient limit,
      and these messages cost money. Provider **open**: Finnish operators block unregistered senders
      since 2026-11-02, so Twilio needs a registered sender first. Candidate: SMSGate, an Android
