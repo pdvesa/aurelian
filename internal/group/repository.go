@@ -34,6 +34,8 @@ type repository interface {
 	listContact(ctx context.Context, id uuid.UUID) ([]ContactDTO, error)
 }
 
+var _ repository = (*PGXRepository)(nil)
+
 type PGXRepository struct {
 	db  *pgxpool.Pool
 	log logging.Logger
@@ -57,7 +59,7 @@ type ContactDTO struct {
 	Number string    `json:"number"`
 }
 
-func NewPGXRepository(db *pgxpool.Pool, log logging.Logger) repository {
+func NewPGXRepository(db *pgxpool.Pool, log logging.Logger) *PGXRepository {
 	if db == nil || log == nil {
 		panic("no nils please")
 	} // could use default logger if nil

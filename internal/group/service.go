@@ -23,6 +23,8 @@ type service interface {
 	listContact(ctx context.Context, id uuid.UUID) ([]ContactDTO, error)
 }
 
+var _ service = (*svc)(nil)
+
 type svc struct {
 	repo repository
 	log  logging.Logger
@@ -64,7 +66,7 @@ func (r *UpdateGroupRequest) validate() error {
 	return nil
 }
 
-func NewService(r repository, l logging.Logger) service {
+func NewService(r repository, l logging.Logger) *svc {
 	if r == nil || l == nil {
 		panic("no nils please")
 	} // could use default logger if nil
