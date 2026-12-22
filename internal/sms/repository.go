@@ -27,7 +27,7 @@ type workerStore interface {
 // recipientResolver is what the send service uses to turn IDs into numbers (D07 design §2).
 type recipientResolver interface {
 	senderNumber(ctx context.Context, senderID uuid.UUID) (string, error)
-	resolve(ctx context.Context, contactIDs, groupIDs []uuid.UUID) (resolved, error)
+	resolve(ctx context.Context, contactIDs, groupIDs []uuid.UUID, limit int) (resolved, error)
 }
 
 // outboxStore is what the send service uses to save and read messages (D07 design §2, §3).
@@ -81,10 +81,9 @@ type claimedRecipient struct {
 	Attempts  int
 }
 
-// resolvedRecipient is one number to send to. GroupID is uuid.Nil for a contact named directly.
+// resolvedRecipient is one contact and the number to send to.
 type resolvedRecipient struct {
 	ContactID uuid.UUID
-	GroupID   uuid.UUID
 	Number    string
 }
 
@@ -95,11 +94,10 @@ type resolved struct {
 	NotFoundGroupIDs   []uuid.UUID
 }
 
-// newRecipient is a recipient to save. GroupID is uuid.Nil for a contact named
-// directly. Status is 'pending' or 'failed'; ErrorMessage is only set for 'failed'.
+// newRecipient is a recipient to save. Status is 'pending' or 'failed';
+// ErrorMessage is only set for 'failed'.
 type newRecipient struct {
 	ContactID    uuid.UUID
-	GroupID      uuid.UUID
 	Number       string
 	Status       string
 	ErrorMessage string
@@ -333,84 +331,144 @@ func (repo *PGXRepository) senderNumber(ctx context.Context, senderID uuid.UUID)
 	return number, nil
 }
 
-// resolve turns contact and group IDs into numbers. It does not remove duplicates.
-// A group without members is found, it just adds no recipients.
+// resolve turns contact and group IDs into numbers, each contact once. More than
+// limit contacts returns errTooMany. A group without members is found, it just adds
+// no recipients.
 // Recipients can be empty for valid input (every ID unknown, or only empty groups): the caller must check.
-func (repo *PGXRepository) resolve(ctx context.Context, contactIDs, groupIDs []uuid.UUID) (resolved, error) {
-	res := resolved{
-		Recipients:         make([]resolvedRecipient, 0),
-		NotFoundContactIDs: make([]uuid.UUID, 0),
-		NotFoundGroupIDs:   make([]uuid.UUID, 0),
-	}
+func (repo *PGXRepository) resolve(ctx context.Context, contactIDs, groupIDs []uuid.UUID, limit int) (resolved, error) {
+	const groupsQuery = `
+		SELECT id
+		FROM contact_groups
+		WHERE id = ANY($1)`
 
-	if len(contactIDs) > 0 {
-		contacts, notFound, err := repo.resolveContacts(ctx, contactIDs)
-		if err != nil {
-			return resolved{}, fmt.Errorf("resolve: contacts: %w", err)
-		}
-		res.Recipients = append(res.Recipients, contacts...)
-		res.NotFoundContactIDs = append(res.NotFoundContactIDs, notFound...)
-	}
+	const contactsQuery = `
+		SELECT id
+		FROM contacts
+		WHERE id = ANY($1)`
 
-	if len(groupIDs) > 0 {
-		groupMembers, notFound, err := repo.resolveGroups(ctx, groupIDs)
-		if err != nil {
-			return resolved{}, fmt.Errorf("resolve: groups: %w", err)
+	// UNION keeps each contact once, however many ways it was named.
+	const recipientsQuery = `
+		SELECT id, number FROM contacts WHERE id = ANY($1)
+		UNION
+		SELECT c.id, c.number
+		FROM contact_group_members m
+		JOIN contacts c ON c.id = m.contact_id
+		WHERE m.group_id = ANY($2)
+		LIMIT $3`
+
+	var res resolved
+	// One snapshot for all three queries, so a group deleted between them can't be
+	// reported as found but empty.
+	opts := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
+	err := pgx.BeginTxFunc(ctx, repo.db, opts, func(tx pgx.Tx) error {
+		var foundGroups, foundContacts []uuid.UUID
+		var err error
+
+		if len(groupIDs) > 0 {
+			foundGroups, err = queryIDs(ctx, tx, groupsQuery, groupIDs)
+			if err != nil {
+				return fmt.Errorf("groups: %w", err)
+			}
 		}
-		res.Recipients = append(res.Recipients, groupMembers...)
-		res.NotFoundGroupIDs = append(res.NotFoundGroupIDs, notFound...)
+
+		if len(contactIDs) > 0 {
+			foundContacts, err = queryIDs(ctx, tx, contactsQuery, contactIDs)
+			if err != nil {
+				return fmt.Errorf("contacts: %w", err)
+			}
+		}
+
+		rows, err := tx.Query(ctx,
+			recipientsQuery,
+			contactIDs, //$1
+			groupIDs,   //$2
+			limit+1,    //$3 one extra row shows there are more than limit
+		)
+		if err != nil {
+			return fmt.Errorf("recipients: %w", err)
+		}
+		defer rows.Close()
+
+		res.Recipients = make([]resolvedRecipient, 0)
+		for rows.Next() {
+			var r resolvedRecipient
+			err = rows.Scan(
+				&r.ContactID,
+				&r.Number,
+			)
+			if err != nil {
+				return fmt.Errorf("scan recipient: %w", err)
+			}
+			res.Recipients = append(res.Recipients, r)
+		}
+		err = rows.Err()
+		if err != nil {
+			return fmt.Errorf("recipients rows: %w", err)
+		}
+
+		if len(res.Recipients) > limit {
+			return errTooMany
+		}
+
+		res.NotFoundContactIDs = missing(contactIDs, foundContacts)
+		res.NotFoundGroupIDs = missing(groupIDs, foundGroups)
+
+		return nil
+	})
+	if err != nil {
+		return resolved{}, fmt.Errorf("resolve: %w", err)
 	}
 
 	return res, nil
 }
 
-// resolveContacts returns the numbers of the contacts that exist and the IDs that
-// don't, in request order.
-func (repo *PGXRepository) resolveContacts(ctx context.Context, ids []uuid.UUID) (found []resolvedRecipient, notFound []uuid.UUID, err error) {
-	const query = `
-		SELECT id, number
-		FROM contacts
-		WHERE id = ANY($1)`
-
-	rows, err := repo.db.Query(ctx,
+// queryIDs runs a query that takes a list of IDs and returns one ID per row.
+func queryIDs(ctx context.Context, tx pgx.Tx, query string, ids []uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := tx.Query(ctx,
 		query,
 		ids, //$1
 	)
 	if err != nil {
-		return nil, nil, fmt.Errorf("resolveContacts: %w", err)
+		return nil, fmt.Errorf("queryIDs: %w", err)
 	}
 	defer rows.Close()
 
-	seen := make(map[uuid.UUID]bool, len(ids))
+	found := make([]uuid.UUID, 0, len(ids))
 	for rows.Next() {
-		var r resolvedRecipient
+		var id uuid.UUID
 		err = rows.Scan(
-			&r.ContactID,
-			&r.Number,
+			&id,
 		)
 		if err != nil {
-			return nil, nil, fmt.Errorf("resolveContacts: scan: %w", err)
+			return nil, fmt.Errorf("queryIDs: scan: %w", err)
 		}
-		seen[r.ContactID] = true
-		found = append(found, r)
+		found = append(found, id)
 	}
 	err = rows.Err()
 	if err != nil {
-		return nil, nil, fmt.Errorf("resolveContacts: rows: %w", err)
+		return nil, fmt.Errorf("queryIDs: rows: %w", err)
 	}
 
-	for _, id := range ids {
+	return found, nil
+}
+
+// missing returns the requested IDs that are not in found, in request order, each
+// once. Never nil.
+func missing(requested, found []uuid.UUID) []uuid.UUID {
+	seen := make(map[uuid.UUID]bool, len(requested))
+	for _, id := range found {
+		seen[id] = true
+	}
+
+	notFound := make([]uuid.UUID, 0)
+	for _, id := range requested {
 		if !seen[id] {
 			notFound = append(notFound, id)
+			seen[id] = true
 		}
 	}
 
-	return found, notFound, nil
-}
-
-// rewrite
-func (repo *PGXRepository) resolveGroups(ctx context.Context, ids []uuid.UUID) (members []resolvedRecipient, notFound []uuid.UUID, err error) {
-	return nil, nil, nil
+	return notFound
 }
 
 // createMessage saves the message and all its recipients in one transaction.
@@ -447,23 +505,21 @@ func (repo *PGXRepository) createMessage(ctx context.Context, m newMessage, now 
 			return fmt.Errorf("insert message: %w", err)
 		}
 
-		// uuid.Nil must be stored as NULL, not the zero UUID (the legacy path got this wrong).
 		const recipientQuery = `
 			INSERT INTO message_recipients
-				(message_id, group_id, contact_id, phone_number, status, error_message, next_attempt_at, created_at)
-			VALUES ($1, NULLIF($2, '00000000-0000-0000-0000-000000000000'::uuid), $3, $4, $5, NULLIF($6, ''), $7, $8)`
+				(message_id, contact_id, phone_number, status, error_message, next_attempt_at, created_at)
+			VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, $7)`
 
 		batch := &pgx.Batch{}
 		for _, r := range m.Recipients {
 			batch.Queue(recipientQuery,
 				id,             //$1
-				r.GroupID,      //$2 uuid.Nil becomes NULL
-				r.ContactID,    //$3
-				r.Number,       //$4
-				r.Status,       //$5
-				r.ErrorMessage, //$6
+				r.ContactID,    //$2
+				r.Number,       //$3
+				r.Status,       //$4
+				r.ErrorMessage, //$5
+				now,            //$6
 				now,            //$7
-				now,            //$8
 			)
 		}
 
