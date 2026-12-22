@@ -529,21 +529,21 @@ func TestRepositoryMarkSent(t *testing.T) {
 		requireNull(t, "provider_message_id", row.ProviderMessageID)
 	})
 
-	t.Run("stores an empty provider name as NULL", func(t *testing.T) {
-		// The worker always passes a provider name (design section 7). This pins what
-		// the database stores if it doesn't.
+	t.Run("refuses an empty provider name and changes nothing", func(t *testing.T) {
 		truncate(t)
 		msg := insertMessage(t, "sent")
 		id := insertSending(t, msg, base)
+		before := readRecipient(t, id)
 
 		err := testRepo.markSent(context.Background(), id, base, "", "SM1")
-		if err != nil {
-			t.Fatalf("markSent: %v", err)
+		if !errors.Is(err, errInvalidInput) {
+			t.Fatalf("markSent error = %v, want errInvalidInput", err)
 		}
 
-		row := readRecipient(t, id)
-		requireNull(t, "provider_name", row.ProviderName)
-		requireText(t, "provider_message_id", row.ProviderMessageID, "SM1")
+		after := readRecipient(t, id)
+		if after.String() != before.String() {
+			t.Errorf("row changed:\nbefore %s\nafter  %s", before, after)
+		}
 	})
 
 	t.Run("keeps the attempt count", func(t *testing.T) {

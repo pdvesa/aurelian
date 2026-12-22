@@ -187,18 +187,21 @@ func (repo *PGXRepository) claimNext(ctx context.Context, now time.Time) (claime
 
 // markSent records a successful send.
 func (repo *PGXRepository) markSent(ctx context.Context, id uuid.UUID, now time.Time, provider, providerMsgID string) error {
-	if now.IsZero() {
+	// The provider name is gateway.Name(), so an empty one is a bug.
+	if now.IsZero() || provider == "" {
 		return fmt.Errorf("markSent: %w", errInvalidInput)
 	}
 
 	// Only a row still 'sending' changes, except a row failStale failed meanwhile: the
 	// send did happen, so the late success is recorded (it can't cause a resend).
 	// markRetry and markFailed stay strict.
+	// An empty provider message ID is stored as NULL: the SMS did go out, and refusing it
+	// would later show it as "claim expired".
 	const query = `
 		UPDATE message_recipients
 		SET status = 'sent',
 			sent_at = $2,
-			provider_name = NULLIF($3, ''),
+			provider_name = $3,
 			provider_message_id = NULLIF($4, ''),
 			error_message = NULL,
 			claimed_at = NULL
