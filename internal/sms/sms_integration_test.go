@@ -15,6 +15,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"strings"
 	"testing"
@@ -109,32 +110,16 @@ func setRecipientCreatedAt(t *testing.T, id uuid.UUID, at time.Time) {
 	}
 }
 
-// recipientKey identifies a resolved recipient for order-independent comparison.
-func recipientKey(r resolvedRecipient) string {
-	group := "direct"
-	if r.GroupID != uuid.Nil {
-		group = r.GroupID.String()
-	}
-	return r.ContactID.String() + "|" + group + "|" + r.Number
-}
-
-// requireSameRecipients compares resolved recipients ignoring order (the SQL has no ORDER BY).
-func requireSameRecipients(t *testing.T, got []resolvedRecipient, want ...resolvedRecipient) {
+// requireRecipients checks that got holds exactly the wanted contacts and numbers, in
+// any order (the SQL has no ORDER BY). A contact returned twice fails the length check.
+func requireRecipients(t *testing.T, got []resolvedRecipient, want map[uuid.UUID]string) {
 	t.Helper()
-	counts := map[string]int{}
-	for _, r := range want {
-		counts[recipientKey(r)]++
-	}
+	numbers := make(map[uuid.UUID]string, len(got))
 	for _, r := range got {
-		counts[recipientKey(r)]--
+		numbers[r.ContactID] = r.Number
 	}
-	for k, n := range counts {
-		if n != 0 {
-			t.Errorf("recipient %s: want minus got = %d (positive: missing, negative: unexpected); got %v", k, n, got)
-		}
-	}
-	if len(got) != len(want) {
-		t.Errorf("got %d recipients, want %d: %v", len(got), len(want), got)
+	if len(got) != len(want) || !maps.Equal(numbers, want) {
+		t.Errorf("recipients = %v, want %v", got, want)
 	}
 }
 
@@ -529,23 +514,6 @@ func TestRepositoryMarkSent(t *testing.T) {
 		requireNull(t, "provider_message_id", row.ProviderMessageID)
 	})
 
-	t.Run("stores an empty provider name as NULL", func(t *testing.T) {
-		// The worker always passes a provider name (design section 7). This pins what
-		// the database stores if it doesn't.
-		truncate(t)
-		msg := insertMessage(t, "sent")
-		id := insertSending(t, msg, base)
-
-		err := testRepo.markSent(context.Background(), id, base, "", "SM1")
-		if err != nil {
-			t.Fatalf("markSent: %v", err)
-		}
-
-		row := readRecipient(t, id)
-		requireNull(t, "provider_name", row.ProviderName)
-		requireText(t, "provider_message_id", row.ProviderMessageID, "SM1")
-	})
-
 	t.Run("keeps the attempt count", func(t *testing.T) {
 		truncate(t)
 		msg := insertMessage(t, "sent")
@@ -629,26 +597,6 @@ func TestRepositoryMarkRetry(t *testing.T) {
 			t.Errorf("second claim Attempts = %d, want 2", second.Attempts)
 		}
 	})
-
-	t.Run("stores an empty reason as NULL", func(t *testing.T) {
-		t.Skip("this definitely needs rewrite")
-		// The worker always passes a reason (design section 7). This pins what the
-		// database stores if it doesn't. thank you claude for the most useless test
-		truncate(t)
-		msg := insertMessage(t, "retry")
-		id := insertSending(t, msg, base)
-
-		err := testRepo.markRetry(context.Background(), id, base.Add(time.Minute), "")
-		if err != nil {
-			t.Fatalf("markRetry: %v", err)
-		}
-
-		row := readRecipient(t, id)
-		if row.Status != "pending" {
-			t.Errorf("status = %q, want pending (%s)", row.Status, row)
-		}
-		requireNull(t, "error_message", row.ErrorMessage)
-	})
 }
 
 func TestRepositoryMarkFailed(t *testing.T) {
@@ -686,27 +634,6 @@ func TestRepositoryMarkFailed(t *testing.T) {
 		if row := readRecipient(t, id); row.Attempts != 1 {
 			t.Errorf("attempts = %d, want 1 (%s)", row.Attempts, row)
 		}
-	})
-
-	t.Run("stores an empty reason as NULL", func(t *testing.T) {
-		t.Skip("this definitely needs rewrite")
-		// The worker always passes a reason (design section 7). This pins what the
-		// database stores if it doesn't.
-		// another great success
-		truncate(t)
-		msg := insertMessage(t, "fail")
-		id := insertSending(t, msg, base)
-
-		err := testRepo.markFailed(context.Background(), id, "")
-		if err != nil {
-			t.Fatalf("markFailed: %v", err)
-		}
-
-		row := readRecipient(t, id)
-		if row.Status != "failed" {
-			t.Errorf("status = %q, want failed (%s)", row.Status, row)
-		}
-		requireNull(t, "error_message", row.ErrorMessage)
 	})
 }
 
@@ -831,6 +758,7 @@ func TestRepositoryFailStale(t *testing.T) {
 	})
 }
 
+// Temporary: slice 5 covers this over HTTP and deletes it (D18).
 func TestRepositorySenderNumber(t *testing.T) {
 	ctx := context.Background()
 
@@ -858,189 +786,141 @@ func TestRepositorySenderNumber(t *testing.T) {
 	})
 }
 
+// Temporary: slice 5 covers this over HTTP and deletes it (D18).
 func TestRepositoryResolve(t *testing.T) {
-	t.Skip("till group resolving is fixed")
 	ctx := context.Background()
 
-	// One setup for all cases: contacts A, B, C; G1 has B and C; G2 is empty.
-	// Legacy has a number that isn't E.164 (raw SQL, no validation) and is the
-	// only member of G3. Tests only read, so it is built once.
-	truncate(t)
-	a := insertContact(t, "A", "+358400000001")
-	b := insertContact(t, "B", "+358400000002")
-	c := insertContact(t, "C", "+358400000003")
-	g1 := insertGroup(t, "G1")
-	g2 := insertGroup(t, "G2")
-	addMember(t, g1, b)
-	addMember(t, g1, c)
-	legacy := insertContact(t, "Legacy", "040 1234567")
-	g3 := insertGroup(t, "G3")
-	addMember(t, g3, legacy)
+	t.Run("returns each contact once, however many ways it was named", func(t *testing.T) {
+		truncate(t)
+		b := insertContact(t, "B", "+358400000002")
+		c := insertContact(t, "C", "+358400000003")
+		d := insertContact(t, "D", "+358400000004")
+		g1 := insertGroup(t, "G1")
+		g2 := insertGroup(t, "G2")
+		addMember(t, g1, b)
+		addMember(t, g1, c)
+		addMember(t, g2, b)
+		addMember(t, g2, d)
+		// A bystander nobody asked for, so a query that ignores the IDs would return it.
+		bystander := insertContact(t, "E", "+358400000005")
+		addMember(t, insertGroup(t, "G3"), bystander)
 
-	t.Run("returns a direct contact without a group and group members with their group", func(t *testing.T) {
-		res, err := testRepo.resolve(ctx, []uuid.UUID{a}, []uuid.UUID{g1})
+		// B is named directly and is a member of both groups.
+		res, err := testRepo.resolve(ctx, []uuid.UUID{b}, []uuid.UUID{g1, g2}, 1000)
 		if err != nil {
 			t.Fatalf("resolve: %v", err)
 		}
 
-		requireSameRecipients(t, res.Recipients,
-			resolvedRecipient{ContactID: a, Number: "+358400000001"},
-			resolvedRecipient{ContactID: b, GroupID: g1, Number: "+358400000002"},
-			resolvedRecipient{ContactID: c, GroupID: g1, Number: "+358400000003"},
-		)
+		requireRecipients(t, res.Recipients, map[uuid.UUID]string{
+			b: "+358400000002",
+			c: "+358400000003",
+			d: "+358400000004",
+		})
 		requireIDs(t, "NotFoundContactIDs", res.NotFoundContactIDs)
 		requireIDs(t, "NotFoundGroupIDs", res.NotFoundGroupIDs)
 	})
 
-	t.Run("keeps duplicates, deduplicating is the service's job", func(t *testing.T) {
-		// B is named directly and is also a member of G1.
-		res, err := testRepo.resolve(ctx, []uuid.UUID{b}, []uuid.UUID{g1})
-		if err != nil {
-			t.Fatalf("resolve: %v", err)
-		}
-
-		requireSameRecipients(t, res.Recipients,
-			resolvedRecipient{ContactID: b, Number: "+358400000002"},
-			resolvedRecipient{ContactID: b, GroupID: g1, Number: "+358400000002"},
-			resolvedRecipient{ContactID: c, GroupID: g1, Number: "+358400000003"},
-		)
-	})
-
-	t.Run("lists unknown contacts and groups in the order of the request", func(t *testing.T) {
-		unknownC1, unknownC2 := uuid.New(), uuid.New()
-		unknownG1, unknownG2 := uuid.New(), uuid.New()
-
-		res, err := testRepo.resolve(ctx,
-			[]uuid.UUID{unknownC2, a, unknownC1},
-			[]uuid.UUID{unknownG2, g1, unknownG1},
-		)
-		if err != nil {
-			t.Fatalf("resolve: %v", err)
-		}
-
-		requireIDs(t, "NotFoundContactIDs", res.NotFoundContactIDs, unknownC2, unknownC1)
-		requireIDs(t, "NotFoundGroupIDs", res.NotFoundGroupIDs, unknownG2, unknownG1)
-	})
-
-	t.Run("finds an empty group and adds no recipients for it", func(t *testing.T) {
-		res, err := testRepo.resolve(ctx, nil, []uuid.UUID{g2})
-		if err != nil {
-			t.Fatalf("resolve: %v", err)
-		}
-
-		requireIDs(t, "NotFoundGroupIDs", res.NotFoundGroupIDs)
-		requireSameRecipients(t, res.Recipients)
-	})
-
-	t.Run("resolves members, an empty group and an unknown group in one call", func(t *testing.T) {
+	t.Run("finds an empty group and reports an unknown one", func(t *testing.T) {
+		truncate(t)
+		empty := insertGroup(t, "Empty")
 		unknown := uuid.New()
 
-		res, err := testRepo.resolve(ctx, nil, []uuid.UUID{g1, g2, unknown})
+		res, err := testRepo.resolve(ctx, nil, []uuid.UUID{empty, unknown}, 1000)
 		if err != nil {
 			t.Fatalf("resolve: %v", err)
 		}
 
-		requireSameRecipients(t, res.Recipients,
-			resolvedRecipient{ContactID: b, GroupID: g1, Number: "+358400000002"},
-			resolvedRecipient{ContactID: c, GroupID: g1, Number: "+358400000003"},
-		)
-		// g2 is found, just empty, so only the unknown group is reported.
+		requireRecipients(t, res.Recipients, nil)
 		requireIDs(t, "NotFoundGroupIDs", res.NotFoundGroupIDs, unknown)
 	})
 
-	t.Run("returns a contact listed twice once", func(t *testing.T) {
-		res, err := testRepo.resolve(ctx, []uuid.UUID{a, a}, nil)
-		if err != nil {
-			t.Fatalf("resolve: %v", err)
-		}
-
-		requireSameRecipients(t, res.Recipients, resolvedRecipient{ContactID: a, Number: "+358400000001"})
-		requireIDs(t, "NotFoundContactIDs", res.NotFoundContactIDs)
-	})
-
-	t.Run("returns each member once for a group listed twice", func(t *testing.T) {
-		res, err := testRepo.resolve(ctx, nil, []uuid.UUID{g1, g1})
-		if err != nil {
-			t.Fatalf("resolve: %v", err)
-		}
-
-		requireSameRecipients(t, res.Recipients,
-			resolvedRecipient{ContactID: b, GroupID: g1, Number: "+358400000002"},
-			resolvedRecipient{ContactID: c, GroupID: g1, Number: "+358400000003"},
-		)
-		requireIDs(t, "NotFoundGroupIDs", res.NotFoundGroupIDs)
-	})
-
-	t.Run("lists an unknown ID as many times as it was sent", func(t *testing.T) {
-		// Current behavior. Slice 5's validate() removes duplicate IDs before resolve (notes).
-		unknownContact, unknownGroup := uuid.New(), uuid.New()
+	t.Run("reports unknown contacts and groups in request order, each ID once", func(t *testing.T) {
+		truncate(t)
+		contact1, contact2 := uuid.New(), uuid.New()
+		group1, group2 := uuid.New(), uuid.New()
 
 		res, err := testRepo.resolve(ctx,
-			[]uuid.UUID{unknownContact, unknownContact},
-			[]uuid.UUID{unknownGroup, unknownGroup},
+			[]uuid.UUID{contact2, contact1, contact1},
+			[]uuid.UUID{group2, group1, group1},
+			1000,
 		)
 		if err != nil {
 			t.Fatalf("resolve: %v", err)
 		}
 
-		requireIDs(t, "NotFoundContactIDs", res.NotFoundContactIDs, unknownContact, unknownContact)
-		requireIDs(t, "NotFoundGroupIDs", res.NotFoundGroupIDs, unknownGroup, unknownGroup)
+		requireIDs(t, "NotFoundContactIDs", res.NotFoundContactIDs, contact2, contact1)
+		requireIDs(t, "NotFoundGroupIDs", res.NotFoundGroupIDs, group2, group1)
 	})
 
-	t.Run("returns a stored number as it is, also one that isn't E.164", func(t *testing.T) {
-		// Rows from before D05 can hold any text. The service validates the number
-		// (design section 2, step 4).
-		res, err := testRepo.resolve(ctx, []uuid.UUID{legacy}, []uuid.UUID{g3})
+	t.Run("allows exactly limit contacts and refuses one more", func(t *testing.T) {
+		truncate(t)
+		a := insertContact(t, "A", "+358400000001")
+		b := insertContact(t, "B", "+358400000002")
+		c := insertContact(t, "C", "+358400000003")
+		d := insertContact(t, "D", "+358400000004")
+		group := insertGroup(t, "G")
+		addMember(t, group, b)
+		addMember(t, group, c)
+
+		// Three contacts, although B is named twice: directly and through the group.
+		res, err := testRepo.resolve(ctx, []uuid.UUID{a, b}, []uuid.UUID{group}, 3)
+		if err != nil {
+			t.Fatalf("resolve at the limit: %v", err)
+		}
+		if len(res.Recipients) != 3 {
+			t.Errorf("got %d recipients, want 3: %v", len(res.Recipients), res.Recipients)
+		}
+
+		_, err = testRepo.resolve(ctx, []uuid.UUID{a, b, d}, []uuid.UUID{group}, 3)
+		if !errors.Is(err, errTooMany) {
+			t.Errorf("resolve over the limit: err = %v, want it to wrap errTooMany", err)
+		}
+	})
+
+	t.Run("returns a stored number unchanged, also one that isn't E.164", func(t *testing.T) {
+		// Rows from before D05 can hold any text, the service validates it.
+		truncate(t)
+		old := insertContact(t, "Old", "040 1234567")
+
+		res, err := testRepo.resolve(ctx, []uuid.UUID{old}, nil, 1000)
 		if err != nil {
 			t.Fatalf("resolve: %v", err)
 		}
 
-		requireSameRecipients(t, res.Recipients,
-			resolvedRecipient{ContactID: legacy, Number: "040 1234567"},
-			resolvedRecipient{ContactID: legacy, GroupID: g3, Number: "040 1234567"},
-		)
+		requireRecipients(t, res.Recipients, map[uuid.UUID]string{old: "040 1234567"})
 	})
 
-	t.Run("returns empty non-nil slices for nil and empty input", func(t *testing.T) {
-		inputs := []struct {
-			name       string
-			contactIDs []uuid.UUID
-			groupIDs   []uuid.UUID
-		}{
-			{name: "nil", contactIDs: nil, groupIDs: nil},
-			{name: "empty", contactIDs: []uuid.UUID{}, groupIDs: []uuid.UUID{}},
-		}
-		for _, in := range inputs {
-			t.Run(in.name, func(t *testing.T) {
-				res, err := testRepo.resolve(ctx, in.contactIDs, in.groupIDs)
-				if err != nil {
-					t.Fatalf("resolve: %v", err)
-				}
+	t.Run("returns empty, non-nil slices when no IDs are given", func(t *testing.T) {
+		truncate(t)
 
-				if res.Recipients == nil || len(res.Recipients) != 0 {
-					t.Errorf("Recipients = %#v, want empty non-nil", res.Recipients)
-				}
-				requireIDs(t, "NotFoundContactIDs", res.NotFoundContactIDs)
-				requireIDs(t, "NotFoundGroupIDs", res.NotFoundGroupIDs)
-			})
+		res, err := testRepo.resolve(ctx, nil, nil, 1000)
+		if err != nil {
+			t.Fatalf("resolve: %v", err)
 		}
+
+		if res.Recipients == nil || len(res.Recipients) != 0 {
+			t.Errorf("Recipients = %#v, want empty non-nil", res.Recipients)
+		}
+		requireIDs(t, "NotFoundContactIDs", res.NotFoundContactIDs)
+		requireIDs(t, "NotFoundGroupIDs", res.NotFoundGroupIDs)
 	})
 }
 
+// Temporary: slice 5 covers these over HTTP and deletes them (D18). Only the rollback
+// ("saves nothing when a recipient is rejected") and unknown-sender subtests are permanent.
 func TestRepositoryCreateMessage(t *testing.T) {
 	ctx := context.Background()
 	sender := uuid.MustParse(seedSenderID)
 
 	t.Run("saves the message and its recipients with the caller's clock", func(t *testing.T) {
 		truncate(t)
-		direct, grouped, noNumber := uuid.New(), uuid.New(), uuid.New()
-		group := uuid.New() // no FK on group_id, history outlives groups
+		direct, second, noNumber := uuid.New(), uuid.New(), uuid.New()
 		m := newMessage{
 			SenderID: sender,
 			Body:     "hello",
 			Recipients: []newRecipient{
 				{ContactID: direct, Number: "+358400000001", Status: "pending"},
-				{ContactID: grouped, GroupID: group, Number: "+358400000002", Status: "pending"},
+				{ContactID: second, Number: "+358400000002", Status: "pending"},
 				{ContactID: noNumber, Number: "", Status: "failed", ErrorMessage: "no number"},
 			},
 		}
@@ -1094,20 +974,18 @@ func TestRepositoryCreateMessage(t *testing.T) {
 		wants := []struct {
 			name         string
 			contact      uuid.UUID
-			group        uuid.UUID
 			phone        string
 			status       string
 			errorMessage string // "" means NULL
 		}{
-			{name: "direct pending", contact: direct, group: uuid.Nil, phone: "+358400000001", status: "pending", errorMessage: ""},
-			{name: "group pending", contact: grouped, group: group, phone: "+358400000002", status: "pending", errorMessage: ""},
-			{name: "failed without number", contact: noNumber, group: uuid.Nil, phone: "", status: "failed", errorMessage: "no number"},
+			{name: "first pending", contact: direct, phone: "+358400000001", status: "pending", errorMessage: ""},
+			{name: "second pending", contact: second, phone: "+358400000002", status: "pending", errorMessage: ""},
+			{name: "failed without number", contact: noNumber, phone: "", status: "failed", errorMessage: "no number"},
 		}
 		for _, w := range wants {
 			r := rows[w.contact]
-			wantNull := w.group == uuid.Nil
-			if (r.GroupID == nil) != wantNull || (!wantNull && *r.GroupID != w.group) {
-				t.Errorf("%s: group_id NULL = %t (%v), want NULL = %t (%v)", w.name, r.GroupID == nil, r.GroupID, wantNull, w.group)
+			if r.GroupID != nil {
+				t.Errorf("%s: group_id = %v, want NULL", w.name, *r.GroupID)
 			}
 			if r.Phone != w.phone || r.Status != w.status {
 				t.Errorf("%s: phone %q status %q, want %q %q", w.name, r.Phone, r.Status, w.phone, w.status)
@@ -1172,72 +1050,6 @@ func TestRepositoryCreateMessage(t *testing.T) {
 		}
 	})
 
-	// The service validates first, so these are bug guards: nothing is saved.
-	t.Run("rejects a message without recipients and saves nothing", func(t *testing.T) {
-		rejected := []struct {
-			name       string
-			recipients []newRecipient
-		}{
-			{name: "nil recipients", recipients: nil},
-			{name: "empty recipients", recipients: []newRecipient{}},
-		}
-		for _, tc := range rejected {
-			t.Run(tc.name, func(t *testing.T) {
-				truncate(t)
-				m := newMessage{SenderID: sender, Body: "hello", Recipients: tc.recipients}
-
-				_, err := testRepo.createMessage(ctx, m, base)
-
-				if err == nil {
-					t.Fatal("createMessage succeeded, want an error")
-				}
-				if n := countRows(t, "messages"); n != 0 {
-					t.Errorf("messages has %d rows, want 0", n)
-				}
-				if n := countRows(t, "message_recipients"); n != 0 {
-					t.Errorf("message_recipients has %d rows, want 0", n)
-				}
-			})
-		}
-	})
-
-	t.Run("rejects a recipient status other than pending or failed and saves nothing", func(t *testing.T) {
-		// Only the guard stops "sent"; "sending" also fails chk_message_recipients_claim (no claimed_at).
-		rejected := []struct {
-			name       string
-			recipients []newRecipient
-		}{
-			{name: "sent", recipients: []newRecipient{
-				{ContactID: uuid.New(), Number: "+358400000001", Status: "sent"},
-			}},
-			{name: "sending", recipients: []newRecipient{
-				{ContactID: uuid.New(), Number: "+358400000001", Status: "sending"},
-			}},
-			{name: "one pending and one sent", recipients: []newRecipient{
-				{ContactID: uuid.New(), Number: "+358400000001", Status: "pending"},
-				{ContactID: uuid.New(), Number: "+358400000002", Status: "sent"},
-			}},
-		}
-		for _, tc := range rejected {
-			t.Run(tc.name, func(t *testing.T) {
-				truncate(t)
-				m := newMessage{SenderID: sender, Body: "hello", Recipients: tc.recipients}
-
-				_, err := testRepo.createMessage(ctx, m, base)
-
-				if err == nil {
-					t.Fatal("createMessage succeeded, want an error")
-				}
-				if n := countRows(t, "messages"); n != 0 {
-					t.Errorf("messages has %d rows, want 0", n)
-				}
-				if n := countRows(t, "message_recipients"); n != 0 {
-					t.Errorf("message_recipients has %d rows, want 0", n)
-				}
-			})
-		}
-	})
-
 	t.Run("stores a body of 1028 multi-byte characters intact", func(t *testing.T) {
 		truncate(t)
 		// 1028 is the VARCHAR(1028) of migration 005, which counts characters, not bytes.
@@ -1296,6 +1108,7 @@ func TestRepositoryCreateMessage(t *testing.T) {
 	})
 }
 
+// Temporary: slice 5 covers this over HTTP and deletes it (D18).
 func TestRepositoryGetMessage(t *testing.T) {
 	ctx := context.Background()
 

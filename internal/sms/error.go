@@ -18,6 +18,7 @@ var (
 	errNotFound     = errors.New("not found")
 	errForeignKey   = errors.New("foreign key violation")
 	errInvalidInput = errors.New("invalid input")
+	errTooMany      = errors.New("too many recipients")
 )
 
 type ErrorResponse struct {
