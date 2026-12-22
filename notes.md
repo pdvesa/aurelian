@@ -86,11 +86,11 @@ integration suite only in part; the full suite was green on `4b408b0`, after it 
 and the lint config changed). `resolveGroups` is a stub that returns nothing, so a group adds no
 recipients. Nothing calls the new request-side SQL yet: `cmd/api.go`
 still uses the legacy send path.
-- [ ] `resolve(ctx, contactIDs, groupIDs, limit)` as in design §2.1, with `errTooMany`. Replaces
+- [x] `resolve(ctx, contactIDs, groupIDs, limit)` as in design §2.1, with `errTooMany`. Replaces
   `resolveContacts` and the `resolveGroups` stub.
-- [ ] `GroupID` goes out of `resolvedRecipient` and `newRecipient`; `createMessage` no longer
+- [x] `GroupID` goes out of `resolvedRecipient` and `newRecipient`; `createMessage` no longer
   writes `group_id` (NULL; the column goes in the migration fix pass).
-- [ ] `markSent` refuses an empty provider name with `errInvalidInput` (owner, 2026-12-22): it's
+- [x] `markSent` refuses an empty provider name with `errInvalidInput` (owner, 2026-12-22): it's
   `gateway.Name()`, so empty is a bug. Its `NULLIF` on `provider_name` goes. An empty provider
   message ID is still stored as NULL: it comes from the provider, and refusing it would leave an
   SMS that went out as `sending` until `failStale` fails it.
