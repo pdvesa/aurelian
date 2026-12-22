@@ -85,8 +85,8 @@ Numbers are stable. A replaced decision stays in the file marked "superseded by 
 - **Names:** plain `repository` / `service` when a type has one role. Role names when one type
   has several (sms: `recipientResolver`, `outboxStore`, `workerStore`) (owner, 2026-12-21).
 - **Constructors return the concrete type** (`*PGXRepository`), not the interface; their
-  parameters are interfaces. Today contact, group and the legacy sms code still return
-  interfaces: `refactor/return-structs` after the sms outbox PR (owner, 2026-12-21).
+  parameters are interfaces (owner, 2026-12-21). Only the sms `NewService` and
+  `NewLegacyPGXRepository` still return interfaces; D07 slice 5 replaces them.
 - Constructors panic on nil dependencies, so nothing nil reaches a request or a goroutine. Still
   missing in `middleware.Log`: add it when a branch touches it.
 - **New** repository methods take explicit arguments (IDs, strings, or a small parameter struct
@@ -506,8 +506,6 @@ waits until real SMS work.
    - the D07 slices: the worker's and the request side's SQL (`feat/sms-outbox-store`, merged
      2026-12-22 with `resolve` stubbed), then `feat/sms-resolve`, the worker, `POST /send_message`
      (the schema is in the migration baseline)
-   - next to `feat/sms-resolve` (owner, 2026-12-22): `refactor/return-structs` (D03, contact and
-     group; no files shared with sms)
    - the first real gateway, last (owner): until `POST /send_message` there is no recipient limit,
      and these messages cost money. Provider **open**: Finnish operators block unregistered senders
      since 2026-11-02, so Twilio needs a registered sender first. Candidate: SMSGate, an Android

@@ -488,3 +488,9 @@ Suggestion done by the owner in `feat/sms-outbox-store` (`64e318b`, 2026-12-22):
       - integration
   ```
   Checked 2026-12-22 on `4b408b0`: the config verifies, lint sees the integration files only with it (a planted problem was found only then), and the current files have 0 findings, so CI stays green.
+
+Finished in `refactor/return-structs` (#50, 2026-12-22):
+
+- [x] Constructors return the concrete type: contact and group `NewPGXRepository` return
+  `*PGXRepository`, `NewService` returns `*svc` (D03). Compile-time checks keep each type tied to
+  its interface.

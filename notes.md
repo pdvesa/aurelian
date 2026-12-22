@@ -41,9 +41,13 @@ Tick an item when it's done. The lead moves ticked items to the archive.
 
 The order is in `docs/decisions.md` › Planned order.
 
-**Next** (owner, 2026-12-22): `feat/sms-resolve` and `refactor/return-structs`. They share no files,
-so they may run at the same time. Then the worker (slice 4): a worker pool, no semaphore
-(owner, 2026-12-22; design §9).
+**State** (lead, 2026-12-22): `feat/sms-resolve` is finished at `3835093` and waits for the owner's
+review and PR. Reviewer approved, full integration suite green, every rule in `resolve` and
+the guards checked by breaking it once. `refactor/return-structs` is merged (#50).
+
+**Next:** the worker (slice 4, `feat/sms-worker`): a worker pool, no semaphore (owner, 2026-12-22;
+design §9). It starts from `main` after `feat/sms-resolve` is merged. Open: may it be built while the
+owner is away? He was asked on 2026-12-22 and hasn't answered yet.
 
 ### First real gateway (D10)
 - [ ] Choose the provider (owner). Research from 2026-12-15, nothing was sent or signed up for:
@@ -172,15 +176,6 @@ items when it's merged.
   `Logger` interface has no `ctx`, so about 50 calls would change.
 - [ ] Readable durations in the JSON log (`duration` and `limit` are nanoseconds today).
 - [ ] Test that `/status` isn't logged.
-
-### `refactor/return-structs` (D03, owner 2026-12-21; next, alongside `feat/sms-resolve`, owner 2026-12-22)
-- [ ] Constructors return the concrete type: contact and group `NewPGXRepository` return
-  `*PGXRepository`, `NewService` returns `*svc` (as `NewHandler` already returns `*handler`).
-  Parameters stay interfaces. `cmd/` needs no change (type inference).
-- sms: `NewService` and `NewLegacyPGXRepository` still return interfaces. They're left to slice 5,
-  which replaces them (the new `sms.NewPGXRepository` already returns `*PGXRepository`).
-- [ ] Not at the same time as `refactor/dto-rename` or `fix/http-conformance` (same contact and
-  group files).
 
 ### `feat/body-limit` (D06)
 - [ ] 64 KiB `http.MaxBytesReader` middleware, 413 `request body too large`. Today Go has no limit
