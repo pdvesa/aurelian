@@ -406,6 +406,10 @@ Decided by the owner. Ships with D07, together with the UI console change.
   test binary, and Go rejects a second `TestMain`. Where both have integration tests (sms from
   slice 5), the `TestMain` stays in `<pkg>` and an `export_test.go` (integration tag) hands the
   pool to `<pkg>_test`, e.g. `sms.TestPool()`.
+- **CI runs the tests on x86 and on 64-bit ARM** (owner, 2026-12-31): the API will eventually run on
+  a Raspberry Pi with a 64-bit OS. Both run the full integration suite with `-race` on GitHub's own
+  machines and build the Docker image. Lint and vet run on x86 only. Publishing images and
+  deploying to the Pi are not decided.
 - Every brief's DONE WHEN contains: `gofmt -l .`, `go build ./...`, `go vet ./...`,
   `golangci-lint run`, `go test -race ./...`, and
   `flock /tmp/aurelian-db.lock go test -count=1 -p 1 -tags integration ./internal/<pkg>/...`.

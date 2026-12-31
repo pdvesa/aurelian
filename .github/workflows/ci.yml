@@ -36,7 +36,12 @@ jobs:
 
   test:
     needs: build
-    runs-on: ubuntu-24.04
+    # ARM too: the target includes a Raspberry Pi with a 64-bit OS.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
 
     services:
       postgres:
@@ -69,7 +74,7 @@ jobs:
 
       - name: Install golang-migrate
         run: |
-          curl -sSL https://github.com/golang-migrate/migrate/releases/download/v4.18.3/migrate.linux-amd64.tar.gz | tar -xz
+          curl -sSL "https://github.com/golang-migrate/migrate/releases/download/v4.18.3/migrate.linux-$(dpkg --print-architecture).tar.gz" | tar -xz
           sudo mv migrate /usr/local/bin/migrate
 
       - name: Run migrations
@@ -77,3 +82,6 @@ jobs:
 
       - name: Run integration tests
         run: go test -race -count=1 -cover -v -p 1 -tags integration ./...
+
+      - name: Build Docker image
+        run: docker build .
